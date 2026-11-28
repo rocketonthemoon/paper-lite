@@ -1,4 +1,4 @@
-// Type-checks the editor UI (npm run typecheck:ui, via svelte-check): JSDoc types in .js and .svelte files, no build step.
+// Type-checks the editor UI (npm run typecheck:ui, via svelte-check): .ts modules and <script lang="ts"> components.
 {
   "compilerOptions": {
     "target": "ES2023",
@@ -10,17 +10,17 @@
       "DOM.Iterable"
     ],
     "types": [],
-    "allowJs": true,
-    "checkJs": true,
     "noEmit": true,
     "strict": true,
     "skipLibCheck": true,
-    "verbatimModuleSyntax": true
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true
   },
   "include": [
-    "src/**/*.js",
+    "src/**/*.ts",
     "src/**/*.svelte",
     "src/**/*.d.ts",
-    "../shared/root-css.js"
+    "../shared/root-css.ts"
   ]
 }

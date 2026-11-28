@@ -1,12 +1,11 @@
-<script>
+<script lang="ts">
   // The dashboard's dialog (#dash-modal): new project, rename, or delete confirmation. The editor's openDashModal()
   // passes the options (title, message, value, okText, danger, input, onOk) and shows / hides the backdrop.
   import { flushSync } from "svelte";
-  import { weft } from "../../lib/bridge.svelte.js";
+  import { weft } from "../../lib/bridge.svelte.ts";
 
-  let d = $state.raw(/** @type {ReturnType<typeof import("../../lib/bridge.svelte.js").weft["dashModal"]>} */ (null));
-  /** @type {HTMLInputElement | undefined} */
-  let field = $state();
+  let d = $state.raw(((null) as ReturnType<typeof import("../../lib/bridge.svelte.ts").weft["dashModal"]>));
+  let field: HTMLInputElement | undefined = $state();
   weft.events.addEventListener("dash-modal", () => {
     d = weft.dashModal();
     flushSync();
@@ -20,8 +19,7 @@
     weft.closeDashModal();
     await onOk?.(v);
   }
-  /** @param {KeyboardEvent} e */
-  function keys(e) {
+  function keys(e: KeyboardEvent) {
     e.stopPropagation();
     if (e.key === "Enter") submit();
     if (e.key === "Escape") weft.closeDashModal();

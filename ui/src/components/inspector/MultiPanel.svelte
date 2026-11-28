@@ -1,7 +1,8 @@
-<script>
+<script lang="ts">
   // Inspector while several layers are selected: what is selected and what can be done to all of them. Its buttons
   // (data-action) go through Inspector.svelte to the editor engine, like the single-layer panel's.
-  let { m } = $props();
+  import type { MultiModel } from "../../editor/inspector.ts";
+  let { m }: { m: MultiModel } = $props();
   const shown = $derived(m.multi.names.slice(0, 8));
 </script>
 

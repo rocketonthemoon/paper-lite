@@ -1,32 +1,26 @@
-<script>
+<script lang="ts">
   // Left panel → Pages: click to switch, double-click to rename, × to delete (with confirmation; undoable).
   import { flushSync } from "svelte";
-  import { weft, api } from "../lib/bridge.svelte.js";
+  import { weft, api } from "../lib/bridge.svelte.ts";
 
-  /** @typedef {ReturnType<typeof weft["pages"]>[number]} PageRow */
+  type PageRow = ReturnType<typeof weft["pages"]>[number];
 
-  /** @type {PageRow[]} */
-  let pages = $state.raw([]);
+  let pages: PageRow[] = $state.raw([]);
   weft.events.addEventListener("pages", () => { pages = weft.pages(); flushSync(); });
 
-  /** @type {string | null} */
-  let renaming = $state(null);
+  let renaming: string | null = $state(null);
   let draft = $state("");
-  /** @param {HTMLInputElement} el */
-  const focusSelect = (el) => { el.focus(); el.select(); };
+  const focusSelect = (el: HTMLInputElement) => { el.focus(); el.select(); };
 
-  /** @param {PageRow} p */
-  function open(p) {
+  function open(p: PageRow) {
     if (!p.current && renaming !== p.id) api("POST", `/api/pages/${encodeURIComponent(p.id)}/open`);
   }
-  /** @param {MouseEvent} e @param {PageRow} p */
-  function startRename(e, p) {
-    if (/** @type {HTMLElement} */ (e.target).closest("[data-del-page]")) return;
+  function startRename(e: MouseEvent, p: PageRow) {
+    if ((e.target as HTMLElement).closest("[data-del-page]")) return;
     draft = p.name;
     renaming = p.id;
   }
-  /** @param {boolean} save */
-  function finishRename(save) {
+  function finishRename(save: boolean) {
     const id = renaming;
     if (id == null) return;
     renaming = null;
@@ -36,14 +30,12 @@
     pages = pages.map((p) => (p.id === id ? { ...p, name } : p)); // show it now; the server's update follows
     api("PATCH", `/api/pages/${encodeURIComponent(id)}`, { name });
   }
-  /** @param {KeyboardEvent} e */
-  function renameKeys(e) {
+  function renameKeys(e: KeyboardEvent) {
     e.stopPropagation();
     if (e.key === "Enter") finishRename(true);
     if (e.key === "Escape") finishRename(false);
   }
-  /** @param {MouseEvent} e @param {PageRow} p */
-  async function remove(e, p) {
+  async function remove(e: MouseEvent, p: PageRow) {
     e.stopPropagation();
     if (confirm(`Delete page "${p.name}" and its ${p.artboards} artboard(s)? You can undo this.`)) await api("DELETE", `/api/pages/${encodeURIComponent(p.id)}`);
   }

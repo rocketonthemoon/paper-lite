@@ -1,15 +1,16 @@
-<script>
+<script lang="ts">
   // Inspector when nothing is selected, kept short like Figma's page panel: the page background and the project's
   // styles up front; the CSS editor, fonts, agent connection, export and shortcuts in sections that open on demand.
   // Fields and buttons keep their ids / data-* attributes and are passed by Inspector.svelte to the editor engine.
-  import { WeftRootCss } from "../../../../shared/root-css.js";
-  import { weft } from "../../lib/bridge.svelte.js";
+  import type { FontEntry } from "../../editor/state.ts";
+  import type { SingleModel } from "../../editor/inspector.ts";
+  import { WeftRootCss } from "../../../../shared/root-css.ts";
+  import { weft } from "../../lib/bridge.svelte.ts";
   import ColorFld from "./ColorFld.svelte";
   import Section from "./Section.svelte";
 
-  /** @typedef {import("../../editor/state.js").FontEntry} FontEntry */
 
-  let { m } = $props();
+  let { m }: { m: SingleModel } = $props();
   const h = weft.h;
   const root = $derived(m.page);
   const bg = $derived((root.styles.backgroundColor || "#eef2f6").toLowerCase());
@@ -20,15 +21,12 @@
   const surfaces = [["#eef2f6", "Light"], ["#ffffff", "White"], ["#282828", "Dark"]];
   let cssOpen = $state(false);
   const stylesInfo = "Shared by every screen: layers use var(--name) and these classes, so an edit here restyles them everywhere. Nesting (&:hover, & .title), states and @media work; on the canvas, width queries follow each artboard's width. Ctrl+Enter applies.";
-  /** @param {string} v */
-  const isColor = (v) => /^(#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i.test(h.resolveVars(v).trim());
+  const isColor = (v: string) => /^(#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i.test(h.resolveVars(v).trim());
   const rootCssPlaceholder = ":root {\n  --color-primary: #0000ff;\n  --space-4: 16px;\n}\n\n.card {\n  padding: var(--space-4);\n}";
-  /** @param {FontEntry} f */
-  const fontMeta = (f) => (f.source === "upload"
+  const fontMeta = (f: FontEntry) => (f.source === "upload"
     ? `${f.weightRange ? f.weightRange.join("–") : f.weight}${f.style === "italic" ? " italic" : ""} · ${f.format}`
     : f.builtin ? "built-in" : "Google");
-  /** @param {FontEntry} f */
-  const fontStyle = (f) => `font-family:${h.fontStack(f.family)}${f.source === "upload" ? `;font-weight:${f.weight};font-style:${f.style}` : ""}`;
+  const fontStyle = (f: FontEntry) => `font-family:${h.fontStack(f.family)}${f.source === "upload" ? `;font-weight:${f.weight};font-style:${f.style}` : ""}`;
   const shortcuts = [["Command palette", "Ctrl K"], ["Select / Hand", "V / H"], ["Frame / Rect / Text", "F / R / T"], ["Pan", "Space + drag"],
     ["Fit / Selection / 100%", "Shift 1 / 2 / 0"], ["Parent / child", "Esc / Enter"], ["Duplicate / Delete", "Ctrl D / Del"], ["Preview screen", "P"],
     ["Undo / Redo", "Ctrl Z / Ctrl Shift Z"], ["Add flex / Snap", "Shift A / Shift G"], ["Copy HTML / Hide UI", "Ctrl C / Ctrl \\"]];

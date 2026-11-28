@@ -1,16 +1,17 @@
-<script>
+<script lang="ts">
   // Inspector for the selected layer or artboard, ordered like Figma's properties panel: layout, auto layout, fill,
   // appearance, text; shared classes; then the rarely needed details (name, tag, raw CSS) in a "Layer" section that
   // starts collapsed. Fields and buttons carry the same data-* attributes as before and are passed by Inspector.svelte
   // to the editor engine (input, change, keydown, click).
-  import { weft } from "../../lib/bridge.svelte.js";
+  import { weft } from "../../lib/bridge.svelte.ts";
   import Fld from "./Fld.svelte";
   import ColorFld from "./ColorFld.svelte";
   import Section from "./Section.svelte";
 
-  let { m } = $props();
+  import type { SingleModel } from "../../editor/inspector.ts";
+  let { m }: { m: SingleModel } = $props();
   const h = weft.h;
-  const n = $derived(m.node);
+  const n = $derived(m.node!); // Inspector.svelte shows this panel only when a layer is selected
   const st = $derived(n.styles);
   const ab = $derived(m.artboard);
   const abs = $derived(st.position === "absolute");
@@ -23,21 +24,17 @@
   const mine = $derived(n.classes || []);
   // What the layer's shared classes set (later classes win), so a field the layer doesn't set itself shows the class
   // value greyed out, as Figma does for values coming from a style, instead of a misleading "auto" or "none".
-  const fromClasses = $derived(Object.assign({}, ...mine.map((/** @type {string} */ c) => h.baseStylesOf(c))));
-  /** @param {string} key @param {string} fallback */
-  const ph = (key, fallback) => (fromClasses[key] != null ? h.px(fromClasses[key]) : fallback);
-  const avail = $derived(m.definedClasses.filter((/** @type {string} */ c) => !mine.includes(c)));
+  const fromClasses = $derived(Object.assign({}, ...mine.map((c: string) => h.baseStylesOf(c))));
+  const ph = (key: string, fallback: string) => (fromClasses[key] != null ? h.px(fromClasses[key]) : fallback);
+  const avail = $derived(m.definedClasses.filter((c: string) => !mine.includes(c)));
   const classable = $derived(Object.keys(h.classableStyles(n)).length > 0);
-  /** @param {string} c */
-  const summary = (c) => {
+  const summary = (c: string) => {
     const base = Object.entries(h.baseStylesOf(c)).map(([k, v]) => `${h.kebabCss(k)}: ${v}`).join("; ");
     const more = h.rulesUsing(c).length;
     return `${base || "(no base styles)"}${more ? ` + ${more} state / media / nested rule${more === 1 ? "" : "s"}` : ""}`;
   };
-  /** @param {number | null | string} pw @param {number | null | string} ph */
-  const presetOn = (pw, ph) => (!pw || h.px(st.width) == pw) && h.px(st.height) == ph; // eslint-disable-line eqeqeq
-  /** @param {string | undefined} v */
-  const justify = (v) => (v === "start" ? "flex-start" : v === "end" ? "flex-end" : v || "flex-start");
+  const presetOn = (pw: number | null | string, ph: number | null | string) => (!pw || h.px(st.width) == pw) && h.px(st.height) == ph; // eslint-disable-line eqeqeq
+  const justify = (v: string | undefined) => (v === "start" ? "flex-start" : v === "end" ? "flex-end" : v || "flex-start");
   const alignCells = $derived.by(() => {
     const col = st.flexDirection === "column";
     const vals = ["flex-start", "center", "flex-end"];

@@ -1,3 +1,5 @@
+<script lang="ts"></script>
+
 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
   <circle cx="4.5" cy="3.5" r="1.6" stroke="currentColor" stroke-width="1.3" />
   <circle cx="4.5" cy="12.5" r="1.6" stroke="currentColor" stroke-width="1.3" />

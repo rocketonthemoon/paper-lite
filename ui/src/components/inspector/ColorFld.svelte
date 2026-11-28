@@ -1,8 +1,8 @@
-<script>
+<script lang="ts">
   // Colour field: a swatch with a native picker plus a text input, both carrying {attr}={key} (data-style for layer
   // styles, data-page for the page surface). `fallback` is shown when the value is unset instead of the "no fill" slash.
-  import { weft } from "../../lib/bridge.svelte.js";
-  let { key, value, placeholder = "none", attr = "data-style", fallback = "" } = $props();
+  import { weft } from "../../lib/bridge.svelte.ts";
+  let { key, value, placeholder = "none", attr = "data-style", fallback = "" }: { key: string, value: string, placeholder?: string, attr?: string, fallback?: string } = $props();
   const h = weft.h;
   const shown = $derived(h.resolveVars(!value || value === "transparent" ? fallback : value));
 </script>

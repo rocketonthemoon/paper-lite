@@ -1,8 +1,8 @@
-<script>
+<script lang="ts">
   // A project card's menu on the dashboard (#dash-menu). The editor engine (src/editor) opens it for a card and places
   // it; the items run weft.dashMenuAction on that card's project.
   import { flushSync } from "svelte";
-  import { weft } from "../../lib/bridge.svelte.js";
+  import { weft } from "../../lib/bridge.svelte.ts";
 
   let onlyProject = $state(false);
   weft.events.addEventListener("dash-menu", () => { onlyProject = weft.dashMenuModel().onlyProject; flushSync(); });

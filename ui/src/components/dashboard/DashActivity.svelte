@@ -1,13 +1,12 @@
-<script>
+<script lang="ts">
   // Dashboard → Agent activity: recent edit sessions, filtered by who made them. "Revert session" restores the
   // checkpoint taken when the session started.
-  import { weft, clock } from "../../lib/bridge.svelte.js";
-  import { dash } from "../../lib/dashboard.svelte.js";
+  import { weft, clock } from "../../lib/bridge.svelte.ts";
+  import { dash } from "../../lib/dashboard.svelte.ts";
 
   let filter = $state("all");
   const shown = $derived(dash.m.sessions.filter((s) => (filter === "agent" ? s.source === "mcp" : filter === "you" ? s.source !== "mcp" : true)));
-  /** @param {Record<string, number> | undefined} tc */
-  const tools = (tc) => Object.entries(tc || {}).map(([k, v]) => `${k} ×${v}`).join(" · ");
+  const tools = (tc: Record<string, number> | undefined) => Object.entries(tc || {}).map(([k, v]) => `${k} ×${v}`).join(" · ");
 </script>
 
 <div class="dash-act-head">

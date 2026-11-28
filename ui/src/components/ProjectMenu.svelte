@@ -1,28 +1,24 @@
-<script>
+<script lang="ts">
   // The project menu under the project name: switch project, new, all projects, and rename / duplicate / export /
   // delete for the open one. New, rename and delete ask inside the menu (a small form) before acting.
   // Opening, closing on outside click and Escape stay in the editor engine (src/editor).
   import { flushSync } from "svelte";
-  import { weft, api, toast } from "../lib/bridge.svelte.js";
+  import { weft, api, toast } from "../lib/bridge.svelte.ts";
 
-  /** @typedef {{ label: string, value?: string, okText: string, danger?: boolean, input?: boolean, onOk: (value: string) => unknown }} MenuForm */
+  type MenuForm = { label: string, value?: string, okText: string, danger?: boolean, input?: boolean, onOk: (value: string) => unknown };
 
-  /** @type {ReturnType<typeof import("../lib/bridge.svelte.js").weft["projectMenu"]>} */
-  let m = $state.raw({ projects: [], current: null });
-  /** @type {MenuForm | null} */
-  let form = $state(null);
+  let m: ReturnType<typeof import("../lib/bridge.svelte.ts").weft["projectMenu"]> = $state.raw({ projects: [], current: null });
+  let form: MenuForm | null = $state(null);
   const refresh = () => { m = weft.projectMenu(); flushSync(); };
   weft.events.addEventListener("project-menu", () => { form = null; refresh(); });
   weft.events.addEventListener("projects", refresh);
 
   const close = () => weft.closeProjectMenu();
-  /** @param {string} id */
-  async function openProject(id) {
+  async function openProject(id: string) {
     close();
     if (id !== m.current?.id) await api("POST", `/api/projects/${encodeURIComponent(id)}/open`);
   }
-  /** @param {MenuForm} f */
-  function ask(f) {
+  function ask(f: MenuForm) {
     form = { input: true, value: "", danger: false, ...f };
   }
   async function submit() {
@@ -34,22 +30,20 @@
     form = null;
     await onOk(v);
   }
-  /** @param {KeyboardEvent} e */
-  function formKeys(e) {
+  function formKeys(e: KeyboardEvent) {
     e.stopPropagation();
     if (e.key === "Enter") submit();
     if (e.key === "Escape") form = null;
   }
-  /** @param {HTMLInputElement} el */
-  const focusSelect = (el) => { el.focus(); el.select(); };
+  const focusSelect = (el: HTMLInputElement) => { el.focus(); el.select(); };
 
   const cur = $derived(m.current);
   function newProject() {
-    ask({ label: "New project name", value: "Untitled", okText: "Create", onOk: (/** @type {string} */ name) => api("POST", "/api/projects", { name }) });
+    ask({ label: "New project name", value: "Untitled", okText: "Create", onOk: (name: string) => api("POST", "/api/projects", { name }) });
   }
   function rename() {
     if (!cur) return;
-    ask({ label: "Rename project", value: cur.name, okText: "Rename", onOk: (/** @type {string} */ name) => api("PATCH", `/api/projects/${encodeURIComponent(cur.id)}`, { name }) });
+    ask({ label: "Rename project", value: cur.name, okText: "Rename", onOk: (name: string) => api("PATCH", `/api/projects/${encodeURIComponent(cur.id)}`, { name }) });
   }
   async function duplicate() {
     close();

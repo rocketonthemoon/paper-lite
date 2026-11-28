@@ -1,11 +1,10 @@
-<script>
+<script lang="ts">
   // Where MCP agents are working: a dashed box around each layer they are editing, and a cursor with the agent's
   // name and current tool. Clicking a cursor selects and shows the layer it is on.
   import { flushSync } from "svelte";
-  import { weft } from "../../lib/bridge.svelte.js";
+  import { weft } from "../../lib/bridge.svelte.ts";
 
-  /** @type {import("../../editor/render.js").Overlay["agents"]} */
-  let a = $state.raw({ boxes: [], cursors: [] });
+  let a: import("../../editor/render.ts").Overlay["agents"] = $state.raw({ boxes: [], cursors: [] });
   weft.events.addEventListener("overlay", () => { a = weft.overlay.agents; flushSync(); });
 </script>
 

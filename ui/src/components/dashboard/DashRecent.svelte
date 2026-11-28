@@ -1,7 +1,7 @@
-<script>
+<script lang="ts">
   // Dashboard sidebar → the four most recently updated projects. Clicking one opens it.
-  import { weft } from "../../lib/bridge.svelte.js";
-  import { dash } from "../../lib/dashboard.svelte.js";
+  import { weft } from "../../lib/bridge.svelte.ts";
+  import { dash } from "../../lib/dashboard.svelte.ts";
 </script>
 
 {#each dash.m.recent as p (p.id)}

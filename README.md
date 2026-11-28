@@ -21,7 +21,7 @@ A self-hosted HTML/CSS design canvas with a built-in MCP server. AI agents build
 docker compose up -d --build    # or: podman compose up -d --build
 ```
 
-**Node.js 20+:**
+**Node.js 22.18+** (runs the `.ts` server files directly, with no build step):
 
 ```bash
 npm ci
@@ -57,7 +57,7 @@ If your client only supports stdio, start the server first, then use the relay:
   "mcpServers": {
     "weft": {
       "command": "node",
-      "args": ["/absolute/path/to/weft/server/mcp-stdio.js"],
+      "args": ["/absolute/path/to/weft/server/mcp-stdio.ts"],
       "env": { "WEFT_URL": "http://localhost:3000/mcp" }
     }
   }
@@ -87,25 +87,25 @@ than ignored.
 
 | File | Role |
 | --- | --- |
-| [`server/index.js`](server/index.js) | Express 5 server: REST API, SSE (`/events`), JSON persistence, history/checkpoints/comments/activity, export, and `/mcp` |
-| [`server/mcp-tools.js`](server/mcp-tools.js) | Zod schemas and handlers for all 62 MCP tools |
-| [`server/mcp-stdio.js`](server/mcp-stdio.js) | stdio ↔ HTTP relay for stdio-only clients |
-| [`server/model.js`](server/model.js) | Project/node/comment normalization, CSS and attribute validation |
-| [`server/html-import.js`](server/html-import.js) | `parse5`-based HTML → node converter used by `write_html` |
-| [`server/renderer.js`](server/renderer.js) | Chrome DevTools Protocol client for screenshots and computed styles |
-| [`server/checkpoint-store.js`](server/checkpoint-store.js) | Checkpoints as commits in a per-project bare git repo ([isomorphic-git](https://isomorphic-git.org)) |
-| [`server/fonts.js`](server/fonts.js) | Uploaded fonts (WOFF2/WOFF/TTF/OTF), Google Fonts, and `/fonts.css` |
-| [`server/components.js`](server/components.js) | Reusable components: definitions, instances and overrides |
-| [`server/selective-revert.js`](server/selective-revert.js) | Takes back one author's history steps while keeping everyone else's later changes (agent `undo`, Revert session) |
-| [`server/icons.js`](server/icons.js) | Icon registry (`<icon name>` in `write_html`) and SVG import |
-| [`server/design-tokens.js`](server/design-tokens.js) | Design tokens (W3C DTCG `tokens.json`) import/export and design lint |
-| [`server/audit.js`](server/audit.js) | Contrast and font checks run in the renderer (`audit`) |
+| [`server/index.ts`](server/index.ts) | Express 5 server: REST API, SSE (`/events`), JSON persistence, history/checkpoints/comments/activity, export, and `/mcp` |
+| [`server/mcp-tools.ts`](server/mcp-tools.ts) | Zod schemas and handlers for all 62 MCP tools |
+| [`server/mcp-stdio.ts`](server/mcp-stdio.ts) | stdio ↔ HTTP relay for stdio-only clients |
+| [`server/model.ts`](server/model.ts) | Project/node/comment normalization, CSS and attribute validation |
+| [`server/html-import.ts`](server/html-import.ts) | `parse5`-based HTML → node converter used by `write_html` |
+| [`server/renderer.ts`](server/renderer.ts) | Chrome DevTools Protocol client for screenshots and computed styles |
+| [`server/checkpoint-store.ts`](server/checkpoint-store.ts) | Checkpoints as commits in a per-project bare git repo ([isomorphic-git](https://isomorphic-git.org)) |
+| [`server/fonts.ts`](server/fonts.ts) | Uploaded fonts (WOFF2/WOFF/TTF/OTF), Google Fonts, and `/fonts.css` |
+| [`server/components.ts`](server/components.ts) | Reusable components: definitions, instances and overrides |
+| [`server/selective-revert.ts`](server/selective-revert.ts) | Takes back one author's history steps while keeping everyone else's later changes (agent `undo`, Revert session) |
+| [`server/icons.ts`](server/icons.ts) | Icon registry (`<icon name>` in `write_html`) and SVG import |
+| [`server/design-tokens.ts`](server/design-tokens.ts) | Design tokens (W3C DTCG `tokens.json`) import/export and design lint |
+| [`server/audit.ts`](server/audit.ts) | Contrast and font checks run in the renderer (`audit`) |
 | [`ui/`](ui/) | Browser canvas UI source (Vite + Svelte 5; `npm run build` writes `public/`). [`ui/index.html`](ui/index.html) is the page (markup and CSS); [`ui/src/editor/`](ui/src/editor/) is the canvas engine and editor state, and panels and menus are Svelte components in [`ui/src/components/`](ui/src/components/) |
-| [`shared/root-css.js`](shared/root-css.js) | Root CSS parser/serialiser used by both the server and the editor (served at `/root-css.js`) |
-| [`shared/css-properties.js`](shared/css-properties.js) | Every CSS property Chrome knows, for "isn't a CSS property" hints (`npm run gen:css-properties`) |
+| [`shared/root-css.ts`](shared/root-css.ts) | Root CSS parser/serialiser used by both the server and the editor (served at `/root-css.ts`) |
+| [`shared/css-properties.ts`](shared/css-properties.ts) | Every CSS property Chrome knows, for "isn't a CSS property" hints (`npm run gen:css-properties`) |
 | [`scripts/`](scripts/) | UI build check before `npm start`, the undo fuzzer (`npm run fuzz:undo`), and the CSS property list generator |
 | [`test/`](test/) | `node:test` suites (`npm test`) and the linter (`npm run lint`) |
-| [`scripts/`](scripts/) | `ensure-ui-build.mjs`: rebuilds `public/` before `npm start` when `ui/` changed |
+| [`scripts/`](scripts/) | `ensure-ui-build.ts`: rebuilds `public/` before `npm start` when `ui/` changed |
 | [`docs/todo.txt`](docs/todo.txt) | Original redesign backlog (historical notes) |
 
 ## HTTP endpoints
@@ -179,7 +179,7 @@ Each project's checkpoints are commits in a git repo (`DATA_DIR/projects/<id>.gi
 | `CHROME_FLAGS` | empty (`--no-sandbox --disable-dev-shm-usage --disable-gpu` in Docker) | Extra Chrome flags, space-separated |
 | `TAB_MEASURE_MS` | `500` | `get_computed_styles` first asks open editor tabs, which already have the artboard laid out (a few ms, and no headless Chrome start). A tab answers only if it shows that artboard at the current version; otherwise, or after this long, headless Chrome measures. `0` always uses headless Chrome |
 | `PERSIST_THROTTLE_MS` | `300` | Edits apply in memory at once; disk writes are coalesced to at most one per this interval (`0` writes immediately). Pending writes are flushed on shutdown |
-| `WEFT_URL` (or `PAPER_LITE_URL`) | `http://localhost:3000/mcp` | Server URL used by `server/mcp-stdio.js` |
+| `WEFT_URL` (or `PAPER_LITE_URL`) | `http://localhost:3000/mcp` | Server URL used by `server/mcp-stdio.ts` |
 
 ## Development
 
@@ -187,11 +187,11 @@ Each project's checkpoints are commits in a git repo (`DATA_DIR/projects/<id>.gi
 npm run build  # build the editor UI: ui/ -> public/ (not committed)
 npm run dev:ui # editor with hot reload on :5173; run `npm start` alongside for the API on :3000
 npm run lint   # syntax, CSS/DOM checks, ESLint
-npm run typecheck  # TypeScript checks the server, shared code, scripts and test helpers (strict) and the editor UI (svelte-check, strict except implicit any): JSDoc types, no build step
+npm run typecheck  # tsc for the server, shared code and scripts (strict) and the tests, svelte-check for the editor UI (strict). See CONTRIBUTING.md
 npm test       # builds the UI, then unit, MCP tool coverage, integration, stdio relay, browser E2E
 npm run fuzz:undo           # random edits by two agents and the user, checking undo / session revert keep the
                             # document consistent (SEEDS=1,2,3 N=500 for longer runs)
-npm run gen:css-properties  # regenerate shared/css-properties.js after upgrading Chrome
+npm run gen:css-properties  # regenerate shared/css-properties.ts after upgrading Chrome
 ```
 
 Browser tests need Chrome or Chromium installed and are skipped if none is found.

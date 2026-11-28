@@ -16,7 +16,7 @@ for what changed.
 
 ## Maintenance
 
-### `shared/css-properties.js` needs regenerating after a Chrome upgrade
+### `shared/css-properties.ts` needs regenerating after a Chrome upgrade
 - **What happens:** the list behind the "isn't a CSS property" hint is a snapshot of one Chrome version.
 - **Impact:** a property a later Chrome adds would get a false hint until the list is regenerated.
 - **To do:** run `npm run gen:css-properties` after upgrading Chrome and commit the result.

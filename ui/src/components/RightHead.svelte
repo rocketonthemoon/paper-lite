@@ -1,11 +1,11 @@
-<script>
+<script lang="ts">
   // Header above the inspector: the selected layer or artboard with its actions ("N layers" for several, without
   // Preview), or the page with its counts.
   // Its buttons (preview, zoom, duplicate, delete) run weft.inspectorAction, like the inspector's.
   import { flushSync } from "svelte";
-  import { weft } from "../lib/bridge.svelte.js";
+  import { weft } from "../lib/bridge.svelte.ts";
 
-  let m = $state.raw(/** @type {ReturnType<typeof import("../lib/bridge.svelte.js").weft["rightHeadModel"]> | null} */ (null));
+  let m = $state.raw(((null) as ReturnType<typeof import("../lib/bridge.svelte.ts").weft["rightHeadModel"]> | null));
   weft.events.addEventListener("right-head", () => { m = weft.rightHeadModel(); flushSync(); });
 </script>
 
