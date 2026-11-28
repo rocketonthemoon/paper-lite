@@ -19,6 +19,9 @@ import { htmlToSpecs } from "./html-import.js";
 import { Renderer } from "./renderer.js";
 import { registerTools, SERVER_INSTRUCTIONS } from "./mcp-tools.js";
 import { escHtml, exportCode, exportProjectZip, setupExport, toHtml } from "./export.js";
+import {
+  addComment, agentVisibleComment, deleteComment, listComments, mcpGetComments, openCommentCount, replyComment, setupComments, updateComment,
+} from "./comments.js";
 import { CheckpointRepo } from "./checkpoint-store.js";
 import { MAX_ICONS, expandIconSpecs, parseSvgIcon } from "./icons.js";
 import { analyzeDesignLint, exportDesignTokens, importDesignTokens } from "./design-tokens.js";
@@ -2335,150 +2338,11 @@ function writeHtml({ html, parentId, targetNodeId, mode = "insert-children", ind
   };
 }
 
-// ---------------------------------------------------------------------------
-// Comments (pinned to nodeId; persisted in project JSON, excluded from exports)
-// ---------------------------------------------------------------------------
-function latestMcpStep() {
-  for (let i = historyCursor; i >= 0; i--) {
-    if (historyTimeline[i].source === "mcp") {
-      const e = historyTimeline[i];
-      return { historyId: e.id, label: e.label, nodeIds: e.nodeIds || [], step: i + 1 };
-    }
-  }
-  return null;
-}
-
-/** @param {{ status?: string, nodeId?: string, agentView?: boolean }} [filter] */
-function listComments({ status, nodeId, agentView = false } = {}) {
-  const list = state.comments || [];
-  return list.filter((c) => {
-    if (agentView && c.agentsCanSee === false) return false;
-    if (nodeId && c.nodeId !== nodeId) return false;
-    if (status && c.status !== status) return false;
-    return true;
-  });
-}
-
-function addComment({ nodeId, text, agentsCanSee = true }) {
-  const node = getNode(nodeId);
-  if (isPage(nodeId)) throw new HttpError(400, "Comments must attach to a layer or artboard");
-  const cleanText = String(text ?? "").trim().slice(0, 4000);
-  if (!cleanText) throw new HttpError(400, "Comment text cannot be empty");
-  const now = new Date().toISOString();
-  const thread = {
-    id: newId(),
-    nodeId,
-    pageId: pageOf(nodeId),
-    layerName: node.name,
-    status: "open",
-    agentsCanSee: agentsCanSee !== false,
-    messages: [{ id: newId(), author: "you", text: cleanText, at: now }],
-    createdAt: now,
-  };
-  if (!state.comments) state.comments = [];
-  state.comments.push(thread);
-  persist({ touchUpdatedAt: false });
-  sendEvent("comments", { comments: state.comments });
-  return thread;
-}
-
-/** @param {string} id @param {{ text?: string, author?: string, linkStep?: boolean, agentsCanSee?: boolean, reopen?: boolean }} [reply] */
-function replyComment(id, { text, author = "you", linkStep = false, agentsCanSee, reopen = false } = {}) {
-  const thread = (state.comments || []).find((c) => c.id === id);
-  if (!thread) throw new HttpError(404, `Comment "${id}" not found`);
-  const fullText = String(text ?? "").trim();
-  const cleanText = fullText.slice(0, 4000);
-  if (!cleanText) throw new HttpError(400, "Reply text cannot be empty");
-  const now = new Date().toISOString();
-  const isAgent = author !== "you";
-  const linkedStep = isAgent && linkStep ? latestMcpStep() : null;
-  thread.messages.push({
-    id: newId(),
-    author: cleanName(author, "you"),
-    text: cleanText,
-    at: now,
-    ...(linkedStep ? { linkedStep } : {}),
-  });
-  if (agentsCanSee !== undefined && !isAgent) thread.agentsCanSee = Boolean(agentsCanSee);
-  // A thread the user resolved stays resolved when an agent adds a note to it, unless the agent reopens it on purpose.
-  // A reply from the user reopens it: they're asking again.
-  const keptResolved = isAgent && thread.status === "resolved" && !reopen;
-  if (!keptResolved) thread.status = isAgent ? "replied" : "open";
-  persist({ touchUpdatedAt: false });
-  sendEvent("comments", {
-    comments: state.comments,
-    ...(isAgent ? { replyNotification: { commentId: thread.id, nodeId: thread.nodeId, author: cleanName(author, "Claude"), text: cleanText } } : {}),
-  });
-  return {
-    ...thread,
-    ...(fullText.length > cleanText.length ? { truncated: `Reply cut to ${cleanText.length} of ${fullText.length} characters` } : {}),
-    ...(keptResolved ? { note: "The thread was resolved and stays resolved; pass reopen: true to reopen it" } : {}),
-  };
-}
-
-/** @param {string} id @param {{ status?: string, agentsCanSee?: boolean }} [change] */
-function updateComment(id, { status, agentsCanSee } = {}) {
-  const thread = (state.comments || []).find((c) => c.id === id);
-  if (!thread) throw new HttpError(404, `Comment "${id}" not found`);
-  const now = new Date().toISOString();
-  if (status !== undefined) {
-    if (!["open", "read", "replied", "resolved"].includes(status)) throw new HttpError(400, "Invalid comment status");
-    thread.status = status;
-    if (status === "read") thread.readAt = now;
-    if (status === "resolved") thread.resolvedAt = now;
-  }
-  if (agentsCanSee !== undefined) thread.agentsCanSee = Boolean(agentsCanSee);
-  persist({ touchUpdatedAt: false });
-  sendEvent("comments", { comments: state.comments });
-  return thread;
-}
-
-function deleteComment(id) {
-  const before = (state.comments || []).length;
-  state.comments = (state.comments || []).filter((c) => c.id !== id);
-  if (state.comments.length === before) throw new HttpError(404, `Comment "${id}" not found`);
-  persist({ touchUpdatedAt: false });
-  sendEvent("comments", { comments: state.comments });
-  return { deleted: id };
-}
-
-/** @param {{ status?: string, nodeId?: string }} [filter] */
-function mcpGetComments({ status, nodeId } = {}) {
-  const list = listComments({ status, nodeId, agentView: true });
-  const now = new Date().toISOString();
-  let changed = false;
-  for (const c of list) {
-    if (c.status === "open") {
-      c.status = "read";
-      c.readAt = now;
-      changed = true;
-    } else if (!c.readAt && c.status !== "resolved") {
-      c.readAt = now;
-      changed = true;
-    }
-  }
-  if (changed) {
-    persist({ touchUpdatedAt: false });
-    sendEvent("comments", { comments: state.comments });
-  }
-  return list.map((c) => ({
-    ...c,
-    layerName: state.nodes[c.nodeId]?.name || null,
-    layerDeleted: !state.nodes[c.nodeId],
-  }));
-}
-
-// Threads hidden from agents must stay hidden on every MCP path, not just get_comments: answer "not found" so an
-// agent holding a private thread's id can neither read it (via the reply/resolve result) nor post into it.
-function agentVisibleComment(id) {
-  const thread = (state.comments || []).find((c) => c.id === id);
-  if (!thread || thread.agentsCanSee === false) throw new HttpError(404, `Comment "${id}" not found`);
-  return thread;
-}
-
-function openCommentCount() {
-  return (state.comments || []).filter((c) => c.agentsCanSee !== false && c.status !== "resolved").length;
-}
+// Comments live in comments.js; they read the open document and undo history, and save and broadcast through these.
+setupComments({
+  getState: () => state, getHistory: () => ({ timeline: historyTimeline, cursor: historyCursor }),
+  getNode, isPage, pageOf, persist, sendEvent,
+});
 
 // Export (HTML, JSX, project .zip) lives in export.js; it reads the open document, fonts and other projects through these.
 setupExport({ getState: () => state, getFonts: () => fonts, publicUrl: PUBLIC_URL, readProject });
