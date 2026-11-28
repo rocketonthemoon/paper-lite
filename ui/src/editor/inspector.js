@@ -2,7 +2,7 @@
 // and what their fields and buttons do: Inspector.svelte and RightHead.svelte pass their events to the functions
 // below (inspectorChange, inspectorKeydown, inspectorAction, …).
 import { ed } from "./state.js";
-import { $, api, elOf, inspector, inspectorFoot, num, patch, patchStyles, px, toast } from "./core.js";
+import { $, $input, errMsg, api, elOf, inspector, inspectorFoot, num, patch, patchStyles, px, toast } from "./core.js";
 import { classUsage, definedClassList, rootOf, setViewportOverride } from "./render.js";
 import { duplicateSelected, removeSelected } from "./selection.js";
 import { zoomCmd } from "./view.js";
@@ -44,7 +44,7 @@ export const classableStyles = (n) => Object.fromEntries(Object.entries(n.styles
 async function applyRootCssText(css) {
   // Classes missing from the new text are removed from their layers too; say so before doing it.
   let kept;
-  try { kept = new Set(WeftRootCss.definedClasses(WeftRootCss.parse(css))); } catch (err) { return toast(err.message, { ms: 6000 }); }
+  try { kept = new Set(WeftRootCss.definedClasses(WeftRootCss.parse(css))); } catch (err) { return toast(errMsg(err), { ms: 6000 }); }
   const dropped = definedClassList().filter((c) => !kept.has(c) && classUsage(c));
   if (dropped.length && !confirm(`${dropped.map((c) => `.${c} (${classUsage(c)} layer${classUsage(c) === 1 ? "" : "s"})`).join(", ")} will be removed from the layers using ${dropped.length === 1 ? "it" : "them"}. Continue?`)) return;
   const res = await api("PATCH", "/api/root-css", { css, replace: true });
@@ -72,7 +72,7 @@ async function makeClassFrom(id) {
 export function renderInspector(force = false) {
   if (!ed.S) return;
   const a = document.activeElement;
-  if (!force && inspector.contains(a) && a.matches("input:not([type=checkbox]):not([type=color]), textarea, select")) { ed.inspectorDirty = true; return; }
+  if (!force && a && inspector.contains(a) && a.matches("input:not([type=checkbox]):not([type=color]), textarea, select")) { ed.inspectorDirty = true; return; }
   ed.inspectorDirty = false;
   renderRightHead();
   // Copy actions live in the context bar and the Export menu; the footer stays empty.
@@ -156,7 +156,7 @@ const STEP_KEYS = new Set(["left", "top", "width", "height", "fontSize", "border
 export function screenOf(id) {
   let n = ed.S?.nodes[id];
   while (n && n.parentId && !ed.S.pages.includes(n.parentId)) n = ed.S.nodes[n.parentId];
-  return n && ed.S.pages.includes(n.parentId) ? n.id : null;
+  return n?.parentId && ed.S.pages.includes(n.parentId) ? n.id : null;
 }
 export function openPreview(id) {
   const ab = screenOf(id);
@@ -213,7 +213,7 @@ export async function downloadZip(projectId = ed.S?.id, format = "html") {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast(`Exported ${fileName}`);
   } catch (err) {
-    toast(err.message);
+    toast(errMsg(err));
   }
 }
 
@@ -277,12 +277,12 @@ export function inspectorChange(e) {
 export function inspectorKeydown(e) {
   if (e.key === "Enter" && e.target.id === "css-json" && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
-    inspector.querySelector('[data-action="apply-css"]')?.click();
+    $('[data-action="apply-css"]', inspector)?.click();
     return;
   }
   if (e.key === "Enter" && e.target.id === "root-css" && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
-    inspector.querySelector('[data-action="apply-root-css"]')?.click();
+    $('[data-action="apply-root-css"]', inspector)?.click();
     return;
   }
   if ((e.key === "ArrowUp" || e.key === "ArrowDown") && e.target.matches("input[data-style]") && STEP_KEYS.has(e.target.dataset.style)) {
@@ -296,7 +296,7 @@ export function inspectorKeydown(e) {
     }
     return;
   }
-  if (e.key === "Enter" && e.target.id === "google-family") { e.preventDefault(); $("#right").querySelector('[data-action="add-google"]')?.click(); return; }
+  if (e.key === "Enter" && e.target.id === "google-family") { e.preventDefault(); $('[data-action="add-google"]', $("#right"))?.click(); return; }
   if (e.key === "Enter" && e.target.matches("input")) e.target.blur();
   if (e.key === "Escape" && e.target.matches("input, textarea")) {
     cancellingField = e.target;
@@ -326,9 +326,9 @@ export async function inspectorAction(b) {
     if (f && confirm(`Remove ${f.family} from the font library? Layers using it fall back to their fallback fonts.`)) await api("DELETE", `/api/fonts/${encodeURIComponent(f.id)}`);
     return;
   }
-  if (act === "apply-root-css") return applyRootCssText($("#root-css").value);
+  if (act === "apply-root-css") return applyRootCssText($input("#root-css").value);
   if (act === "add-google") {
-    const family = $("#google-family").value.trim();
+    const family = $input("#google-family").value.trim();
     if (!family) return toast("Type a Google Fonts family name");
     if (await api("POST", "/api/fonts/google", { family })) toast(`Added ${family}`);
     return;
@@ -356,7 +356,7 @@ export async function inspectorAction(b) {
   if (act === "clear") return patchStyles(ed.sel, { [b.dataset.key]: null });
   if (act === "apply-css") {
     let styles;
-    try { styles = JSON.parse($("#css-json").value); } catch (err) { return toast(`Invalid JSON: ${err.message}`); }
+    try { styles = JSON.parse($input("#css-json").value); } catch (err) { return toast(`Invalid JSON: ${errMsg(err)}`); }
     if (!styles || typeof styles !== "object" || Array.isArray(styles)) return toast("CSS must be a JSON object");
     if (await patch(ed.sel, { styles, replaceStyles: true })) toast("CSS applied");
   }

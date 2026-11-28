@@ -26,29 +26,33 @@ import RootVars from "./components/RootVars.svelte";
 import DashMenu from "./components/dashboard/DashMenu.svelte";
 import DashDialog from "./components/dashboard/DashDialog.svelte";
 
-mount(HistoryPanel, { target: document.getElementById("history-panel") });
-mount(CommentsPanel, { target: document.getElementById("comments-panel") });
-mount(CommandPalette, { target: document.getElementById("cmdk") });
-mount(LayersPanel, { target: document.getElementById("layers") });
-mount(PagesList, { target: document.getElementById("pages") });
-mount(ProjectMenu, { target: document.getElementById("project-menu") });
-mount(DashContent, { target: document.getElementById("dash-content") });
-mount(DashRecent, { target: document.getElementById("dash-recent-list") });
-mount(DashActivity, { target: document.getElementById("dash-activity") });
-mount(RightHead, { target: document.getElementById("right-head") });
-mount(Inspector, { target: document.getElementById("inspector") });
-mount(CommentPins, { target: document.getElementById("comment-pins") });
-mount(CommentThread, { target: document.getElementById("comment-thread") });
-mount(ArtboardLabels, { target: document.getElementById("labels") });
-mount(ContextBar, { target: document.getElementById("ctx-bar") });
-mount(AgentsLayer, { target: document.getElementById("agents") });
-mount(Crumbs, { target: document.getElementById("crumbs") });
-mount(ExportMenu, { target: document.getElementById("export-menu") });
-mount(FontList, { target: document.getElementById("font-families") });
-mount(Toast, { target: document.getElementById("toast") });
-mount(RootVars, { target: document.getElementById("root-vars") });
-mount(DashMenu, { target: document.getElementById("dash-menu") });
-mount(DashDialog, { target: document.getElementById("dash-modal") });
+// Every mount point is in ui/index.html (test/lint.mjs checks the ids exist).
+/** @param {string} id */
+const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
+
+mount(HistoryPanel, { target: byId("history-panel") });
+mount(CommentsPanel, { target: byId("comments-panel") });
+mount(CommandPalette, { target: byId("cmdk") });
+mount(LayersPanel, { target: byId("layers") });
+mount(PagesList, { target: byId("pages") });
+mount(ProjectMenu, { target: byId("project-menu") });
+mount(DashContent, { target: byId("dash-content") });
+mount(DashRecent, { target: byId("dash-recent-list") });
+mount(DashActivity, { target: byId("dash-activity") });
+mount(RightHead, { target: byId("right-head") });
+mount(Inspector, { target: byId("inspector") });
+mount(CommentPins, { target: byId("comment-pins") });
+mount(CommentThread, { target: byId("comment-thread") });
+mount(ArtboardLabels, { target: byId("labels") });
+mount(ContextBar, { target: byId("ctx-bar") });
+mount(AgentsLayer, { target: byId("agents") });
+mount(Crumbs, { target: byId("crumbs") });
+mount(ExportMenu, { target: byId("export-menu") });
+mount(FontList, { target: byId("font-families") });
+mount(Toast, { target: byId("toast") });
+mount(RootVars, { target: byId("root-vars") });
+mount(DashMenu, { target: byId("dash-menu") });
+mount(DashDialog, { target: byId("dash-modal") });
 
 // The editor engine (src/editor) starts first (this module loads after it), so it may already have sent data, or the user may
 // have opened the palette, before these components listened. Replay the current state now.
@@ -57,16 +61,16 @@ replay("history");
 replay("comments");
 replay("layers");
 replay("pages");
-if (!document.getElementById("project-menu").hidden) replay("project-menu");
-if (!document.getElementById("dashboard").hidden) replay("dashboard");
+if (!byId("project-menu").hidden) replay("project-menu");
+if (!byId("dashboard").hidden) replay("dashboard");
 replay("right-head");
 replay("inspector");
 replay("overlay");
 replay("fonts");
 replay("toast");
 replay("root-vars");
-if (!document.getElementById("dash-modal").hidden) replay("dash-modal");
-if (!document.getElementById("export-menu").hidden) replay("export-menu");
+if (!byId("dash-modal").hidden) replay("dash-modal");
+if (!byId("export-menu").hidden) replay("export-menu");
 replay("comment-pins");
 replay("comment-thread");
-if (!document.getElementById("cmdk").hidden) replay("cmdk-open");
+if (!byId("cmdk").hidden) replay("cmdk-open");

@@ -1,6 +1,6 @@
 // Selection, inline text editing, creating / duplicating / deleting layers, and the current tool.
 import { ed } from "./state.js";
-import { api, elOf, expanded, isTextNode, markSelected, patch, saveExpanded, selectedIds, stage, topmostSelected } from "./core.js";
+import { nodeOf, api, elOf, expanded, isTextNode, markSelected, patch, saveExpanded, selectedIds, stage, topmostSelected } from "./core.js";
 import { markStale, render, renderLayers, updateOverlay } from "./render.js";
 import { renderInspector } from "./inspector.js";
 
@@ -67,7 +67,7 @@ export const batchEdit = (ops) => api("POST", "/api/nodes/batch", { ops });
 
 export function pathTo(id) {
   const path = [];
-  for (let n = ed.S.nodes[id]; n && n.id !== ed.S.rootId; n = ed.S.nodes[n.parentId]) path.unshift(n.id);
+  for (let n = nodeOf(id); n && n.id !== ed.S.rootId; n = nodeOf(n.parentId)) path.unshift(n.id);
   return path;
 }
 
@@ -76,7 +76,7 @@ export function pickTarget(deepest) {
   if (ed.sel) {
     const i = path.indexOf(ed.sel);
     if (i > 0) return ed.sel;
-    const pi = path.indexOf(ed.S.nodes[ed.sel]?.parentId);
+    const pi = path.indexOf(nodeOf(ed.sel)?.parentId ?? "");
     if (pi >= 0 && path[pi + 1]) return path[pi + 1];
   }
   return path[1] || path[0];
@@ -95,7 +95,7 @@ export function startEdit(id) {
   el.focus();
   const range = document.createRange();
   range.selectNodeContents(el);
-  const s = getSelection(); s.removeAllRanges(); s.addRange(range);
+  const s = getSelection(); s?.removeAllRanges(); s?.addRange(range);
   // Escape and Enter both keep what was typed, as in Figma: dropping the typing on Escape lost work (Ctrl+Z undoes
   // an edit you didn't want). The listeners last for this edit only, so editing the same layer again doesn't stack them.
   ed.editListeners?.abort();
@@ -118,7 +118,7 @@ export function finishEdit(commit) {
   ed.editListeners = null;
   const text = el ? el.innerText.replace(/\n$/, "") : ed.editOriginal;
   if (el) { el.contentEditable = "false"; el.classList.remove("editing"); markStale(el); }
-  getSelection().removeAllRanges();
+  getSelection()?.removeAllRanges();
   if (commit && text !== ed.editOriginal) patch(id, { text });
   else render();
 }
@@ -133,7 +133,7 @@ export async function removeSelected() {
   if (!ed.sel || !ed.S?.nodes[ed.sel]) return;
   const epoch = ed.selEpoch, parent = ed.S.nodes[ed.sel].parentId;
   const ok = await api("DELETE", `/api/nodes/${encodeURIComponent(ed.sel)}`);
-  if (ok && ed.selEpoch === epoch) select(parent === ed.S.rootId || !ed.S.nodes[parent] ? null : parent);
+  if (ok && ed.selEpoch === epoch) select(parent === ed.S.rootId || !nodeOf(parent) ? null : parent);
 }
 
 // Only jump to the new layer if the user hasn't selected something else (or switched tools) while the request ran.

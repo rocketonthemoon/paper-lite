@@ -4,6 +4,7 @@
   import { flushSync } from "svelte";
   import { weft } from "../../lib/bridge.svelte.js";
 
+  /** @type {import("../../editor/render.js").Overlay["agents"]} */
   let a = $state.raw({ boxes: [], cursors: [] });
   weft.events.addEventListener("overlay", () => { a = weft.overlay.agents; flushSync(); });
 </script>

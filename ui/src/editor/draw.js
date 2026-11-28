@@ -28,7 +28,7 @@ export function startCreate(e) {
     let w = Math.abs(bx - a.x) / ed.view.z, h = Math.abs(by - a.y) / ed.view.z;
     let parentId = ed.S.rootId;
     const board = boardId && isArtboard(boardId) ? elOf(boardId) : null; // the artboard's current element, if it still exists
-    if (board) {
+    if (board && boardId) {
       const br = board.getBoundingClientRect();
       parentId = boardId;
       x = (Math.min(a.cx, u.clientX) - br.left) / ed.view.z;

@@ -2,11 +2,20 @@
 // changed nodes are rebuilt), the view transform and grid, and the measurements the overlay components draw
 // (labels, context bar, agents; ../components/canvas) plus the layer rows for the Layers panel.
 import { ed } from "./state.js";
-import { $, GRID, SVG_NS, SVG_TAGS, VOID_TAGS, app, commentsPanelEl, elOf, expanded, isArtboard, isDarkColor, isTextNode, markSelected, px, selectedIds, stage, viewKey, world } from "./core.js";
+import { $, nodeOf, GRID, SVG_NS, SVG_TAGS, VOID_TAGS, app, commentsPanelEl, elOf, expanded, isArtboard, isDarkColor, isTextNode, markSelected, px, selectedIds, stage, viewKey, world } from "./core.js";
 import { renderInspector } from "./inspector.js";
 import { shareSelection, startEdit } from "./selection.js";
 import { renderPages } from "./pages.js";
 import { renderCommentPins, renderCommentsPanel, updateCommentsBadge } from "./comments.js";
+/**
+ * What the canvas overlay components draw (canvas/*.svelte), measured by updateOverlay().
+ * @typedef {{ id: string, name: string, dim: string, vp: number | null, sel: boolean, x: number, y: number, maxW: number }} OverlayLabel
+ * @typedef {{ name: string, preview: boolean, canFlex: boolean, isFlex: boolean }} OverlayCtx
+ * @typedef {{ x: number, y: number, w: number, h: number, color: string }} OverlayBox
+ * @typedef {{ nodeId: string, look: boolean, color: string, name: string, sub: string, x: number, y: number, flipX: boolean, flipY: boolean }} OverlayCursor
+ * @typedef {{ labels: OverlayLabel[], ctx: OverlayCtx | null, agents: { boxes: OverlayBox[], cursors: OverlayCursor[] },
+ *   crumbs: { page: string, artboard: string } }} Overlay
+ */
 
 // Root CSS: one project-wide stylesheet (variables, classes, states, @media, nesting), parsed and serialised by
 // /root-css.js exactly like on the server. The canvas renders it as a real stylesheet scoped to the world, with each
@@ -161,7 +170,7 @@ export function render() {
   if (ed.multi.length) {
     ed.multi = ed.multi.filter((id) => ed.S.nodes[id]);
     if (ed.multi.length < 2) { ed.sel = ed.multi[0] ?? null; ed.multi = []; }
-    else if (!ed.multi.includes(ed.sel)) ed.sel = ed.multi[ed.multi.length - 1];
+    else if (!(ed.sel && ed.multi.includes(ed.sel))) ed.sel = ed.multi[ed.multi.length - 1];
   }
   if (ed.sel && !ed.S.nodes[ed.sel]) ed.sel = null;
   if (ed.hoverId && !ed.S.nodes[ed.hoverId]) ed.hoverId = null;
@@ -202,7 +211,8 @@ export function applyView() {
   world.style.transform = `translate(${ed.view.x}px, ${ed.view.y}px) scale(${ed.view.z})`;
   updateGrid();
   $("#zoom-btn").textContent = `${Math.round(ed.view.z * 100)}%`;
-  if (viewKey()) localStorage.setItem(viewKey(), JSON.stringify(ed.view));
+  const key = viewKey();
+  if (key) localStorage.setItem(key, JSON.stringify(ed.view));
   updateOverlay();
 }
 
@@ -287,12 +297,12 @@ export function updateOverlay() {
     return { x: x0, y: y0, w: Math.max(...rs.map((r) => r.x + r.w)) - x0, h: Math.max(...rs.map((r) => r.y + r.h)) - y0 };
   };
   const selRect = multiRects.length ? unionOf(multiRects) : selEl ? rectOnStage(selEl) : null;
-  const selNode = ed.sel && ed.S.nodes[ed.sel];
+  const selNode = nodeOf(ed.sel);
   const onStage = selRect && selRect.x + selRect.w > 0 && selRect.x < stage.clientWidth && selRect.y + selRect.h > 44 && selRect.y < stage.clientHeight;
   const showCtx = Boolean(onStage && selNode && !ed.multi.length && !ed.busy && !ed.editingId && ed.tool === "select");
-  const ctx = showCtx ? {
+  const ctx = showCtx && selNode ? {
     name: selNode.name,
-    preview: isArtboard(ed.sel), // screens only; layers preview from the inspector header or P
+    preview: Boolean(isArtboard(selNode.id)), // screens only; layers preview from the inspector header or P
     canFlex: !VOID_TAGS.has(selNode.tag) && !SVG_TAGS.has(selNode.tag),
     isFlex: selNode.styles.display === "flex" || selNode.styles.display === "inline-flex",
   } : null;
@@ -322,8 +332,8 @@ export function updateOverlay() {
     }
   }
   const root = ed.S.nodes[ed.S.rootId];
-  let ab = ed.sel && ed.S.nodes[ed.sel];
-  while (ab && ab.parentId !== ed.S.rootId) ab = ed.S.nodes[ab.parentId];
+  let ab = nodeOf(ed.sel);
+  while (ab && ab.parentId !== ed.S.rootId) ab = nodeOf(ab.parentId);
   const abNode = ab || ed.S.nodes[root.children[0]];
   const crumbs = { page: root.name || "Page 1", artboard: abNode ? abNode.name : (root.children.length ? "" : "Empty canvas") };
   window.weft.overlay = { labels, ctx, agents: { boxes, cursors }, crumbs };
@@ -334,13 +344,13 @@ export function updateOverlay() {
   if (multiRects.length) $("#sel-size").textContent = `${ed.multi.length} layers`;
   else if (selEl) { const { w, h } = layoutSize(selEl); $("#sel-size").textContent = `${Math.round(w)} × ${Math.round(h)}`; }
   const outlines = $("#multi-boxes");
-  while (outlines.children.length > multiRects.length) outlines.lastChild.remove();
+  while (outlines.children.length > multiRects.length) outlines.lastChild?.remove();
   while (outlines.children.length < multiRects.length) outlines.append(Object.assign(document.createElement("span"), { className: "multi-box" }));
   multiRects.forEach((r, i) => placeBox(outlines.children[i], r));
   // Contextual quick-action bar above the selection (kept clear of the artboard label, pill and HUD), placed after
   // its contents are rendered so its size is known.
   const ctxBar = $("#ctx-bar");
-  if (showCtx) {
+  if (showCtx && selRect) {
     ctxBar.style.display = "flex";
     const abOffset = isArtboard(ed.sel) ? 24 : 8;
     const bw = ctxBar.offsetWidth || 260, bh = ctxBar.offsetHeight || 30;

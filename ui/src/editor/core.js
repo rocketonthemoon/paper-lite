@@ -27,12 +27,26 @@ export function ago(iso) {
   return new Date(iso).toLocaleDateString();
 }
 
-export const $ = (s, r = document) => r.querySelector(s);
+// Elements the editor looks up by id are in ui/index.html (test/lint.mjs checks every id exists), so this never returns null for them.
+/** @param {string} s @param {ParentNode} [r] @returns {HTMLElement} */
+export const $ = (s, r = document) => /** @type {HTMLElement} */ (r.querySelector(s));
+/** An <input> (or <textarea>) looked up like $(). @param {string} s @returns {HTMLInputElement} */
+export const $input = (s) => /** @type {HTMLInputElement} */ ($(s));
+// The element an event came from: the editor only listens on elements, so the target is always one.
+/** @param {Event} e */
+export const tgt = (e) => /** @type {HTMLElement} */ (e.target);
+/** The nearest element matching `sel` from where the event came from. @param {Event} e @param {string} sel */
+export const closestTo = (e, sel) => /** @type {HTMLElement | null} */ (tgt(e).closest(sel));
+/** A layer by id; undefined for no id (null parentId, nothing selected) or a layer that no longer exists. @param {string | null | undefined} id */
+export const nodeOf = (id) => (id == null ? undefined : ed.S.nodes[id]);
+/** @param {unknown} err */
+export const errMsg = (err) => (err instanceof Error ? err.message : String(err));
 export const app = $("#app"), stage = $("#stage"), world = $("#world"),
   inspector = $("#inspector"), rightHead = $("#right-head"), inspectorFoot = $("#inspector-foot"),
   commentsPanelEl = $("#comments-panel"), commentThreadEl = $("#comment-thread");
 export const px = (v) => (v == null ? "" : String(v).replace(/^(-?[\d.]+)px$/, "$1"));
 export const num = (v, fallback = 0) => { const n = parseFloat(v); return Number.isFinite(n) ? n : fallback; };
+/** @param {string} id @returns {HTMLElement | null} */
 export const elOf = (id) => world.querySelector(`[data-node-id="${CSS.escape(id)}"]`);
 // Everything selected: the multi-selection, else the single selected layer.
 export const selectedIds = () => (ed.multi.length ? ed.multi : ed.sel ? [ed.sel] : []);
@@ -44,7 +58,7 @@ export const topmostSelected = () => {
 // The .is-selected class (outline, and what interact.js drags) on exactly the selected layers' elements.
 export function markSelected() {
   const ids = new Set(selectedIds());
-  for (const el of world.querySelectorAll(".is-selected")) if (!ids.has(el.dataset.nodeId)) el.classList.remove("is-selected");
+  for (const el of /** @type {NodeListOf<HTMLElement>} */ (world.querySelectorAll(".is-selected"))) if (!ids.has(el.dataset.nodeId ?? "")) el.classList.remove("is-selected");
   for (const id of ids) elOf(id)?.classList.add("is-selected");
 }
 export const isArtboard = (id) => ed.S && ed.S.nodes[id] && ed.S.nodes[id].parentId === ed.S.rootId;
@@ -57,6 +71,10 @@ export const isDarkColor = (c) => {
   return lum < 0.45;
 };
 let toastTimer;
+/**
+ * @param {unknown} msg
+ * @param {{ agent?: boolean, action?: string | null, onAction?: (() => unknown) | null, ms?: number }} [opts]
+ */
 export function toast(msg, { agent = false, action = null, onAction = null, ms = 1600 } = {}) {
   const t = $("#toast");
   ed.toastNow = { msg: String(msg), agent, action, onAction };
@@ -84,7 +102,7 @@ export async function api(method, url, body, { onError } = {}) {
     if (!res.ok) throw new Error(data.error || res.statusText);
     return data;
   } catch (err) {
-    toast(err.message);
+    toast(errMsg(err));
     return null;
   }
 }
@@ -92,7 +110,7 @@ export const patch = (id, body) => api("PATCH", `/api/nodes/${encodeURIComponent
 export const patchStyles = (id, styles) => patch(id, { styles });
 
 // Snap state synced with Floating HUD button
-export const snapInput = $("#snap"), snapBtn = $("#snap-btn");
+export const snapInput = $input("#snap"), snapBtn = $("#snap-btn");
 export function setSnap(on) {
   snapInput.checked = Boolean(on);
   snapBtn.classList.toggle("snap-on", snapInput.checked);

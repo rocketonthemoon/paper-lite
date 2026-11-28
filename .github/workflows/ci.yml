@@ -37,7 +37,7 @@ jobs:
       - name: Run syntax, CSS/DOM & ESLint checks
         run: npm run lint
 
-      - name: Type-check (TypeScript checkJs; server strict, editor UI via svelte-check)
+      - name: Type-check (TypeScript checkJs; server strict, editor UI strict via svelte-check)
         run: npm run typecheck
 
       - name: Ensure headless Chromium/Chrome is available

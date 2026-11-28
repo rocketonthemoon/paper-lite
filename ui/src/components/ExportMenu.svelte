@@ -4,7 +4,7 @@
   import { flushSync } from "svelte";
   import { weft } from "../lib/bridge.svelte.js";
 
-  let m = $state.raw(null);
+  let m = $state.raw(/** @type {ReturnType<typeof import("../lib/bridge.svelte.js").weft["exportMenu"]>} */ (null));
   let zipFmt = $state("html");
   weft.events.addEventListener("export-menu", () => { m = weft.exportMenu(); flushSync(); });
 

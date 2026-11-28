@@ -4,7 +4,8 @@
   import { flushSync } from "svelte";
   import { weft } from "../../lib/bridge.svelte.js";
 
-  let d = $state.raw(null);
+  let d = $state.raw(/** @type {ReturnType<typeof import("../../lib/bridge.svelte.js").weft["dashModal"]>} */ (null));
+  /** @type {HTMLInputElement | undefined} */
   let field = $state();
   weft.events.addEventListener("dash-modal", () => {
     d = weft.dashModal();
@@ -15,9 +16,9 @@
   async function submit() {
     const v = field ? field.value.trim() : true;
     if (field && !v) return field.focus();
-    const onOk = d.onOk;
+    const onOk = d?.onOk;
     weft.closeDashModal();
-    await onOk(v);
+    await onOk?.(v);
   }
   function keys(e) {
     e.stopPropagation();
