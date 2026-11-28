@@ -148,11 +148,19 @@ export function mergeAttrs(base, patch, tag) {
 // ---------------------------------------------------------------------------
 /** @type {any} the shared root CSS parser (shared/root-css.js) */
 const RC = /** @type {any} */ (globalThis).WeftRootCss;
-export const { VAR_NAME_RE, CLASS_NAME_RE } = RC;
+/** @type {RegExp} */
+export const VAR_NAME_RE = RC.VAR_NAME_RE;
+/** @type {RegExp} */
+export const CLASS_NAME_RE = RC.CLASS_NAME_RE;
+/** @type {(css: unknown) => { vars: Record<string, string>, rules: RootCssRule[] }} */
 export const parseRootCss = RC.parse;
+/** @type {(root: Partial<RootCss> | null | undefined) => string} */
 export const rootCssText = RC.toText;
+/** @type {(rules: RootCssRule[], opts?: { selector?: (s: string) => string, media?: (q: string) => string }) => string} */
 export const rootCssFlat = RC.flatCss;
+/** @type {(rule: RootCssRule) => boolean} */
 export const isBaseRule = RC.isBase;
+/** @type {(selector: unknown) => string[]} */
 export const rootClassesIn = RC.classesIn;
 /** Every class the root CSS defines anywhere (base, state, nested or media rules). */
 /** @param {RootCss} root @returns {string[]} */
