@@ -18,6 +18,7 @@ async function freePort() {
   });
 }
 
+/** @param {string} dataDir @param {Record<string, string>} [extraEnv] */
 export async function startServer(dataDir, extraEnv = {}) {
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -28,8 +29,8 @@ export async function startServer(dataDir, extraEnv = {}) {
   });
   child.channel?.unref(); // the IPC channel alone must not keep a failed test run alive
   let logs = "";
-  child.stdout.on("data", (d) => { logs += d; });
-  child.stderr.on("data", (d) => { logs += d; });
+  child.stdout?.on("data", (d) => { logs += d; });
+  child.stderr?.on("data", (d) => { logs += d; });
   const deadline = Date.now() + 10_000;
   for (;;) {
     if (child.exitCode !== null) throw new Error(`Server exited early:\n${logs}`);
@@ -40,16 +41,17 @@ export async function startServer(dataDir, extraEnv = {}) {
   // "SIGTERM" means a graceful stop (flush pending writes, then exit). It goes over IPC so it behaves the same on
   // Windows, where child.kill("SIGTERM") terminates the process without running its signal handlers.
   /** @param {NodeJS.Signals} [signal] */
-  const stop = (signal = "SIGKILL") => new Promise((r) => {
+  const stop = (signal = "SIGKILL") => /** @type {Promise<void>} */ (new Promise((r) => {
     if (child.exitCode !== null) return r();
     child.once("exit", r);
     if (signal === "SIGTERM" && child.connected) child.send("shutdown");
     else child.kill(signal);
-  });
+  }));
   return { baseUrl, child, stop };
 }
 
-export const api = (base) => async (method, url, body) => {
+/** @param {string} base */
+export const api = (base) => async (/** @type {string} */ method, /** @type {string} */ url, /** @type {Record<string, unknown> | undefined} */ body) => {
   const res = await fetch(base + url, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) });
   const data = await res.json();
   if (!res.ok) throw new Error(`${method} ${url} → ${res.status} ${JSON.stringify(data)}`);
@@ -57,9 +59,11 @@ export const api = (base) => async (method, url, body) => {
 };
 
 
+/** @param {number} ms */
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Call an MCP tool over the stateless HTTP endpoint and return the parsed JSON result (or text).
+/** @param {string} baseUrl @param {string} name @param {Record<string, any>} [args] @param {Record<string, string>} [headers] */
 export async function mcpCall(baseUrl, name, args = {}, headers = {}) {
   const res = await fetch(`${baseUrl}/mcp`, {
     method: "POST",

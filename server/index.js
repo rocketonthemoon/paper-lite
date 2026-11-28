@@ -11,7 +11,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
   HttpError, ID_RE, SLOT_NAME_RE, SVG_TAGS, VOID_TAGS, cleanName, cleanText, didYouMean, holdsNoText, cleanTag, emptyPage, emptyProject, lenientMerge, mergeAttrs, mergeStyles,
-  newId, normalizeProject, emptyRootCss, definedRootClasses, cleanClassList,
+  newId, normalizeProject, emptyRootCss, definedRootClasses, cleanClassList, errorMessage,
 } from "./model.js";
 import { FontLibrary, renameWithRetry } from "./fonts.js";
 import { htmlToSpecs } from "./html-import.js";
@@ -94,7 +94,7 @@ const lastMcpWriteAt = new Map();
 const mcpAgentKey = () => mcpContextStore.getStore()?.agent?.id || "default";
 /** @type {string | null} */
 let lastCheckpointHistoryKey = null;
-/** @type {Map<string, string>} agent session id -> a title set before that agent's first edit */
+/** @type {Map<string | null, string>} agent session id -> a title set before that agent's first edit */
 const pendingSessionTitles = new Map();
 
 /** @type {AsyncLocalStorage<{ agent?: import("./presence.js").AgentSession, tool?: string, detail?: string, target?: string }>} */
@@ -191,7 +191,7 @@ function scheduleLogAppend(id, entry) {
   return diskQueue;
 }
 function flushWrites() {
-  clearTimeout(flushTimer);
+  clearTimeout(flushTimer ?? undefined);
   flushTimer = null;
   for (const [id, lines] of pendingLogLines) {
     queueDisk(() => fs.appendFile(historyLogFile(id), `${lines.join("\n")}\n`, "utf8"));
@@ -222,10 +222,11 @@ async function sessionsOf(id) {
 /** @param {string} id @returns {Promise<import("./types.js").ActivitySession[]>} */
 async function storedSessions(id) {
   if (!sessionsCache.has(id)) {
-    const list = await readJsonSafe(sessionsFile(id), []);
+    /** @type {unknown} */
+    const list = await readJsonSafe(sessionsFile(id), /** @type {unknown} */ ([]));
     sessionsCache.set(id, Array.isArray(list) ? list.filter((x) => x && x.id) : []);
   }
-  return sessionsCache.get(id);
+  return sessionsCache.get(id) || [];
 }
 
 /** @template T @param {string} file @param {T} fallback @returns {Promise<T>} */
@@ -262,7 +263,9 @@ function buildPreview(doc) {
     const ya = Math.round((parseFloat(sa.top) || 0) / 300), yb = Math.round((parseFloat(sb.top) || 0) / 300);
     return ya !== yb ? ya - yb : (parseFloat(sa.left) || 0) - (parseFloat(sb.left) || 0);
   });
+  /** @type {Record<string, import("./types.js").Layer>} */
   const nodes = {};
+  /** @type {string[]} */
   const rootIds = [];
   let total = 0;
   /** @param {string} id @returns {void} */
@@ -378,12 +381,12 @@ async function loadWorkspace() {
   }
   // Open the last active project; if its file is unreadable, fall back to the next one instead of failing to boot.
   const active = workspace.projects.find((p) => p.id === workspace.activeProjectId);
-  for (const p of [...new Set([active, ...workspace.projects].filter(Boolean))]) {
+  for (const p of /** @type {import("./types.js").ProjectMeta[]} */ ([...new Set([active, ...workspace.projects].filter(Boolean))])) {
     try {
       await openProject(p.id, "init");
       return;
     } catch (err) {
-      console.error(`[weft] could not open project "${p.name}" (${p.id}): ${err.message}`);
+      console.error(`[weft] could not open project "${p.name}" (${p.id}): ${errorMessage(err)}`);
     }
   }
   await createProject("Untitled", { open: true, source: "init", placeholder: true });
@@ -398,7 +401,7 @@ async function readProject(id) {
   try {
     raw = JSON.parse(await fs.readFile(projectFile(id), "utf8"));
   } catch (err) {
-    throw new HttpError(422, `Project "${meta.name}" could not be read (${err.code === "ENOENT" ? "file missing" : "file is corrupt"})`);
+    throw new HttpError(422, `Project "${meta.name}" could not be read (${/** @type {NodeJS.ErrnoException} */ (err).code === "ENOENT" ? "file missing" : "file is corrupt"})`);
   }
   return normalizeProject(raw, { id, name: meta.name, warnings: [] });
 }
@@ -436,7 +439,8 @@ function sendHistory() {
 async function migrateLegacyCheckpoints(id) {
   const file = legacyCheckpointFile(id);
   if (!existsSync(file)) return;
-  const legacy = await readJsonSafe(file, []);
+  /** @type {any[]} */
+  const legacy = await readJsonSafe(file, /** @type {any[]} */ ([]));
   const repo = repoOf(id);
   const have = new Set((await repo.list()).map((c) => c.id));
   for (const c of Array.isArray(legacy) ? legacy : []) {
@@ -492,7 +496,7 @@ async function loadProjectExtras(id) {
     await migrateLegacyCheckpoints(id);
     projectCheckpoints = await repoOf(id).list();
   } catch (err) {
-    console.error(`[weft] could not read checkpoints for ${id}: ${err.message}`);
+    console.error(`[weft] could not read checkpoints for ${id}: ${errorMessage(err)}`);
     projectCheckpoints = [];
   }
   projectRemote = await repoOf(id).publicRemote();
@@ -662,7 +666,8 @@ async function deleteProject(id, source = "api") {
   if (workspace.projects.length === 1) throw new HttpError(400, "Cannot delete the only project");
   // Switch away first so there is never a moment without an open project (requests and timers read `state`).
   if (state.id === id) {
-    const next = projectList().find((p) => p.id !== id);
+    // There is another project: the only one can't be deleted (checked above).
+    const next = /** @type {import("./types.js").ProjectMeta} */ (projectList().find((p) => p.id !== id));
     await openProject(next.id, source);
   }
   workspace.projects = workspace.projects.filter((p) => p.id !== id);
@@ -710,6 +715,7 @@ let lastSentRootCss = null;
 let lastSentComponents = null;
 /** @param {string} source @param {Iterable<string>} ids @param {number} [baseVersion] */
 function broadcastPatch(source, ids, baseVersion = state.version) {
+  /** @type {Record<string, import("./types.js").Layer | null>} */
   const nodes = {};
   for (const id of ids) nodes[id] = state.nodes[id] ?? null;
   const rootCss = state.rootCss !== lastSentRootCss ? state.rootCss : undefined;
@@ -834,9 +840,9 @@ function rollbackTracking(tr) {
     else delete state.nodes[id];
   }
   state.pages = tr.meta.pages;
-  state.rootCss = tr.meta.rootCss;
-  state.icons = tr.meta.icons;
-  state.components = tr.meta.components;
+  state.rootCss = tr.meta.rootCss ?? emptyRootCss();
+  state.icons = tr.meta.icons ?? {};
+  state.components = tr.meta.components ?? {};
 }
 
 // Finish an edit: returns { before, after } with only the nodes that changed ({ id: node | null }) and the
@@ -884,7 +890,7 @@ function applyPatchSide(side) {
   }
   if (side.meta) {
     state.pages = [...side.meta.pages];
-    state.rootCss = structuredClone(side.meta.rootCss);
+    state.rootCss = structuredClone(side.meta.rootCss ?? emptyRootCss());
     if (side.meta.icons !== undefined) state.icons = structuredClone(side.meta.icons);
     state.components = structuredClone(side.meta.components || {});
   }
@@ -897,11 +903,11 @@ function artboardNameForNodes(nodeIds, doc = state, prevDoc = null) {
     const src = doc.nodes[id] ? doc : (prevDoc?.nodes[id] ? prevDoc : null);
     if (!src) continue;
     let cur = src.nodes[id];
-    if (src.pages.includes(cur.id)) continue;
+    if (!cur || src.pages.includes(cur.id)) continue;
     while (cur && cur.parentId && !src.pages.includes(cur.parentId)) {
       cur = src.nodes[cur.parentId];
     }
-    if (cur && src.pages.includes(cur.parentId)) return cur.name;
+    if (cur && src.pages.includes(cur.parentId ?? "")) return cur.name;
   }
   const activePage = doc.nodes[doc.rootId];
   const firstBoard = activePage?.children?.[0];
@@ -920,7 +926,7 @@ function targetSummary(nodeIds, before, after, meta) {
   const idSet = new Set(idsToUse);
   const topRoots = idsToUse.filter((id) => {
     const n = after.nodes[id] || before.nodes[id];
-    return n && !idSet.has(n.parentId);
+    return n && !idSet.has(n.parentId ?? "");
   });
   const roots = topRoots.length ? topRoots : idsToUse;
   if (roots.length === 1) {
@@ -1213,7 +1219,7 @@ function pointCursorAt(res, direction) {
   const entry = historyTimeline.find((e) => e.label === res.step?.label && e.at === res.step?.at);
   const ids = (entry?.nodeIds || []).filter((id) => state.nodes[id] && !isPage(id));
   if (ids.length) {
-    touch(ids, direction, entry.target);
+    touch(ids, direction, entry?.target);
   } else {
     const agentId = mcpContextStore.getStore()?.agent?.id;
     if (agentId && agentCursors.delete(agentId)) emitPresence(false);
@@ -1274,16 +1280,14 @@ function agentRedo(mine) {
  */
 function selectiveRevert(entries, { source, tool, target, kind, mine = () => true }) {
   const label = `${tool} · ${target}`;
-  /** @type {ReturnType<typeof revertPatches>} set by mutate(), which runs its callback before returning */
-  let out;
-  mutate(source, (s) => {
-    out = revertPatches(s, entries.map((e) => e.patch));
-    if (!out.reverted.length) {
-      const err = new HttpError(409, `Nothing was changed: everything ${entries.length === 1 ? `"${entries[0].label}"` : "those steps"} did has been edited since by someone else${describeSkipped(out, entries, mine)}`);
-      err.details = { skipped: annotateSkipped(out.skipped, entries, mine) };
+  const out = mutate(source, (s) => {
+    const res = revertPatches(s, entries.map((e) => e.patch));
+    if (!res.reverted.length) {
+      const err = new HttpError(409, `Nothing was changed: everything ${entries.length === 1 ? `"${entries[0].label}"` : "those steps"} did has been edited since by someone else${describeSkipped(res, entries, mine)}`);
+      err.details = { skipped: annotateSkipped(res.skipped, entries, mine) };
       throw err;
     }
-    return out;
+    return res;
   }, { tool, target, label, entryExtra: { kind, revertOf: entries.map((e) => e.id) } });
   /** @type {Record<string, any>} */
   const report = {
@@ -1365,6 +1369,7 @@ async function restoreCheckpointById(id, source = "api") {
 // ---------------------------------------------------------------------------
 // Git remote: push/pull a project's checkpoint repo to GitHub, GitLab, Bitbucket, Gitea, … over HTTPS
 // ---------------------------------------------------------------------------
+/** @param {string} projectId */
 async function refreshRemote(projectId) {
   if (state?.id !== projectId) return;
   projectRemote = await repoOf(projectId).publicRemote();
@@ -1373,7 +1378,7 @@ async function refreshRemote(projectId) {
 
 const gitApi = {
   status: async () => ({ ...(await repoOf(state.id).publicRemote()), branch: "main", checkpoints: projectCheckpoints.length }),
-  connect: async (body = {}) => {
+  connect: async (/** @type {{ url?: string, token?: string, username?: string, autoPush?: boolean }} */ body = {}) => {
     const id = state.id;
     const out = await repoOf(id).setRemote({ url: body.url, token: body.token, username: body.username, autoPush: body.autoPush });
     await refreshRemote(id);
@@ -1410,6 +1415,7 @@ const gitApi = {
 };
 
 // After a checkpoint commit: push in the background when the project's remote asks for it.
+/** @param {string} projectId */
 async function autoPush(projectId) {
   const repo = repoOf(projectId);
   const cfg = await repo.readRemote();
@@ -1417,7 +1423,7 @@ async function autoPush(projectId) {
   try {
     await repo.push();
   } catch (err) {
-    console.error(`[weft] auto-push failed: ${err.message}`);
+    console.error(`[weft] auto-push failed: ${errorMessage(err)}`);
   }
   await refreshRemote(projectId).catch(() => {});
 }
@@ -1431,8 +1437,10 @@ setupPresence({
 // ---------------------------------------------------------------------------
 // Pages
 // ---------------------------------------------------------------------------
-const isPage = (id) => state.pages.includes(id);
+/** @param {string | null | undefined} id @returns {boolean} */
+const isPage = (id) => state.pages.includes(id ?? "");
 
+/** @param {string} id */
 function getPage(id) {
   if (!isPage(id)) {
     const hint = didYouMean("page", id, state.pages.map((pid) => state.nodes[pid]));
@@ -1442,6 +1450,7 @@ function getPage(id) {
   return state.nodes[id];
 }
 
+/** @param {string} id @returns {string} */
 function pageOf(id) {
   let n = getNode(id);
   while (n.parentId) {
@@ -1451,6 +1460,7 @@ function pageOf(id) {
   return n.id;
 }
 
+/** @param {unknown} name @param {string} [source] */
 function createPage(name, source = "api") {
   const nextName = cleanName(name, `Page ${state.pages.length + 1}`);
   return mutate(source, (s) => {
@@ -1462,6 +1472,7 @@ function createPage(name, source = "api") {
   }, { tool: source === "mcp" ? "create_page" : "New page", target: nextName });
 }
 
+/** @param {string} id @param {string} [source] */
 function switchPage(id, source = "api") {
   getPage(id);
   if (state.rootId !== id) {
@@ -1473,11 +1484,12 @@ function switchPage(id, source = "api") {
   return state.nodes[id];
 }
 
+/** @param {string} id @param {{ name?: unknown, index?: number }} change @param {string} [source] */
 function updatePage(id, { name, index }, source = "api") {
   const page = getPage(id);
   return mutate(source, (s) => {
     if (name !== undefined) s.nodes[id].name = cleanName(name, s.nodes[id].name);
-    if (Number.isInteger(index)) {
+    if (typeof index === "number" && Number.isInteger(index)) {
       s.pages = s.pages.filter((p) => p !== id);
       s.pages.splice(Math.max(0, Math.min(index, s.pages.length)), 0, id);
     }
@@ -1485,10 +1497,12 @@ function updatePage(id, { name, index }, source = "api") {
   }, { tool: source === "mcp" ? "update_page" : "Update page", target: name !== undefined ? cleanName(name, page.name) : page.name });
 }
 
+/** @param {string} id @param {string} [source] */
 function deletePage(id, source = "api") {
   const page = getPage(id);
   if (state.pages.length === 1) throw new HttpError(400, "A project needs at least one page");
   return mutate(source, (s) => {
+    /** @param {string} nid @returns {void} */
     const drop = (nid) => {
       for (const c of s.nodes[nid].children) drop(c);
       for (const cm of s.comments || []) {
@@ -1509,8 +1523,9 @@ function deletePage(id, source = "api") {
 // ---------------------------------------------------------------------------
 // Nodes
 // ---------------------------------------------------------------------------
+/** @param {unknown} id @returns {import("./types.js").Layer} */
 function getNode(id) {
-  const n = state.nodes[id];
+  const n = state.nodes[String(id)];
   if (!n) {
     const hint = state ? didYouMean("layer", id, Object.values(state.nodes).filter((x) => !state.pages.includes(x.id))) : "";
     throw new HttpError(404, `Node "${id}" not found in the open project "${state?.name}"${hint || " (it was deleted, or it belongs to another project)"}`);
@@ -1518,8 +1533,9 @@ function getNode(id) {
   return n;
 }
 
+/** @param {string} ancestorId @param {string} id */
 function isAncestor(ancestorId, id) {
-  for (let cur = state.nodes[id]; cur; cur = state.nodes[cur.parentId]) if (cur.id === ancestorId) return true;
+  for (let cur = state.nodes[id]; cur; cur = state.nodes[cur.parentId ?? ""]) if (cur.id === ancestorId) return true;
   return false;
 }
 
@@ -1527,7 +1543,9 @@ function isAncestor(ancestorId, id) {
 // HTML inside SVG, SVG shapes outside an <svg>/<g>, children of <img>/<hr>/<br> or of a shape, artboards inside
 // layers. (The UI's drag rules are a little stricter still, e.g. no <svg> nested in an <svg>, which does render.)
 // Returns why `childTag` can't go in `parent`, or null when it can.
+/** @param {{ id: string, tag: string } | import("./types.js").Layer | undefined} parent @param {string} childTag @param {{ artboard?: boolean }} [opts] @returns {string | null} */
 function nestError(parent, childTag, { artboard = false } = {}) {
+  if (!parent) return "its parent layer no longer exists";
   const childSvg = SVG_TAGS.has(childTag);
   if (isPage(parent.id)) return childSvg && childTag !== "svg" ? `<${childTag}> must be inside an <svg> or <g>` : null;
   if (artboard) return "Artboards stay at the top level of a page; move it to a page or move its layers instead";
@@ -1539,18 +1557,21 @@ function nestError(parent, childTag, { artboard = false } = {}) {
   }
   return childSvg && childTag !== "svg" ? `<${childTag}> must be inside an <svg> or <g>` : null;
 }
+/** @param {{ id: string, tag: string } | import("./types.js").Layer} parent @param {string} childTag @param {{ artboard?: boolean }} [opts] */
 function assertCanNest(parent, childTag, opts) {
   const why = nestError(parent, childTag, opts);
   if (why) throw new HttpError(400, why);
 }
 
+/** @param {import("./types.js").Layer} parent @param {string} id @param {number} [index] */
 function insertChild(parent, id, index) {
-  const i = Number.isInteger(index) ? Math.max(0, Math.min(index, parent.children.length)) : parent.children.length;
+  const i = typeof index === "number" && Number.isInteger(index) ? Math.max(0, Math.min(index, parent.children.length)) : parent.children.length;
   parent.children.splice(i, 0, id);
 }
 
 const ARTBOARD_DEFAULTS = { position: "absolute", left: "0px", top: "0px", width: "390px", height: "844px", backgroundColor: "#ffffff", overflow: "hidden" };
 
+/** @param {Record<string, any>} input @param {string} [source] @param {EditMeta | null} [meta] @returns {import("./types.js").Layer} */
 function createNode(input, source = "api", meta = null) {
   const parent = getNode(input.parentId || state.rootId);
   const tag = cleanTag(input.tag);
@@ -1573,6 +1594,7 @@ function createNode(input, source = "api", meta = null) {
   }, meta || { tool: source === "mcp" ? "create_node" : toolFallback, target: nodeName });
 }
 
+/** @param {string} id @param {Record<string, any>} patch @param {string} [source] @param {(EditMeta & { skipOverrideTracking?: boolean }) | null} [meta] @returns {import("./types.js").Layer} */
 function updateNode(id, patch, source = "api", meta = null) {
   const node = getNode(id);
   const next = {};
@@ -1646,17 +1668,20 @@ function updateNode(id, patch, source = "api", meta = null) {
     Object.assign(n, next);
     if (n.classes && !n.classes.length) delete n.classes;
     if (moving) {
-      const oldParent = s.nodes[n.parentId];
+      // Pages can't be moved (checked above), so this layer and its destination both have a parent.
+      const oldParent = s.nodes[/** @type {string} */ (n.parentId)];
       oldParent.children = oldParent.children.filter((c) => c !== id);
       const wasArtboard = isPage(n.parentId);
       n.parentId = patch.parentId ?? n.parentId;
+      const parentId = /** @type {string} */ (n.parentId);
       // Moved out of its component instance: it's no longer part of it, so detach it (and what it holds from that
       // instance). Otherwise the next update_component would treat it as a stray part of the instance and remove it.
       if (n.componentRootId && n.componentRootId !== id) {
         let inside = false;
-        for (let p = s.nodes[n.parentId]; p; p = s.nodes[p.parentId]) if (p.id === n.componentRootId) { inside = true; break; }
+        for (let p = s.nodes[parentId]; p; p = s.nodes[p.parentId ?? ""]) if (p.id === n.componentRootId) { inside = true; break; }
         if (!inside) {
           const root = n.componentRootId;
+          /** @param {string} nid @returns {void} */
           const detach = (nid) => {
             const x = s.nodes[nid];
             if (!x || x.componentRootId !== root) return;
@@ -1670,7 +1695,7 @@ function updateNode(id, patch, source = "api", meta = null) {
       // it would sit on top of the first artboard), unless this same patch places it.
       const placed = patch.styles && (patch.styles.left !== undefined || patch.styles.top !== undefined);
       if (isPage(n.parentId) && !wasArtboard && !placed) {
-        const pos = nextArtboardPosition(n.parentId);
+        const pos = nextArtboardPosition(parentId);
         n.styles = mergeStyles(n.styles, { position: "absolute", left: pos.x, top: pos.y });
       }
       // It is an artboard now, so it gets an artboard's fill and clipping, unless it already sets its own.
@@ -1682,7 +1707,7 @@ function updateNode(id, patch, source = "api", meta = null) {
           ...(st.overflow !== undefined || st.overflowX !== undefined || st.overflowY !== undefined ? {} : { overflow: ARTBOARD_DEFAULTS.overflow }),
         });
       }
-      insertChild(s.nodes[n.parentId], id, patch.index);
+      insertChild(s.nodes[parentId], id, patch.index);
       if (isPage(n.parentId) && n.styles.position !== "absolute") n.styles = mergeStyles(n.styles, { position: "absolute", left: 0, top: 0 });
     }
     return n;
@@ -1691,7 +1716,9 @@ function updateNode(id, patch, source = "api", meta = null) {
 
 // Every node in the open project, pages first, each tree depth-first: the order of the layers panel.
 function documentOrder() {
+  /** @type {import("./types.js").Layer[]} */
   const out = [];
+  /** @param {string} id @returns {void} */
   const walk = (id) => {
     const n = state.nodes[id];
     if (!n) return;
@@ -1725,6 +1752,7 @@ function updateNodesMatching({ artboardIds, pageId, query, tag, hasClass, classe
   if (replaceStyles !== undefined) patch.replaceStyles = replaceStyles;
   if (attrs !== undefined) patch.attrs = attrs;
 
+  /** @type {string[]} */
   const matched = [];
   for (const n of documentOrder()) {
     if (isPage(n.id)) continue;
@@ -1745,12 +1773,16 @@ function updateNodesMatching({ artboardIds, pageId, query, tag, hasClass, classe
   return { matched: matched.length, updated: matched.length, nodeIds: matched };
 }
 
+/** @param {string} id @param {string} [source] */
 function deleteNode(id, source = "api") {
   if (isPage(id)) throw new HttpError(400, "Use delete_page to remove a page");
   const node = getNode(id);
+  const parentId = /** @type {string} */ (node.parentId); // not a page (checked above), so it has a parent
   return mutate(source, (s) => {
+    /** @type {string[]} */
     const removed = [];
     const pid = pageOf(id);
+    /** @param {string} nid @returns {void} */
     const drop = (nid) => {
       for (const c of s.nodes[nid].children) drop(c);
       for (const cm of s.comments || []) {
@@ -1762,20 +1794,24 @@ function deleteNode(id, source = "api") {
       removed.push(nid);
       delete s.nodes[nid];
     };
-    s.nodes[node.parentId].children = s.nodes[node.parentId].children.filter((c) => c !== id);
+    s.nodes[parentId].children = s.nodes[parentId].children.filter((c) => c !== id);
     drop(id);
     return { deleted: removed };
   }, source === "mcp" ? null : { tool: "Delete", target: node.name, nodeIds: [id] });
 }
 
+/** @param {string} id @param {string} [source] @returns {import("./types.js").Layer} */
 function duplicateNode(id, source = "api") {
   if (isPage(id)) throw new HttpError(400, "Pages cannot be duplicated");
   const node = getNode(id);
+  const parentId = /** @type {string} */ (node.parentId); // not a page (checked above), so it has a parent
   return mutate(source, (s) => {
     // Every component instance root inside the copied subtree (not only the duplicated node itself) gets a new id, and
     // its layers must point at that copy: otherwise update_component sees them as strays and rebuilds them, dropping
     // their overrides. Roots are always visited before their layers, so the map is filled in time.
+    /** @type {Map<string, string>} */
     const newRootOf = new Map();
+    /** @param {string} srcId @param {string} parentId @returns {string} */
     const copy = (srcId, parentId) => {
       const src = s.nodes[srcId];
       const nid = newId();
@@ -1791,47 +1827,52 @@ function duplicateNode(id, source = "api") {
       s.nodes[nid].children = src.children.map((c) => copy(c, nid));
       return nid;
     };
-    const nid = copy(id, node.parentId);
+    const nid = copy(id, parentId);
     const dup = s.nodes[nid];
     dup.name = `${node.name} copy`;
     if (dup.styles.position === "absolute") {
-      const top = isPage(node.parentId);
+      const top = isPage(parentId);
       dup.styles.left = `${(parseFloat(dup.styles.left) || 0) + (top ? (parseFloat(dup.styles.width) || 0) + 80 : 16)}px`;
       if (!top) dup.styles.top = `${(parseFloat(dup.styles.top) || 0) + 16}px`;
       // An artboard copy goes right of the original, unless another artboard is already there.
-      else if (artboardOverlaps(node.parentId, dup, id)) {
-        const pos = nextArtboardPosition(node.parentId);
+      else if (artboardOverlaps(parentId, dup, id)) {
+        const pos = nextArtboardPosition(parentId);
         dup.styles.left = `${pos.x}px`;
         dup.styles.top = `${pos.y}px`;
       }
     }
-    insertChild(s.nodes[node.parentId], nid, s.nodes[node.parentId].children.indexOf(id) + 1);
+    insertChild(s.nodes[parentId], nid, s.nodes[parentId].children.indexOf(id) + 1);
     return dup;
   }, source === "mcp" ? null : { tool: "Duplicate", target: node.name });
 }
 
+/** @param {string} id @returns {string} */
 function artboardOf(id) {
   let n = getNode(id);
   if (isPage(n.id)) throw new HttpError(400, "A page is not inside an artboard");
   while (!isPage(n.parentId)) {
-    if (!state.nodes[n.parentId]) throw new HttpError(404, `Parent "${n.parentId}" not found`);
-    n = state.nodes[n.parentId];
+    const parent = n.parentId ? state.nodes[n.parentId] : undefined;
+    if (!parent) throw new HttpError(404, `Parent "${n.parentId}" not found`);
+    n = parent;
   }
   return n.id;
 }
 
+/** @param {string} id @returns {{ width: number, height: number }} */
 function artboardSize(id) {
   const st = state.nodes[id].styles;
   const w = parseFloat(st.width), h = parseFloat(st.height);
   return { width: /px$/.test(st.width || "") && w > 0 ? w : 1280, height: /px$/.test(st.height || "") && h > 0 ? h : 900 };
 }
 
+/** @param {Record<string, string>} st */
 function artboardRect(st) {
   const x = parseFloat(st.left) || 0, y = parseFloat(st.top) || 0;
   return { x, y, w: parseFloat(st.width) || 390, h: parseFloat(st.height) || 844 };
 }
 
 // Does `board` (styles of an artboard not yet on the page) overlap any artboard on the page other than `ignoreId`?
+/** @param {string} pageId @param {{ id?: string, styles: Record<string, string> }} board @param {string} [ignoreId] */
 function artboardOverlaps(pageId, board, ignoreId) {
   const r = artboardRect(board.styles);
   return state.nodes[pageId].children.some((cid) => {
@@ -1853,11 +1894,13 @@ function nextArtboardPosition(pageId = state.rootId) {
 const MAX_ARTBOARD_SIZE = 100_000;
 // A numeric or px artboard size must be positive and sane: a negative one makes artboards overlap, and a huge one
 // pushes every later artboard far off to the right. Keywords and other units ("fit-content", "100%") pass through.
+/** @param {string} label @param {unknown} v */
 function checkArtboardSize(label, v) {
-  const px = typeof v === "number" ? v : /^\s*-?\d*\.?\d+(px)?\s*$/.test(String(v)) ? parseFloat(v) : null;
+  const px = typeof v === "number" ? v : /^\s*-?\d*\.?\d+(px)?\s*$/.test(String(v)) ? parseFloat(String(v)) : null;
   if (px !== null && !(px > 0 && px <= MAX_ARTBOARD_SIZE)) throw new HttpError(400, `Artboard ${label} must be between 1 and ${MAX_ARTBOARD_SIZE}px (got ${JSON.stringify(v)})`);
 }
 
+/** @param {{ name?: string, width?: number | string, height?: number | string, x?: number, y?: number, styles?: Record<string, any>, pageId?: string }} opts @param {string} [source] */
 function createArtboard({ name = "Frame", width = 390, height = 844, x, y, styles = {}, pageId }, source = "mcp") {
   checkArtboardSize("width", width);
   checkArtboardSize("height", height);
@@ -1878,6 +1921,7 @@ setupDesignSystem({
 });
 
 // Insert a parsed HTML spec tree (lenient: bad tags/styles/attrs are dropped with warnings). Call inside mutate/batch.
+/** @param {import("./types.js").LayerSpec} spec @param {string} parentId @param {number | undefined} index @param {string[]} warnings @returns {string} */
 function addSubtree(spec, parentId, index, warnings) {
   if (spec.component) {
     const comp = state.components?.[spec.component];
@@ -1894,7 +1938,7 @@ function addSubtree(spec, parentId, index, warnings) {
   try {
     tag = cleanTag(spec.tag);
   } catch (err) {
-    warnings.push(`${label}: ${err.message}; using div`);
+    warnings.push(`${label}: ${errorMessage(err)}; using div`);
     tag = "div";
   }
   let styles = lenientMerge(mergeStyles, spec.styles, warnings, label);
@@ -1909,9 +1953,10 @@ function addSubtree(spec, parentId, index, warnings) {
   if (noText && text.trim()) warnings.push(`${label}: <${tag}> can't hold text; dropped "${text.length > 40 ? `${text.slice(0, 37)}…` : text}"`);
   state.nodes[id] = { id, name: label, tag, parentId: parent.id, children: [], text: noText ? "" : text, styles, attrs };
   if (spec.slot && SLOT_NAME_RE.test(spec.slot)) state.nodes[id].slot = spec.slot; // kept for create_component({ nodeId })
+  /** @type {string[]} */
   let classes = [];
   for (const c of spec.classes || []) {
-    try { classes = cleanClassList([...classes, c]); } catch (err) { warnings.push(`${label}: ${err.message}`); }
+    try { classes = cleanClassList([...classes, c]); } catch (err) { warnings.push(`${label}: ${errorMessage(err)}`); }
   }
   const defined = new Set(definedRootClasses(state.rootCss));
   const missing = classes.filter((c) => !defined.has(c));
@@ -1930,10 +1975,12 @@ function addSubtree(spec, parentId, index, warnings) {
 }
 
 // The tag addSubtree will actually use for a spec (unknown tags become div).
+/** @param {import("./types.js").LayerSpec} spec */
 function specTag(spec) {
   try { return cleanTag(spec.tag); } catch { return "div"; }
 }
 
+/** @param {{ html: string, parentId?: string, targetNodeId?: string, mode?: string, index?: number, lint?: boolean }} args @param {string} [source] */
 function writeHtml({ html, parentId, targetNodeId, mode = "insert-children", index, lint = true }, source = "mcp") {
   const { specs: rawSpecs, warnings } = htmlToSpecs(html);
   if (!rawSpecs.length) throw new HttpError(400, "No elements found in html");
@@ -1947,7 +1994,7 @@ function writeHtml({ html, parentId, targetNodeId, mode = "insert-children", ind
     const target = getNode(targetNodeId);
     if (isPage(target.id)) throw new HttpError(400, "A page cannot be replaced");
     replaceTargetName = target.name;
-    parent = target.parentId;
+    parent = /** @type {string} */ (target.parentId); // not a page (checked above)
     at = state.nodes[parent].children.indexOf(target.id);
     if (isPage(parent)) for (const sp of specs) sp.styles = { left: target.styles.left, top: target.styles.top, ...sp.styles };
   }
@@ -1959,10 +2006,12 @@ function writeHtml({ html, parentId, targetNodeId, mode = "insert-children", ind
     ? (specs.length === 1 ? firstLabel : replaceTargetName)
     : (specs.length === 1 ? firstLabel : (isPage(parent) ? `${specs.length} artboards` : parentNode.name));
   const created = batch(source, () => {
-    if (mode === "replace") deleteNode(targetNodeId, source);
+    if (mode === "replace" && targetNodeId) deleteNode(targetNodeId, source);
     return specs.map((sp, i) => addSubtree(sp, parent, at === undefined ? undefined : at + i, warnings));
-  }, { tool: "write_html", target: targetLabel });
+  }, { tool: "write_html", target: targetLabel ?? undefined });
+  /** @param {string} id @returns {number} */
   const countAll = (id) => 1 + state.nodes[id].children.reduce((a, c) => a + countAll(c), 0);
+  /** @param {string} id @returns {string[]} */
   const subtree = (id) => [id, ...state.nodes[id].children.flatMap(subtree)];
   warnings.push(...rootCssHints(created.flatMap(subtree), state, { lint }));
   return {
@@ -1985,9 +2034,11 @@ setupExport({ getState: () => state, getFonts: () => fonts, publicUrl: PUBLIC_UR
 // Compact indented outline: cheap for agents to read.
 // Indented outline for agents. Bounded so a big page can't flood the context: long sibling runs are cut after
 // `maxChildren` (with a pointer to get_children), and the whole outline stops after `maxLines`.
+/** @param {string} [nodeId] @param {number} [depth] @param {{ maxLines?: number, maxChildren?: number }} [opts] */
 function outline(nodeId = state.rootId, depth = 4, { maxLines = 400, maxChildren = 40 } = {}) {
   const lines = [];
   let cut = false;
+  /** @param {string} id @param {number} lvl @returns {void} */
   const walk = (id, lvl) => {
     if (lines.length >= maxLines) { cut = true; return; }
     const n = state.nodes[id];
@@ -2014,6 +2065,7 @@ const fontsChanged = () => {
   fontsRev += 1;
   sendEvent("fonts", { fonts: fonts.list(), v: Date.now(), rev: fontsRev });
 };
+/** @param {any} input */
 async function addFont(input) {
   let entry;
   if (input.source === "google" || (input.family && !input.data && !input.filePath)) entry = await fonts.addGoogle(input);
@@ -2022,12 +2074,14 @@ async function addFont(input) {
   fontsChanged();
   return { ...entry, cssFamily: fonts.stack(entry.family) };
 }
+/** @param {string} id */
 async function removeFont(id) {
   const f = await fonts.remove(id);
   fontsChanged();
   return { removed: f.family };
 }
 
+/** @param {unknown} text */
 function setSessionTitle(text) {
   const title = cleanName(text, "");
   if (!title) throw new HttpError(400, "Session title cannot be empty");
@@ -2055,18 +2109,22 @@ const renderer = new Renderer(`http://127.0.0.1:${PORT}`, { contentKey: () => `$
 // would load the artboard first. Every editor tab is asked; the first usable answer wins. A tab that can't answer
 // (another project or page, an older version, a drag in progress, fonts still loading) says so, and if none can
 // within TAB_MEASURE_MS, the caller uses headless Chrome.
-const tabMeasures = new Map(); // request id -> { resolve, waiting: number of tabs yet to answer, timer }
+/** @type {Map<string, { done: (result: Record<string, any> | null) => void, waiting: number, timer: NodeJS.Timeout }>} request id -> how many tabs may still answer */
+const tabMeasures = new Map();
 let tabMeasureSeq = 0;
+/** @param {{ artboardId: string, nodeIds: string[], properties: string[] }} req @returns {Promise<Record<string, any> | null>} */
 function measureInTab({ artboardId, nodeIds, properties }) {
   if (TAB_MEASURE_MS <= 0 || !editorClients.size) return Promise.resolve(null);
   const id = `m${++tabMeasureSeq}`;
   const req = { id, projectId: state.id, version: state.version, fontsRev, artboardId, nodeIds, properties };
   return new Promise((resolve) => {
+    /** @param {Record<string, any> | null} result */
     const done = (result) => { const m = tabMeasures.get(id); if (!m) return; clearTimeout(m.timer); tabMeasures.delete(id); resolve(result); };
     tabMeasures.set(id, { done, waiting: editorClients.size, timer: setTimeout(() => done(null), TAB_MEASURE_MS) });
     for (const res of editorClients) res.write(`event: measure\ndata: ${JSON.stringify(req)}\n\n`);
   });
 }
+/** @param {string} id @param {any} body */
 function answerTabMeasure(id, body) {
   const m = tabMeasures.get(id);
   if (!m) return { ok: false }; // already answered, or timed out
@@ -2081,8 +2139,11 @@ async function auditArtboards({ nodeIds, nodeId, width, checkContrast = false, c
     : nodeId
       ? [nodeId]
       : getUiSelection().ids.filter((id) => state.nodes[id] && !isPage(id));
+  /** @type {string[]} */
   const artboards = [];
+  /** @type {Set<string>} */
   const seen = new Set();
+  /** @param {string | null | undefined} ab */
   const pushAb = (ab) => {
     if (ab && !seen.has(ab)) {
       seen.add(ab);
@@ -2104,6 +2165,7 @@ async function auditArtboards({ nodeIds, nodeId, width, checkContrast = false, c
   if (!artboards.length) throw new HttpError(400, "Canvas is empty");
   look(artboards, "audit_artboard", artboards.length === 1 ? state.nodes[artboards[0]].name : `${artboards.length} artboards`);
   const audits = [];
+  /** @type {Record<string, number>} */
   const summary = { brokenImages: 0, overflows: 0, missingFonts: 0, tapTargets: 0, lowContrast: 0 };
   for (const ab of artboards) {
     const size = artboardSize(ab);
@@ -2123,8 +2185,10 @@ async function auditArtboards({ nodeIds, nodeId, width, checkContrast = false, c
 
 // Make an audit report easy to act on: every finding names its layer, and a container that only overflows because a
 // layer inside it is too wide points at that layer (causedBy) instead of counting as a separate problem.
+/** @param {any} report */
 function explainAudit(report) {
   if (!report || report.error) return report;
+  /** @param {any[] | undefined} list */
   const named = (list) => (list || []).map((f) => (f.nodeId && state.nodes[f.nodeId] ? { nodeId: f.nodeId, name: state.nodes[f.nodeId].name, ...f } : f));
   for (const k of ["brokenImages", "tapTargets", "lowContrast"]) report[k] = named(report[k]);
   const overflows = named(report.overflows);
@@ -2136,7 +2200,7 @@ function explainAudit(report) {
   }
   // Point at the real causes only, not at containers that are themselves just overflowing because of them.
   const effects = new Set(overflows.filter((o) => o.causedBy).map((o) => o.nodeId));
-  for (const o of overflows) if (o.causedBy) o.causedBy = o.causedBy.filter((id) => !effects.has(id));
+  for (const o of overflows) if (o.causedBy) o.causedBy = o.causedBy.filter((/** @type {string} */ id) => !effects.has(id));
   report.overflows = overflows;
   if (report.summary) {
     report.summary.overflows = overflows.filter((o) => !o.causedBy).length;
@@ -2224,8 +2288,10 @@ function buildMcpServer() {
 // Building a server registers every tool schema, so idle servers are pooled and reused. Each request still gets
 // a server of its own (one transport per server at a time), so concurrent requests never share one.
 const MCP_POOL_MAX = 8;
+/** @type {McpServer[]} */
 const mcpPool = [];
 const acquireMcpServer = () => mcpPool.pop() || buildMcpServer();
+/** @param {McpServer} server @param {StreamableHTTPServerTransport} transport */
 async function releaseMcpServer(server, transport) {
   try {
     await transport.close();
@@ -2243,7 +2309,8 @@ const app = express();
 app.disable("x-powered-by");
 
 // Block DNS-rebinding and cross-site writes: only accept requests addressed to (and sent from) localhost.
-const hostOk = (h) => Boolean(h) && ALLOWED_HOSTS.has(h.toLowerCase().replace(/:\d+$/, ""));
+/** @param {string | undefined} h */
+const hostOk = (h) => Boolean(h) && ALLOWED_HOSTS.has(String(h).toLowerCase().replace(/:\d+$/, ""));
 app.use((req, res, next) => {
   if (!hostOk(req.headers.host)) return res.status(403).json({ error: "Host not allowed" });
   const origin = req.headers.origin;
@@ -2265,12 +2332,17 @@ if (!existsSync(path.join(ROOT, "public", "index.html"))) {
   console.warn("[weft] the editor UI isn't built yet (public/index.html is missing): run `npm run build`. The API and MCP work without it.");
 }
 
+/** @param {import("express").Request<any>} req */
 const who = (req) => req.get("x-client-id") || "api";
-const wrap = (fn) => async (req, res) => {
+// A route handler: what it returns is sent as JSON; an error becomes { error } with its status (500 when it has none).
+/** @typedef {import("express").Request<Record<string, string>>} Req (route params like :id are single strings) */
+/** @param {(req: Req, res: import("express").Response) => unknown} fn */
+const wrap = (fn) => async (/** @type {Req} */ req, /** @type {import("express").Response} */ res) => {
   try {
     const out = await fn(req, res);
     if (out !== undefined && !res.headersSent) res.json(out);
-  } catch (err) {
+  } catch (error) {
+    const err = /** @type {Error & { status?: number, details?: Record<string, unknown> }} */ (error);
     if (!err.status) console.error("[weft]", err);
     res.status(err.status || 500).json({ error: err.message, ...(err.details || {}) });
   }
@@ -2322,12 +2394,15 @@ app.post("/api/nodes/:id/duplicate", wrap((req) => duplicateNode(req.params.id, 
 // ops: [{ op: "update", id, patch } | { op: "delete", id } | { op: "duplicate", id }]. All or nothing; a delete
 // of a layer already removed with its parent earlier in the list is skipped.
 app.post("/api/nodes/batch", wrap((req) => {
+  /** @type {any[]} */
   const ops = Array.isArray(req.body?.ops) ? req.body.ops : [];
   if (!ops.length || ops.length > 500) throw new HttpError(400, "ops: a list of 1–500 operations");
   const source = who(req);
   const ids = ops.map((o) => String(o?.id ?? ""));
   const kinds = new Set(ops.map((o) => o?.op));
-  const label = kinds.size === 1 ? { update: "Edit", delete: "Delete", duplicate: "Duplicate" }[[...kinds][0]] || "Edit" : "Edit";
+  /** @type {Record<string, string>} */
+  const opLabels = { update: "Edit", delete: "Delete", duplicate: "Duplicate" };
+  const label = kinds.size === 1 ? opLabels[[...kinds][0]] || "Edit" : "Edit";
   const results = batch(source, () => ops.map((o, i) => {
     const id = ids[i];
     if (o?.op === "update") return updateNode(id, o.patch || {}, source);
@@ -2340,7 +2415,8 @@ app.post("/api/nodes/batch", wrap((req) => {
 app.post("/api/undo", wrap((req) => ({ ok: stepHistory(who(req), "undo") })));
 app.post("/api/redo", wrap((req) => ({ ok: stepHistory(who(req), "redo") })));
 app.post("/api/selection", wrap((req) => {
-  const list = Array.isArray(req.body?.ids) ? req.body.ids.filter((id) => typeof id === "string" && state.nodes[id]).slice(0, 200) : [];
+  /** @type {string[]} */
+  const list = Array.isArray(req.body?.ids) ? req.body.ids.filter((/** @type {unknown} */ id) => typeof id === "string" && state.nodes[id]).slice(0, 200) : [];
   setUiSelection({ ids: list, at: Date.now() });
   return { ok: true };
 }));
@@ -2387,10 +2463,12 @@ app.patch("/api/comments/:id", wrap((req) => updateComment(req.params.id, req.bo
 app.delete("/api/comments/:id", wrap((req) => deleteComment(req.params.id)));
 
 // The author test for a session's steps: you, or that one agent session.
+/** @param {{ source: string, agentId?: string | null }} session @returns {Mine} */
 const sessionAuthor = (session) => (e) => e.source === session.source && (session.source !== "mcp" || !session.agentId || e.agentId === session.agentId);
 
 // This session's own steps still in the undo history (oldest first), minus steps already taken back by an undo that
 // wasn't redone, and minus the undo / redo / revert steps themselves.
+/** @param {import("./types.js").ActivitySession} session */
 function sessionSteps(session) {
   const start = Date.parse(session.startedAt), end = Date.parse(session.updatedAt) + 1000;
   const author = sessionAuthor(session);
@@ -2404,6 +2482,7 @@ function sessionSteps(session) {
 }
 
 // Edits in the open project's history made after a session started by anyone other than that session's author.
+/** @param {{ startedAt: string, source: string, agentId?: string | null }} session */
 function editsByOthersSince(session) {
   const start = Date.parse(session.startedAt);
   const sameAuthor = sessionAuthor(session);
@@ -2423,7 +2502,7 @@ app.post("/api/activity/:id/revert", wrap(async (req) => {
     const found = list.find((s) => s.id === sid);
     if (found) { targetProject = p.id; targetSession = found; break; }
   }
-  if (!targetSession) throw new HttpError(404, `Session "${sid}" not found`);
+  if (!targetSession || !targetProject) throw new HttpError(404, `Session "${sid}" not found`);
   if (state.id !== targetProject) await openProject(targetProject, who(req));
   const markReverted = () => {
     const activeSession = projectSessions.find((s) => s.id === sid);
@@ -2502,6 +2581,7 @@ app.get("/fonts/files/:file", (req, res) => {
 // Live preview of one screen in its own browser tab: /preview/:id is a slim shell that shows the screen in an iframe
 // sized to the artboard (so @media breakpoints match the canvas), can switch to filling the window, and reloads the
 // frame when the project changes. /preview/:id/frame is the screen itself, the same HTML + CSS as the export.
+/** @param {string} id */
 function previewTarget(id) {
   const ab = artboardOf(id);
   return { ab, node: state.nodes[ab] };
@@ -2535,10 +2615,11 @@ app.get("/api/export/zip", wrap(async (req, res) => {
 }));
 
 // Stateless Streamable HTTP MCP (/mcp + legacy /paper-lite/mcp alias): a pooled server and fresh transport per request, sharing workspace & session context.
+/** @param {string} toolName @param {any} args */
 function mcpToolDetail(toolName, args) {
   if (!args || typeof args !== "object") return "";
   if (toolName === "update_styles" && Array.isArray(args.updates)) {
-    const keys = [...new Set(args.updates.flatMap((u) => Object.keys(u.styles || {})))];
+    const keys = [...new Set(args.updates.flatMap((/** @type {any} */ u) => Object.keys(u.styles || {})))];
     return keys.slice(0, 3).join(", ");
   }
   if (toolName === "update_node" && args.styles) return Object.keys(args.styles).slice(0, 3).join(", ");
@@ -2575,14 +2656,15 @@ app.post(["/mcp", "/paper-lite/mcp"], async (req, res) => {
     if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "Internal server error" }, id: null });
   }
 });
-const methodNotAllowed = (req, res) =>
+/** @param {import("express").Request} _req @param {import("express").Response} res */
+const methodNotAllowed = (_req, res) =>
   res.status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed (stateless server)" }, id: null });
 app.get(["/mcp", "/paper-lite/mcp"], methodNotAllowed);
 // A client ending a session we issued: forget it and take its cursor off the canvas.
 app.delete(["/mcp", "/paper-lite/mcp"], (req, res) => {
   const key = req.get("mcp-session-id");
   const sess = key?.startsWith("weft-") ? agentSessions.get(key) : null;
-  if (!sess) return methodNotAllowed(req, res);
+  if (!key || !sess) return methodNotAllowed(req, res);
   agentSessions.delete(key);
   agentCursors.delete(sess.id);
   emitPresence(false);
@@ -2592,6 +2674,7 @@ app.delete(["/mcp", "/paper-lite/mcp"], (req, res) => {
 // Graceful shutdown: wait for pending checkpoint commits and writes to reach disk, then exit. Signals cover POSIX and Ctrl+C / Ctrl+Break;
 // on Windows `kill("SIGTERM")` terminates the process outright, so a parent can instead send "shutdown" over IPC.
 let shuttingDown = false;
+/** @param {string} reason */
 async function shutdown(reason) {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -2609,7 +2692,8 @@ if (process.send) process.on("message", (msg) => { if (msg === "shutdown") shutd
 await fonts.load();
 await loadWorkspace();
 // A leftover placeholder next to real projects (from an older version, or a crash) goes now rather than on the next create.
-if (workspace.projects.some((p) => !p.placeholder)) await dropPlaceholders(workspace.projects.find((p) => !p.placeholder).id, "init");
+const firstReal = workspace.projects.find((p) => !p.placeholder);
+if (firstReal) await dropPlaceholders(firstReal.id, "init");
 app.listen(PORT, HOST, () => {
   console.log(`weft UI   ${PUBLIC_URL}`);
   console.log(`weft MCP  ${PUBLIC_URL}/mcp`);

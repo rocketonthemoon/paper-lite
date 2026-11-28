@@ -21,7 +21,7 @@ const TRAILER_RE = /^Weft-([A-Za-z]+):\s?(.*)$/gm;
 /**
  * A checkpoint as listed: a commit on `main` with weft's trailers.
  * @typedef {{ id: string, name: string, auto: boolean, kind: string, at: string, historyId: string | null,
- *   layerCount: number, commit?: string }} Checkpoint
+ *   layerCount: number, commit?: string | null }} Checkpoint
  * @typedef {{ url: string, username?: string, token?: string, autoPush?: boolean, lastPushAt?: string | null,
  *   lastPullAt?: string | null, lastError?: string | null }} RemoteConfig
  */
