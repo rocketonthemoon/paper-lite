@@ -20,6 +20,10 @@ import { Renderer } from "./renderer.js";
 import { registerTools, SERVER_INSTRUCTIONS } from "./mcp-tools.js";
 import { escHtml, exportCode, exportProjectZip, setupExport, toHtml } from "./export.js";
 import {
+  agentCursors, agentFromRequest, agentSessions, emitPresence, finishWorking, getUiSelection, look, presence, presenceList,
+  presencePayload, setUiSelection, setupPresence, touch,
+} from "./presence.js";
+import {
   addComment, agentVisibleComment, deleteComment, listComments, mcpGetComments, openCommentCount, replyComment, setupComments, updateComment,
 } from "./comments.js";
 import { CheckpointRepo } from "./checkpoint-store.js";
@@ -49,10 +53,7 @@ const PERSIST_THROTTLE_MS = Number(process.env.PERSIST_THROTTLE_MS ?? 300);
 // before falling back to headless Chrome. 0 turns it off.
 const TAB_MEASURE_MS = Number(process.env.TAB_MEASURE_MS ?? 500);
 const SESSION_GAP_MS = 120_000;
-const CURSOR_TTL_MS = 8_000;
-const PRESENCE_TTL = 90_000;
 const PROJECT_COLORS = ["#9ad6a4", "#7aa7ff", "#f5b971", "#f4a7c3", "#c3b5f5"];
-const AGENT_COLORS = ["#d97757", "#4c7dff", "#2c7a3f", "#9a5b12", "#7c3aed", "#c2417e"];
 const PKG_VERSION = JSON.parse(await fs.readFile(path.join(ROOT, "package.json"), "utf8")).version;
 
 // ---------------------------------------------------------------------------
@@ -481,7 +482,7 @@ async function openProject(id, source = "api") {
   await loadProjectExtras(id);
   presence.clear();
   agentCursors.clear();
-  uiSelection = { ids: [], at: 0 };
+  setUiSelection({ ids: [], at: 0 });
   workspace.activeProjectId = id;
   await saveWorkspace();
   broadcast(source);
@@ -1302,173 +1303,11 @@ async function autoPush(projectId) {
   await refreshRemote(projectId).catch(() => {});
 }
 
-// ---------------------------------------------------------------------------
-// Agent presence, live agent cursors & UI selection
-// ---------------------------------------------------------------------------
-const presence = new Map(); // nodeId -> { label, at }
-const agentSessions = new Map(); // sessionKey -> { id, name, color }
-const agentCursors = new Map(); // agentId -> { id, name, color, nodeIds, tool, detail, mode, at }
-let uiSelection = { ids: [], at: 0 };
-
-function friendlyAgentName(raw) {
-  const s = String(raw || "").trim();
-  if (!s) return "Claude";
-  if (/^claude([_-]?code)?$/i.test(s)) return "Claude";
-  return s.slice(0, 32);
-}
-
-// A color no agent active on the canvas right now is using, so agents working side by side never share one. Falls
-// back to cycling by session count once every color is taken.
-const AGENT_ACTIVE_MS = 30 * 60_000; // a session that made a request this recently still "owns" its color
-function freeAgentColor() {
-  const now = Date.now();
-  const busy = new Set([...agentSessions.values()].filter((x) => now - (x.seenAt || 0) <= AGENT_ACTIVE_MS).map((x) => x.color));
-  const free = AGENT_COLORS.find((c) => !busy.has(c));
-  if (free) return free;
-  // All taken: reuse the color whose most recent holder has been idle longest.
-  const lastSeen = new Map(AGENT_COLORS.map((c) => [c, 0]));
-  for (const x of agentSessions.values()) lastSeen.set(x.color, Math.max(lastSeen.get(x.color) || 0, x.seenAt || 0));
-  return [...lastSeen].sort((a, b) => a[1] - b[1])[0][0];
-}
-
-// "Claude", then "Claude 2", "Claude 3", … while other active sessions already use the name, so two agents in the
-// same canvas can be told apart by label as well as by color.
-function distinctAgentName(base) {
-  const now = Date.now();
-  const taken = new Set([...agentSessions.values()].filter((x) => now - (x.seenAt || 0) <= AGENT_ACTIVE_MS).map((x) => x.name));
-  if (!taken.has(base)) return base;
-  let i = 2;
-  while (taken.has(`${base} ${i}`)) i += 1;
-  return `${base} ${i}`;
-}
-
-// Who is calling. The MCP endpoint is stateless, so the server hands every client its own Mcp-Session-Id on
-// initialize (see the /mcp handler); clients send it back on each request. Without it, every instance of the same
-// client (same User-Agent) would be one agent: one color, and each could undo the others' steps.
-function agentFromRequest(req, initClientName = null, issuedKey = null) {
-  const key = req.get("x-weft-client") || issuedKey || req.get("mcp-session-id") || req.get("user-agent") || "mcp-default";
-  let sess = agentSessions.get(key);
-  if (!sess) {
-    sess = {
-      id: newId(),
-      name: distinctAgentName(friendlyAgentName(initClientName)),
-      color: freeAgentColor(),
-      seenAt: Date.now(),
-    };
-    agentSessions.set(key, sess);
-    // Every new MCP session adds one; keep the most recent few hundred so a long-running server doesn't grow forever.
-    if (agentSessions.size > 500) agentSessions.delete(agentSessions.keys().next().value);
-  } else {
-    agentSessions.delete(key); // most recently used last, so eviction drops idle sessions first
-    agentSessions.set(key, sess);
-    sess.seenAt = Date.now();
-    if (initClientName && friendlyAgentName(initClientName) !== sess.name.replace(/ \d+$/, "")) sess.name = distinctAgentName(friendlyAgentName(initClientName));
-  }
-  return sess;
-}
-
-function presenceList() {
-  const now = Date.now();
-  for (const [id, p] of presence) if (now - p.at > PRESENCE_TTL || !state?.nodes[id]) presence.delete(id);
-  return [...presence].map(([id, p]) => ({ id, label: p.label, color: p.color }));
-}
-
-function agentCursorList() {
-  const now = Date.now();
-  const out = [];
-  for (const [id, c] of agentCursors) {
-    if (now - c.at > CURSOR_TTL_MS) {
-      agentCursors.delete(id);
-      continue;
-    }
-    const validIds = (c.nodeIds || []).filter((nid) => state?.nodes[nid]);
-    if (!validIds.length) {
-      agentCursors.delete(id);
-      continue;
-    }
-    out.push({ id: c.id, name: c.name, color: c.color, nodeIds: validIds, tool: c.tool, detail: c.detail, mode: c.mode || "edit", at: c.at });
-  }
-  return out;
-}
-
-function presencePayload() {
-  return { nodes: presenceList(), agents: agentCursorList() };
-}
-
-function emitPresence(projectsMaybeChanged = false) {
-  sendEvent("presence", presencePayload());
-  if (projectsMaybeChanged) sendEvent("projects", { projects: projectList() });
-}
-
-function setAgentCursor({ nodeIds, tool, detail, mode = "edit" }) {
-  const store = mcpContextStore.getStore();
-  const agent = store?.agent || { id: "default", name: "Claude", color: AGENT_COLORS[0] };
-  const validIds = (nodeIds || []).filter((id) => state.nodes[id] && !isPage(id));
-  if (!validIds.length) return;
-  agentCursors.set(agent.id, {
-    id: agent.id,
-    name: agent.name,
-    color: agent.color,
-    nodeIds: validIds,
-    tool: tool || store?.tool || "edit",
-    detail: detail || store?.detail || "",
-    mode,
-    at: Date.now(),
-  });
-}
-
-function touch(nodeIds, toolName = null, detail = null) {
-  const store = mcpContextStore.getStore();
-  const label = store?.agent?.name || "Agent";
-  const agentId = store?.agent?.id || null;
-  const color = store?.agent?.color || AGENT_COLORS[0];
-  const wasEmpty = presenceList().length === 0;
-  const now = Date.now();
-  for (const id of nodeIds) if (state.nodes[id] && !isPage(id)) presence.set(id, { label, agentId, color, at: now });
-  setAgentCursor({ nodeIds, tool: toolName || store?.tool, detail: detail || store?.detail, mode: "edit" });
-  const nowNonEmpty = presenceList().length > 0;
-  emitPresence(wasEmpty !== nowNonEmpty);
-}
-
-function look(nodeIds, toolName = null, detail = null) {
-  const store = mcpContextStore.getStore();
-  setAgentCursor({ nodeIds, tool: toolName || store?.tool, detail: detail || store?.detail, mode: "look" });
-  emitPresence(false);
-}
-
-function finishWorking(nodeIds) {
-  const wasNonEmpty = presenceList().length > 0;
-  const store = mcpContextStore.getStore();
-  // Only this agent's outlines: another agent still working must keep showing what it's on.
-  const mine = (id) => !store?.agent?.id || presence.get(id)?.agentId === store.agent.id;
-  if (!nodeIds?.length) {
-    for (const id of [...presence.keys()]) if (mine(id)) presence.delete(id);
-    if (store?.agent?.id) agentCursors.delete(store.agent.id);
-    else agentCursors.clear();
-  } else {
-    nodeIds.forEach((id) => { if (mine(id)) presence.delete(id); });
-    if (store?.agent?.id) agentCursors.delete(store.agent.id);
-  }
-  const nowEmpty = presenceList().length === 0;
-  if (nowEmpty) {
-    let updated = false;
-    for (const s of projectSessions) {
-      if (s.source === "mcp" && s.live) { s.live = false; updated = true; }
-    }
-    if (updated) { saveSessions(); sendActivity(); }
-  }
-  emitPresence(wasNonEmpty && nowEmpty);
-}
-
-setInterval(() => {
-  const pBefore = presence.size;
-  const cBefore = agentCursors.size;
-  const pAfter = presenceList().length;
-  const cAfter = agentCursorList().length;
-  if (pAfter !== pBefore || cAfter !== cBefore) {
-    emitPresence(pBefore > 0 && pAfter === 0);
-  }
-}, 1000).unref();
+// Agent presence, cursors and identities live in presence.js; it reads the open document and agent context through these.
+setupPresence({
+  getState: () => state, isPage: (id) => isPage(id), agentContext: () => mcpContextStore.getStore(), projectList,
+  getProjectSessions: () => projectSessions, saveSessions, sendActivity, sendEvent,
+});
 
 // ---------------------------------------------------------------------------
 // Pages
@@ -1508,7 +1347,7 @@ function switchPage(id, source = "api") {
   getPage(id);
   if (state.rootId !== id) {
     state.rootId = id;
-    uiSelection = { ids: [], at: 0 };
+    setUiSelection({ ids: [], at: 0 });
     persist({ touchUpdatedAt: false });
     broadcastPatch(source, []);
   }
@@ -2445,7 +2284,7 @@ async function auditArtboards({ nodeIds, nodeId, width, checkContrast = false, c
     ? nodeIds
     : nodeId
       ? [nodeId]
-      : uiSelection.ids.filter((id) => state.nodes[id] && !isPage(id));
+      : getUiSelection().ids.filter((id) => state.nodes[id] && !isPage(id));
   const artboards = [];
   const seen = new Set();
   const pushAb = (ab) => {
@@ -2528,7 +2367,7 @@ const mcpContext = {
   undo: (source) => stepHistory(source, "undo"),
   agentStep: (direction, opts) => agentHistoryStep(direction, opts),
   redo: (source) => stepHistory(source, "redo"),
-  selection: () => ({ ...uiSelection, ids: uiSelection.ids.filter((id) => state.nodes[id]) }),
+  selection: () => { const sel = getUiSelection(); return { ...sel, ids: sel.ids.filter((id) => state.nodes[id]) }; },
   presence: presenceList,
   touch,
   look,
@@ -2706,7 +2545,7 @@ app.post("/api/undo", wrap((req) => ({ ok: stepHistory(who(req), "undo") })));
 app.post("/api/redo", wrap((req) => ({ ok: stepHistory(who(req), "redo") })));
 app.post("/api/selection", wrap((req) => {
   const list = Array.isArray(req.body?.ids) ? req.body.ids.filter((id) => typeof id === "string" && state.nodes[id]).slice(0, 200) : [];
-  uiSelection = { ids: list, at: Date.now() };
+  setUiSelection({ ids: list, at: Date.now() });
   return { ok: true };
 }));
 
