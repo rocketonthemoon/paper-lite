@@ -2,9 +2,12 @@
   // Inspector when nothing is selected, kept short like Figma's page panel: the page background and the project's
   // styles up front; the CSS editor, fonts, agent connection, export and shortcuts in sections that open on demand.
   // Fields and buttons keep their ids / data-* attributes and are passed by Inspector.svelte to the editor engine.
+  import { WeftRootCss } from "../../../../shared/root-css.js";
   import { weft } from "../../lib/bridge.svelte.js";
   import ColorFld from "./ColorFld.svelte";
   import Section from "./Section.svelte";
+
+  /** @typedef {import("../../editor/state.js").FontEntry} FontEntry */
 
   let { m } = $props();
   const h = weft.h;
@@ -17,11 +20,14 @@
   const surfaces = [["#eef2f6", "Light"], ["#ffffff", "White"], ["#282828", "Dark"]];
   let cssOpen = $state(false);
   const stylesInfo = "Shared by every screen: layers use var(--name) and these classes, so an edit here restyles them everywhere. Nesting (&:hover, & .title), states and @media work; on the canvas, width queries follow each artboard's width. Ctrl+Enter applies.";
+  /** @param {string} v */
   const isColor = (v) => /^(#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i.test(h.resolveVars(v).trim());
   const rootCssPlaceholder = ":root {\n  --color-primary: #0000ff;\n  --space-4: 16px;\n}\n\n.card {\n  padding: var(--space-4);\n}";
+  /** @param {FontEntry} f */
   const fontMeta = (f) => (f.source === "upload"
     ? `${f.weightRange ? f.weightRange.join("–") : f.weight}${f.style === "italic" ? " italic" : ""} · ${f.format}`
     : f.builtin ? "built-in" : "Google");
+  /** @param {FontEntry} f */
   const fontStyle = (f) => `font-family:${h.fontStack(f.family)}${f.source === "upload" ? `;font-weight:${f.weight};font-style:${f.style}` : ""}`;
   const shortcuts = [["Command palette", "Ctrl K"], ["Select / Hand", "V / H"], ["Frame / Rect / Text", "F / R / T"], ["Pan", "Space + drag"],
     ["Fit / Selection / 100%", "Shift 1 / 2 / 0"], ["Parent / child", "Esc / Enter"], ["Duplicate / Delete", "Ctrl D / Del"], ["Preview screen", "P"],
@@ -47,7 +53,7 @@
   {#if !vars.length && !nClasses}<div class="hint">No variables or classes yet.</div>{/if}
   <button type="button" class="link-toggle" aria-expanded={cssOpen} onclick={() => (cssOpen = !cssOpen)}>{cssOpen ? "Hide CSS" : "Edit CSS"}<svg width="10" height="10" viewBox="0 0 12 12" fill="none" style="transform:rotate({cssOpen ? 180 : 0}deg)"><path d="M3.5 4.75L6 7.25l2.5-2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
   <div class="css-edit" hidden={!cssOpen}>
-    <textarea class="code root-css" id="root-css" spellcheck="false" wrap="off" aria-label="Root CSS" placeholder={rootCssPlaceholder} value={window.WeftRootCss.toText(m.rootCss)}></textarea>
+    <textarea class="code root-css" id="root-css" spellcheck="false" wrap="off" aria-label="Root CSS" placeholder={rootCssPlaceholder} value={WeftRootCss.toText(m.rootCss)}></textarea>
     <button class="btn subtle" data-action="apply-root-css" style="width:100%">Apply root CSS <kbd>Ctrl+Enter</kbd></button>
   </div>
 </Section>

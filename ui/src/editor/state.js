@@ -3,8 +3,8 @@
 /**
  * @typedef {import("../../../server/types.js").Doc} Doc
  * @typedef {import("../../../server/types.js").Comment} Comment
- * @typedef {{ id: string, name: string, updatedAt: string, active?: boolean, [field: string]: any }} ProjectRow
- * @typedef {{ family: string, [field: string]: any }} FontEntry
+ * @typedef {import("../../../server/types.js").ProjectMeta & { active?: boolean, agentEditing?: boolean }} ProjectRow
+ * @typedef {import("../../../server/types.js").Font} FontEntry
  * @typedef {{ id: string, label: string, color: string }} AgentNode
  * @typedef {{ id: string, name: string, color: string, nodeIds: string[], tool: string, detail: string, mode: string, at: number }} AgentCursor
  * @typedef {{ msg: string, agent: boolean, action: string | null, onAction: (() => unknown) | null }} ToastModel
@@ -12,8 +12,8 @@
  *   onOk?: (value: string | true) => unknown }} DashModalOpts
  */
 export const ed = {
-  // Canvas state from the server. Null only until the first state arrives; code that can run before then checks it.
-  S: /** @type {Doc} */ (/** @type {unknown} */ (null)),
+  // Canvas state from the server. Null until the first project state arrives; code that can run before then checks it.
+  S: /** @type {Doc | null} */ (null),
   /** @type {string | null} */
   sel: null, // selected node id (with several selected, the one the inspector and context bar refer to)
   /** @type {string[]} */
@@ -33,6 +33,8 @@ export const ed = {
   /** @type {string | null} */
   editingId: null,
   editOriginal: "",
+  /** @type {AbortController | null} */
+  editListeners: null,
   /** @type {string | null} */
   pendingEdit: null,
   /** @type {string | null} */

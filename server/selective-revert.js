@@ -17,10 +17,9 @@
 
 /** @param {unknown} a @param {unknown} b */
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-const OBJECT_FIELDS = new Set(["styles", "attrs"]);
 const SKIP_FIELDS = new Set(["id", "children"]);
 // A layer's component link is one unit: reverting only some of these would leave it half-linked.
-const LINK_FIELDS = ["componentId", "componentKey", "componentRootId", "componentOverrides"];
+const LINK_FIELDS = /** @type {const} */ (["componentId", "componentKey", "componentRootId", "componentOverrides"]);
 /** @param {Layer | null | undefined} n */
 const linkOf = (n) => Object.fromEntries(LINK_FIELDS.map((k) => [k, n?.[k]]));
 
@@ -105,18 +104,21 @@ export function revertPatches(doc, patches) {
       if (!cur) { skip(id, b.name, "deleted since"); continue; }
 
       // Changed by the step: field by field.
+      const br = /** @type {Record<string, unknown>} */ (b);
+      const ar = /** @type {Record<string, unknown>} */ (a);
+      const cr = /** @type {Record<string, unknown>} */ (cur);
       const keys = new Set([...Object.keys(b), ...Object.keys(a), ...Object.keys(cur)]);
       let changed = false;
       if (!same(linkOf(b), linkOf(a))) {
         if (!same(linkOf(cur), linkOf(a))) skip(id, cur.name, "component link");
         else {
-          for (const k of LINK_FIELDS) { if (b[k] === undefined) delete cur[k]; else cur[k] = structuredClone(b[k]); }
+          for (const k of LINK_FIELDS) { if (br[k] === undefined) delete cr[k]; else cr[k] = structuredClone(br[k]); }
           changed = true;
         }
       }
       for (const k of keys) {
-        if (SKIP_FIELDS.has(k) || LINK_FIELDS.includes(k)) continue;
-        if (OBJECT_FIELDS.has(k)) {
+        if (SKIP_FIELDS.has(k) || /** @type {readonly string[]} */ (LINK_FIELDS).includes(k)) continue;
+        if (k === "styles" || k === "attrs") {
           const bo = b[k] || {}, ao = a[k] || {}, co = { ...(cur[k] || {}) };
           for (const p of new Set([...Object.keys(bo), ...Object.keys(ao)])) {
             if (same(bo[p], ao[p])) continue;
@@ -124,14 +126,14 @@ export function revertPatches(doc, patches) {
             if (bo[p] === undefined) delete co[p]; else co[p] = structuredClone(bo[p]);
             changed = true;
           }
-          if (Object.keys(co).length || b[k] !== undefined) cur[k] = co; else delete cur[k];
+          if (Object.keys(co).length || b[k] !== undefined) cur[k] = co; else delete cr[k];
           continue;
         }
-        if (same(b[k], a[k])) continue;
-        if (!same(cur[k], a[k])) { skip(id, cur.name, k); continue; }
+        if (same(br[k], ar[k])) continue;
+        if (!same(cr[k], ar[k])) { skip(id, cur.name, k); continue; }
         // Moving back into a parent that no longer exists would orphan the layer: leave it where it is.
         if (k === "parentId" && b.parentId && !doc.nodes[b.parentId]) { skip(id, cur.name, "parentId: its old parent was deleted since"); continue; }
-        if (b[k] === undefined) delete cur[k]; else cur[k] = structuredClone(b[k]);
+        if (br[k] === undefined) delete cr[k]; else cr[k] = structuredClone(br[k]);
         changed = true;
       }
       // A pure reorder of children by the step goes back too, when nobody reordered them since.

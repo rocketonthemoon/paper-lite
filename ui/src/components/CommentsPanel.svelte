@@ -4,6 +4,7 @@
   import { flushSync } from "svelte";
   import { weft, api } from "../lib/bridge.svelte.js";
 
+  /** @type {ReturnType<typeof weft["commentRows"]>} */
   let rows = $state.raw([]);
   let filter = $state("open");
   let showResolvedPins = $state(weft.showResolvedPins);
@@ -14,6 +15,7 @@
   const resolvedRows = $derived(rows.filter((r) => r.status === "resolved"));
   const shown = $derived(filter === "resolved" ? resolvedRows : openRows);
 
+  /** @param {MouseEvent} e */
   function restoreOrphan(e) {
     e.stopPropagation();
     api("POST", "/api/undo");

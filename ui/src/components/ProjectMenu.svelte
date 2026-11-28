@@ -5,45 +5,51 @@
   import { flushSync } from "svelte";
   import { weft, api, toast } from "../lib/bridge.svelte.js";
 
+  /** @typedef {{ label: string, value?: string, okText: string, danger?: boolean, input?: boolean, onOk: (value: string) => unknown }} MenuForm */
+
   /** @type {ReturnType<typeof import("../lib/bridge.svelte.js").weft["projectMenu"]>} */
   let m = $state.raw({ projects: [], current: null });
-  /** @type {{ label: string, value?: string, okText: string, danger?: boolean, input?: boolean, onOk: (value: any) => unknown } | null} */
+  /** @type {MenuForm | null} */
   let form = $state(null);
   const refresh = () => { m = weft.projectMenu(); flushSync(); };
   weft.events.addEventListener("project-menu", () => { form = null; refresh(); });
   weft.events.addEventListener("projects", refresh);
 
   const close = () => weft.closeProjectMenu();
+  /** @param {string} id */
   async function openProject(id) {
     close();
     if (id !== m.current?.id) await api("POST", `/api/projects/${encodeURIComponent(id)}/open`);
   }
+  /** @param {MenuForm} f */
   function ask(f) {
     form = { input: true, value: "", danger: false, ...f };
   }
   async function submit() {
     if (!form) return;
-    const v = form.input ? (form.value ?? "").trim() : true;
+    const v = form.input ? (form.value ?? "").trim() : "";
     if (form.input && !v) return;
     const onOk = form.onOk;
     close();
     form = null;
     await onOk(v);
   }
+  /** @param {KeyboardEvent} e */
   function formKeys(e) {
     e.stopPropagation();
     if (e.key === "Enter") submit();
     if (e.key === "Escape") form = null;
   }
+  /** @param {HTMLInputElement} el */
   const focusSelect = (el) => { el.focus(); el.select(); };
 
   const cur = $derived(m.current);
   function newProject() {
-    ask({ label: "New project name", value: "Untitled", okText: "Create", onOk: (name) => api("POST", "/api/projects", { name }) });
+    ask({ label: "New project name", value: "Untitled", okText: "Create", onOk: (/** @type {string} */ name) => api("POST", "/api/projects", { name }) });
   }
   function rename() {
     if (!cur) return;
-    ask({ label: "Rename project", value: cur.name, okText: "Rename", onOk: (name) => api("PATCH", `/api/projects/${encodeURIComponent(cur.id)}`, { name }) });
+    ask({ label: "Rename project", value: cur.name, okText: "Rename", onOk: (/** @type {string} */ name) => api("PATCH", `/api/projects/${encodeURIComponent(cur.id)}`, { name }) });
   }
   async function duplicate() {
     close();

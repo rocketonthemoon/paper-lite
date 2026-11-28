@@ -3,7 +3,7 @@ export default [
     ignores: ["node_modules/**", "data/**", "public/**"],
   },
   {
-    files: ["*.js", "server/*.js", "eslint.config.mjs", "test/*.js", "test/*.mjs", "scripts/*.mjs", "ui/vite.config.js"],
+    files: ["*.js", "server/**/*.js", "shared/*.js", "eslint.config.mjs", "test/*.js", "test/*.mjs", "scripts/*.mjs", "ui/vite.config.js"],
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: "module",
@@ -40,16 +40,6 @@ export default [
     },
   },
   {
-    files: ["shared/root-css.js"],
-    languageOptions: { ecmaVersion: 2024, sourceType: "script", globals: { window: "readonly" } },
-    rules: {
-      "no-unused-vars": ["error", { caughtErrors: "none", argsIgnorePattern: "^_" }],
-      "no-undef": "error",
-      "no-redeclare": "error",
-      "no-dupe-keys": "error",
-    },
-  },
-  {
     files: ["ui/src/**/*.js"],
     languageOptions: {
       ecmaVersion: 2024,
@@ -69,7 +59,6 @@ export default [
     },
   },
   {
-    // The editor engine: browser APIs, plus WeftRootCss (/root-css.js, a classic script on the page).
     files: ["ui/src/editor/**/*.js"],
     languageOptions: {
       ecmaVersion: 2024,
@@ -93,7 +82,6 @@ export default [
         ResizeObserver: "readonly",
         URL: "readonly",
         URLSearchParams: "readonly",
-        WeftRootCss: "readonly",
         alert: "readonly",
         cancelAnimationFrame: "readonly",
         clearInterval: "readonly",
@@ -122,7 +110,7 @@ export default [
       "no-undef": "error",
       "no-redeclare": "error",
       "no-dupe-keys": "error",
-      "no-constant-condition": ["error", { checkLoops: false }],
+      "no-constant-condition": [ "error", { checkLoops: false } ],
     },
   },
 ];

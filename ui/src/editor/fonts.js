@@ -2,6 +2,7 @@
 import { ed } from "./state.js";
 import { GENERIC_FONTS, api, toast } from "./core.js";
 
+/** @param {unknown} value */
 export function fontStack(value) {
   const t = String(value || "").trim();
   if (!t || t.includes(",")) return t;
@@ -17,6 +18,7 @@ export function renderFontList() {
   window.weft.events.dispatchEvent(new Event("fonts"));
 }
 
+/** @param {File} file @returns {Promise<string>} */
 const readAsBase64 = (file) => new Promise((resolve, reject) => {
   const r = new FileReader();
   r.onload = () => resolve(String(r.result).split(",")[1] || "");
@@ -24,6 +26,7 @@ const readAsBase64 = (file) => new Promise((resolve, reject) => {
   r.readAsDataURL(file);
 });
 
+/** @param {File[]} files */
 export async function uploadFonts(files) {
   let ok = 0;
   for (const file of files) {

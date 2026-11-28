@@ -19,6 +19,6 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    proxy: Object.fromEntries(["/api", "/events", "/mcp", "/fonts.css", "/fonts", "/render", "/preview", "/root-css.js"].map((p) => [p, server])),
+    proxy: Object.fromEntries(["/api", "/events", "/mcp", "/fonts.css", "/fonts", "/render", "/preview"].map((p) => [p, server])),
   },
 });

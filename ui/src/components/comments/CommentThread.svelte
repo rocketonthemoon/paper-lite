@@ -12,6 +12,7 @@
   let text = $state("");
   let agentsCanSee = $state(true);
   let moreOpen = $state(false);
+  /** @type {string | null} */
   let lastKey = null;
   $effect.pre(() => {
     const key = t?.key ?? null;
@@ -31,6 +32,7 @@
     if (!body) return;
     if (await weft.submitComment(body, agentsCanSee)) { text = ""; if (input) input.value = ""; }
   }
+  /** @param {string} name @param {string} [extra] */
   async function act(name, extra) {
     moreOpen = false;
     if (name === "close") return weft.closeCommentThread();
@@ -40,13 +42,15 @@
     if (name === "jump-step") return api("POST", "/api/history/jump", { id: extra });
     if (name === "undo-step") return api("POST", "/api/undo");
   }
+  /** @param {KeyboardEvent} e */
   function keys(e) {
     e.stopPropagation();
     if (e.key === "Escape") { e.preventDefault(); weft.closeCommentThread(); }
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
   }
+  /** @param {MouseEvent} e */
   function outside(e) {
-    if (moreOpen && !e.target.closest(".ct-more-wrap")) moreOpen = false;
+    if (moreOpen && !/** @type {HTMLElement} */ (e.target).closest(".ct-more-wrap")) moreOpen = false;
   }
 </script>
 

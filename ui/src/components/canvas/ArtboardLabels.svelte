@@ -5,6 +5,7 @@
   import { flushSync } from "svelte";
   import { weft } from "../../lib/bridge.svelte.js";
 
+  /** @type {import("../../editor/render.js").Overlay["labels"]} */
   let labels = $state.raw([]);
   weft.events.addEventListener("overlay", () => { labels = weft.overlay.labels; flushSync(); });
   /** @type {[number, string][]} */

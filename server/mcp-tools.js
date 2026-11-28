@@ -172,7 +172,7 @@ const styleSchema = z
  *   icons: Record<"list" | "register" | "remove", Op>,
  *   projects: Record<"list" | "create" | "open" | "rename" | "duplicate" | "remove", Op>,
  *   pages: Record<"create" | "open" | "update" | "remove", Op>,
- *   fonts: { list: () => (Record<string, any> & { family: string, cssFamily: string })[], add: Op, remove: Op },
+ *   fonts: { list: () => (import("./types.js").Font & { cssFamily: string })[], add: Op, remove: Op },
  *   checkpoints: Record<"list" | "save" | "restore", Op>,
  *   git: Record<"status" | "push" | "pull", Op>,
  *   comments: Record<"openCount" | "list" | "reply" | "resolve", Op>,

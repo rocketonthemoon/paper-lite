@@ -5,6 +5,12 @@
 import { ed } from "./state.js";
 import { api, elOf } from "./core.js";
 
+/**
+ * @typedef {import("../../../server/types.js").Layer} Layer
+ * @typedef {{ id: string, projectId: string, version: number, fontsRev: number, artboardId: string, nodeIds: string[], properties: string[] }} MeasureReq
+ * @typedef {{ box: { x: number, y: number, width: number, height: number }, styles: Record<string, string> }} MeasuredNode
+ */
+
 // Same values and filtering as the headless Chrome renderer (renderer.js, computed()), so either answer is the same.
 const SKIP = new Set(["none", "normal", "auto", "0px", "rgba(0, 0, 0, 0)"]);
 // On the canvas an artboard sits at its world position (position: absolute, left, top); on the render page and in
@@ -12,8 +18,10 @@ const SKIP = new Set(["none", "normal", "auto", "0px", "rgba(0, 0, 0, 0)"]);
 // nothing inside it, so those properties are reported as the render page has them.
 const PLACEMENT = new Set(["position", "left", "top", "right", "bottom", "inset"]);
 const FIXED = /^\d+(\.\d+)?(px)?$/;
+/** @param {Layer} n */
 const fixedSize = (n) => FIXED.test(String(n.styles.width ?? "")) && FIXED.test(String(n.styles.height ?? ""));
 
+/** @param {MeasureReq} req */
 function canMeasure(req) {
   return ed.S && ed.S.id === req.projectId && ed.S.version === req.version && ed.fontsRev === req.fontsRev
     && document.fonts?.status !== "loading"
@@ -24,15 +32,19 @@ function canMeasure(req) {
     && !ed.viewportOverrides?.[req.artboardId];
 }
 
+/** @param {MeasureReq} req */
 export function measure(req) {
   const z = ed.view.z; // the canvas is scaled by the zoom; boxes are reported in design pixels
   // canMeasure() checked the artboard is on this tab's canvas.
   const root = /** @type {HTMLElement} */ (elOf(req.artboardId)).getBoundingClientRect();
+  /** @type {Record<string, MeasuredNode | null>} */
   const out = {};
   for (const id of req.nodeIds) {
     const el = elOf(id);
     if (!el) { out[id] = null; continue; }
-    const cs = getComputedStyle(el), r = el.getBoundingClientRect(), styles = {};
+    const cs = getComputedStyle(el), r = el.getBoundingClientRect();
+    /** @type {Record<string, string>} */
+    const styles = {};
     for (const p of req.properties) {
       const v = id === req.artboardId && PLACEMENT.has(p) ? (p === "position" ? "relative" : "auto") : cs.getPropertyValue(p);
       if (v && !SKIP.has(v)) styles[p] = v;
@@ -45,6 +57,7 @@ export function measure(req) {
   return out;
 }
 
+/** @param {MeasureReq} req */
 export function answerMeasure(req) {
   let result = null;
   try { if (canMeasure(req)) result = measure(req); } catch (err) { console.error("[weft] measure", err); }

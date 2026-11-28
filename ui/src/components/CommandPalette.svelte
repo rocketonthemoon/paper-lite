@@ -8,17 +8,23 @@
   import { flushSync, tick } from "svelte";
   import { weft } from "../lib/bridge.svelte.js";
 
+  /** @typedef {ReturnType<typeof weft["cmdkEntries"]>[number]} CmdkEntry */
+
   let query = $state("");
   let idx = $state(0);
+  /** @type {CmdkEntry[]} */
   let entries = $state.raw([]);
-  let input, list;
+  /** @type {HTMLInputElement | undefined} */
+  let input;
+  /** @type {HTMLDivElement | undefined} */
+  let list;
 
   weft.events.addEventListener("cmdk-open", () => {
     query = "";
     idx = 0;
     entries = weft.cmdkEntries();
     flushSync();
-    input.focus();
+    input?.focus();
   });
 
   const terms = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean));
@@ -37,6 +43,7 @@
   });
 
   // Split text into plain and matched parts for <mark>; Svelte escapes both.
+  /** @param {string | undefined} str */
   function parts(str) {
     const raw = String(str ?? "");
     if (!terms.length) return [{ text: raw }];
@@ -53,6 +60,7 @@
     return out;
   }
 
+  /** @param {CmdkEntry} it */
   function run(it) {
     weft.closeCmdk();
     it.run();
@@ -64,6 +72,7 @@
     flushSync();
   }
 
+  /** @param {KeyboardEvent} e */
   function onKeydown(e) {
     e.stopPropagation();
     if (e.key === "Escape") { e.preventDefault(); weft.closeCmdk(); return; }
@@ -72,6 +81,7 @@
     if (e.key === "ArrowUp") { e.preventDefault(); idx = (active - 1 + items.length) % items.length; return; }
     if (e.key === "Tab") {
       e.preventDefault();
+      /** @type {number[]} */
       const starts = [];
       items.forEach((it, i) => { if (!starts.length || items[starts[starts.length - 1]].group !== it.group) starts.push(i); });
       const g = Math.max(0, starts.findIndex((s) => items[s].group === items[active].group));
@@ -82,7 +92,7 @@
   }
 </script>
 
-{#snippet highlighted(text)}{#each parts(text) as p, i (i)}{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}{/snippet}
+{#snippet highlighted(/** @type {string | undefined} */ text)}{#each parts(text) as p, i (i)}{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}{/snippet}
 
 <div class="cmdk-box">
   <div class="cmdk-head">

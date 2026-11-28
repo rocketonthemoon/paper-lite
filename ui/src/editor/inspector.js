@@ -1,16 +1,20 @@
 // Inspector (right panel, Design tab): the models its Svelte components render (../components/inspector)
 // and what their fields and buttons do: Inspector.svelte and RightHead.svelte pass their events to the functions
 // below (inspectorChange, inspectorKeydown, inspectorAction, …).
+import { WeftRootCss } from "../../../shared/root-css.js";
 import { ed } from "./state.js";
-import { $, $input, errMsg, api, elOf, inspector, inspectorFoot, num, patch, patchStyles, px, toast } from "./core.js";
+import { $, errMsg, api, elOf, inspector, inspectorFoot, num, patch, patchStyles, px, toast } from "./core.js";
 import { classUsage, definedClassList, rootOf, setViewportOverride } from "./render.js";
 import { duplicateSelected, removeSelected } from "./selection.js";
 import { zoomCmd } from "./view.js";
 import { fontStack, uploadFonts } from "./fonts.js";
 import { openNewComment } from "./comments.js";
 
+/** @typedef {import("../../../server/types.js").Layer} Layer */
+
 // The inspector's fields are rendered by ui/src/components/inspector/*.svelte (same data-* attributes as before);
 // the listeners below still apply what is typed or clicked.
+/** @param {unknown} v */
 export const hex6 = (v) => {
   const s = String(v || "").trim();
   if (/^#[0-9a-f]{6}$/i.test(s)) return s;
@@ -23,13 +27,15 @@ export const hex6 = (v) => {
 // The header above the inspector is ui/src/components/RightHead.svelte; this is the data it shows. Its buttons
 // (data-action) are handled by the #right click listener below.
 export function rightHeadModel() {
-  if (!ed.S) return null;
+  const S = ed.S;
+  if (!S) return null;
   if (ed.multi.length) return { kind: "multi", name: `${ed.multi.length} layers`, agent: false };
-  const n = ed.sel && ed.S.nodes[ed.sel];
-  if (n) return { kind: n.parentId === ed.S.rootId ? "artboard" : "layer", name: n.name, agent: ed.agentNodes.some((a) => a.id === n.id) };
-  const root = ed.S.nodes[ed.S.rootId];
+  const n = ed.sel && S.nodes[ed.sel];
+  if (n) return { kind: n.parentId === S.rootId ? "artboard" : "layer", name: n.name, agent: ed.agentNodes.some((a) => a.id === n.id) };
+  const root = S.nodes[S.rootId];
   let layers = 0;
-  const count = (id) => { layers += 1; (ed.S.nodes[id]?.children || []).forEach(count); };
+  /** @param {string} id */
+  const count = (id) => { layers += 1; (S.nodes[id]?.children || []).forEach(count); };
   root.children.forEach(count);
   return { kind: "page", name: root.name, artboards: root.children.length, layers };
 }
@@ -39,8 +45,10 @@ export function renderRightHead() {
 
 // Placement stays on the layer; everything else can become a shared class.
 const PLACEMENT = new Set(["position", "left", "top", "right", "bottom", "zIndex"]);
+/** @param {Layer} n */
 export const classableStyles = (n) => Object.fromEntries(Object.entries(n.styles || {}).filter(([k]) => !PLACEMENT.has(k)));
 
+/** @param {string} css */
 async function applyRootCssText(css) {
   // Classes missing from the new text are removed from their layers too; say so before doing it.
   let kept;
@@ -53,8 +61,10 @@ async function applyRootCssText(css) {
   toast(res.changed.length ? `Root CSS updated · ${res.changed.length} change${res.changed.length === 1 ? "" : "s"}` : "Root CSS unchanged");
 }
 
+/** @param {string} id */
 async function makeClassFrom(id) {
-  const n = ed.S.nodes[id];
+  const n = ed.S?.nodes[id];
+  if (!n) return;
   const styles = classableStyles(n);
   if (!Object.keys(styles).length) return toast("This layer has no styles of its own to share");
   const suggested = n.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").replace(/^(?=\d)/, "layer-") || n.tag;
@@ -83,17 +93,18 @@ export function renderInspector(force = false) {
 
 // What the inspector components show (see ui/src/components/inspector/Inspector.svelte).
 export function inspectorModel() {
-  if (!ed.S) return null;
+  const S = ed.S;
+  if (!S) return null;
   if (ed.multi.length) {
     // Several layers: their names and what can be done to all of them (the fields belong to one layer at a time).
-    const nodes = ed.multi.map((id) => ed.S.nodes[id]);
+    const nodes = ed.multi.map((id) => S.nodes[id]);
     return { multi: { count: nodes.length, names: nodes.map((n) => n.name), movable: nodes.filter((n) => n.styles.position === "absolute").length } };
   }
-  const n = ed.sel && ed.S.nodes[ed.sel];
+  const n = ed.sel ? S.nodes[ed.sel] : null;
   return {
     node: n || null,
-    artboard: Boolean(n && n.parentId === ed.S.rootId),
-    page: ed.S.nodes[ed.S.rootId],
+    artboard: Boolean(n && n.parentId === S.rootId),
+    page: S.nodes[S.rootId],
     cssJsonOpen: ed.cssJsonOpen,
     fontLib: ed.fontLib,
     rootCss: rootOf(),
@@ -103,6 +114,7 @@ export function inspectorModel() {
   };
 }
 
+/** @param {string} raw @param {string | undefined} [kind] */
 function parseVal(raw, kind) {
   const t = raw.trim();
   if (t === "") return null;
@@ -115,11 +127,13 @@ function parseVal(raw, kind) {
 
 // Simple sums typed into a number field, like Figma's: "120 + 40", "300/2", "(16 + 8) * 2". Plain numbers, + - * /
 // and brackets only; anything else (units, var(), words) is left to CSS. Returns null when it isn't such a sum.
+/** @param {string} text @returns {number | null} */
 function arithmetic(text) {
   if (!/^[\d.\s+\-*/()]+$/.test(text) || !/\d\s*[+\-*/]\s*[\d(]/.test(text)) return null;
   const tokens = text.match(/\d+(?:\.\d+)?|\.\d+|[+\-*/()]/g) || [];
   let i = 0;
   const peek = () => tokens[i];
+  /** @returns {number} */
   const factor = () => {
     const tok = tokens[i++];
     if (tok === "-") return -factor();
@@ -129,7 +143,9 @@ function arithmetic(text) {
     if (tok === undefined || Number.isNaN(n)) throw new Error("number");
     return n;
   };
+  /** @returns {number} */
   const term = () => { let v = factor(); while (peek() === "*" || peek() === "/") v = tokens[i++] === "*" ? v * factor() : v / factor(); return v; };
+  /** @returns {number} */
   const expr = () => { let v = term(); while (peek() === "+" || peek() === "-") v = tokens[i++] === "+" ? v + term() : v - term(); return v; };
   try {
     const v = expr();
@@ -142,6 +158,7 @@ function arithmetic(text) {
 // Whether the browser accepts a value for a style key. A value CSS rejects (a word in a size field, a negative width,
 // "notacolor" as a fill) would be stored but ignored on the canvas, so the layer would quietly change instead.
 // Numbers are accepted when either the bare number or the number in px is valid (opacity 0.5, width 120).
+/** @param {string} key @param {unknown} value */
 function validStyleValue(key, value) {
   if (value == null || typeof CSS === "undefined" || !CSS.supports) return true;
   const prop = key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
@@ -149,32 +166,42 @@ function validStyleValue(key, value) {
   return typeof value === "number" ? CSS.supports(prop, String(value)) || CSS.supports(prop, `${value}px`) : CSS.supports(prop, String(value));
 }
 // Escape leaves a field without saving: blurring it would fire "change", so that one change is ignored.
+/** @type {Element | null} */
 let cancellingField = null;
 const STEP_KEYS = new Set(["left", "top", "width", "height", "fontSize", "borderRadius", "gap", "padding", "opacity"]);
 
 // Preview: the screen (artboard) a layer belongs to, opened as a live page in its own browser tab.
+/** @param {string} id */
 export function screenOf(id) {
-  let n = ed.S?.nodes[id];
-  while (n && n.parentId && !ed.S.pages.includes(n.parentId)) n = ed.S.nodes[n.parentId];
-  return n?.parentId && ed.S.pages.includes(n.parentId) ? n.id : null;
+  const S = ed.S;
+  if (!S) return null;
+  let n = S.nodes[id];
+  while (n && n.parentId && !S.pages.includes(n.parentId)) n = S.nodes[n.parentId];
+  return n?.parentId && S.pages.includes(n.parentId) ? n.id : null;
 }
+/** @param {string} id */
 export function openPreview(id) {
+  const S = ed.S;
   const ab = screenOf(id);
-  if (!ab) return toast("Select a screen to preview");
+  if (!ab || !S) return toast("Select a screen to preview");
   const w = window.open(`/preview/${encodeURIComponent(ab)}`, "_blank");
   if (!w) return toast("The browser blocked the preview tab; allow pop-ups for weft and try again", { ms: 5000 });
   w.opener = null; // the preview never needs to reach back into the editor
-  toast(`Previewing ${ed.S.nodes[ab].name} in a new tab`);
+  toast(`Previewing ${S.nodes[ab].name} in a new tab`);
 }
 
 // One flex toggle for the context bar, inspector and Shift+A: removing flex clears every flex-only property.
 const UNFLEX = { display: null, flexDirection: null, justifyContent: null, alignItems: null, gap: null, flexWrap: null };
+/** @param {string} id */
 export function toggleFlex(id) {
-  const st = ed.S.nodes[id].styles;
+  const n = ed.S?.nodes[id];
+  if (!n) return;
+  const st = n.styles;
   const isFlex = st.display === "flex" || st.display === "inline-flex";
   return patchStyles(id, isFlex ? UNFLEX : { display: "flex", flexDirection: st.flexDirection || "column", gap: st.gap || 8 });
 }
 
+/** @param {string} text @param {string} msg */
 export async function copyText(text, msg) {
   try {
     await navigator.clipboard.writeText(text);
@@ -185,6 +212,7 @@ export async function copyText(text, msg) {
   toast(msg);
 }
 
+/** @param {string} format @param {string | null} nodeId */
 export async function copyExport(format, nodeId) {
   const q = new URLSearchParams({ format });
   if (nodeId) q.set("nodeId", nodeId);
@@ -218,27 +246,32 @@ export async function downloadZip(projectId = ed.S?.id, format = "html") {
 }
 
 // Typing in a color picker previews the color on its swatch and in the text field next to it.
+/** @param {Event} e */
 export function inspectorInput(e) {
-  if (e.target.matches('.swatch input[type="color"]')) {
-    const sw = e.target.closest(".swatch");
-    const txt = e.target.closest(".fld")?.querySelector('input:not([type="color"])');
-    if (sw) { sw.classList.remove("empty"); sw.style.background = e.target.value; }
-    if (txt) txt.value = e.target.value;
+  const t = /** @type {HTMLInputElement} */ (e.target);
+  if (t.matches('.swatch input[type="color"]')) {
+    const sw = /** @type {HTMLElement | null} */ (t.closest(".swatch"));
+    const txt = /** @type {HTMLInputElement | null} */ (t.closest(".fld")?.querySelector('input:not([type="color"])') ?? null);
+    if (sw) { sw.classList.remove("empty"); sw.style.background = t.value; }
+    if (txt) txt.value = t.value;
   }
 }
 
 // A field was committed (Enter, blur, a select or checkbox change): save it to the selected layer or the page.
+/** @param {Event} e */
 export function inspectorChange(e) {
-  const t = e.target;
+  const t = /** @type {HTMLInputElement} */ (e.target);
   if (t === cancellingField) return;
-  if (t.id === "font-file") return uploadFonts([...t.files]);
+  if (t.id === "font-file") return uploadFonts([...(t.files || [])]);
   if (t.id === "google-family") return;
   if (t.id === "css-json") return;
-  if (t.dataset.page) return patchStyles(ed.S.rootId, { backgroundColor: t.value || null });
+  const S = ed.S;
+  if (!S) return;
+  if (t.dataset.page) return patchStyles(S.rootId, { backgroundColor: t.value || null });
   if (t.id === "root-css") return;
   if (!ed.sel) return;
   if (t.dataset.classAdd !== undefined) {
-    if (t.value) patch(ed.sel, { classes: [...(ed.S.nodes[ed.sel].classes || []), t.value] });
+    if (t.value) patch(ed.sel, { classes: [...(S.nodes[ed.sel].classes || []), t.value] });
     return;
   }
   if (t.dataset.style) {
@@ -256,9 +289,10 @@ export function inspectorChange(e) {
       const shown = t.closest(".fld")?.querySelector("span:not(.swatch)")?.textContent?.trim() || "";
       const label = shown.length > 2 ? shown : key.replace(/[A-Z]/g, (m) => ` ${m.toLowerCase()}`);
       toast(`“${t.value.trim()}” isn't a valid ${label.toLowerCase()} value`, { ms: 3000 });
-      t.value = px(ed.S.nodes[ed.sel]?.styles[key]); // put the real value back in the field
+      t.value = px(S.nodes[ed.sel]?.styles[key]); // put the real value back in the field
       return;
     }
+    /** @type {Record<string, unknown>} */
     const styles = { [key]: value };
     if (key === "position" && value === "absolute") {
       const el = elOf(ed.sel);
@@ -274,33 +308,39 @@ export function inspectorChange(e) {
 }
 
 // Field keys: Ctrl/Cmd+Enter applies CSS, arrows step numbers (Shift = 10), Enter commits, Escape cancels.
+/** @param {KeyboardEvent} e */
 export function inspectorKeydown(e) {
-  if (e.key === "Enter" && e.target.id === "css-json" && (e.ctrlKey || e.metaKey)) {
+  const t = /** @type {HTMLInputElement} */ (e.target);
+  if (e.key === "Enter" && t.id === "css-json" && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
-    $('[data-action="apply-css"]', inspector)?.click();
+    /** @type {HTMLElement | null} */ (inspector.querySelector('[data-action="apply-css"]'))?.click();
     return;
   }
-  if (e.key === "Enter" && e.target.id === "root-css" && (e.ctrlKey || e.metaKey)) {
+  if (e.key === "Enter" && t.id === "root-css" && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
-    $('[data-action="apply-root-css"]', inspector)?.click();
+    /** @type {HTMLElement | null} */ (inspector.querySelector('[data-action="apply-root-css"]'))?.click();
     return;
   }
-  if ((e.key === "ArrowUp" || e.key === "ArrowDown") && e.target.matches("input[data-style]") && STEP_KEYS.has(e.target.dataset.style)) {
-    const raw = e.target.value.trim();
+  if ((e.key === "ArrowUp" || e.key === "ArrowDown") && t.matches("input[data-style]") && t.dataset.style && STEP_KEYS.has(t.dataset.style)) {
+    const raw = t.value.trim();
     if (/^-?\d+(\.\d+)?$/.test(raw)) {
       e.preventDefault();
       const step = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1);
       const next = Math.round((Number(raw) + step) * 100) / 100;
-      e.target.value = String(e.target.dataset.kind === "percent" ? Math.max(0, Math.min(100, next)) : next);
-      e.target.dispatchEvent(new Event("change", { bubbles: true }));
+      t.value = String(t.dataset.kind === "percent" ? Math.max(0, Math.min(100, next)) : next);
+      t.dispatchEvent(new Event("change", { bubbles: true }));
     }
     return;
   }
-  if (e.key === "Enter" && e.target.id === "google-family") { e.preventDefault(); $('[data-action="add-google"]', $("#right"))?.click(); return; }
-  if (e.key === "Enter" && e.target.matches("input")) e.target.blur();
-  if (e.key === "Escape" && e.target.matches("input, textarea")) {
-    cancellingField = e.target;
-    e.target.blur();
+  if (e.key === "Enter" && t.id === "google-family") {
+    e.preventDefault();
+    /** @type {HTMLElement | null} */ ($("#right").querySelector('[data-action="add-google"]'))?.click();
+    return;
+  }
+  if (e.key === "Enter" && t.matches("input")) t.blur();
+  if (e.key === "Escape" && t.matches("input, textarea")) {
+    cancellingField = t;
+    t.blur();
     cancellingField = null;
     renderInspector(true); // fresh fields show the saved values again
   }
@@ -314,26 +354,31 @@ export function inspectorFocusout() {
 }
 
 // Buttons in the inspector and its header (data-action, plus their other data-* values).
+/** @param {HTMLElement} b */
 export async function inspectorAction(b) {
   const act = b.dataset.action;
-  if (act === "copy") return copyExport(b.dataset.format, ed.sel);
+  if (act === "copy") return copyExport(b.dataset.format || "html", ed.sel);
   if (act === "export-zip") return downloadZip(ed.S?.id, b.dataset.format || "html");
-  if (act === "copy-mcp") return copyText($("#mcp-cmd").textContent, "Copied MCP command");
-  if (act === "page-bg") return patchStyles(ed.S.rootId, { backgroundColor: b.dataset.bg });
+  if (act === "copy-mcp") return copyText(document.querySelector("#mcp-cmd")?.textContent ?? "", "Copied MCP command");
+  if (act === "page-bg") return ed.S ? patchStyles(ed.S.rootId, { backgroundColor: b.dataset.bg }) : undefined;
   if (act === "toggle-css-json") { ed.cssJsonOpen = !ed.cssJsonOpen; return renderInspector(true); }
   if (act === "remove-font") {
     const f = ed.fontLib.find((x) => x.id === b.dataset.id);
     if (f && confirm(`Remove ${f.family} from the font library? Layers using it fall back to their fallback fonts.`)) await api("DELETE", `/api/fonts/${encodeURIComponent(f.id)}`);
     return;
   }
-  if (act === "apply-root-css") return applyRootCssText($input("#root-css").value);
+  if (act === "apply-root-css") {
+    const rootCssEl = /** @type {HTMLTextAreaElement | null} */ (document.querySelector("#root-css"));
+    return applyRootCssText(rootCssEl?.value ?? "");
+  }
   if (act === "add-google") {
-    const family = $input("#google-family").value.trim();
+    const family = /** @type {HTMLInputElement | null} */ (document.querySelector("#google-family"))?.value.trim() ?? "";
     if (!family) return toast("Type a Google Fonts family name");
     if (await api("POST", "/api/fonts/google", { family })) toast(`Added ${family}`);
     return;
   }
-  if (!ed.sel) return;
+  const S = ed.S;
+  if (!ed.sel || !S) return;
   if (act === "zoom-sel") return zoomCmd("selection");
   if (act === "preview") return openPreview(ed.sel);
   if (act === "preview-vp") {
@@ -341,11 +386,12 @@ export async function inspectorAction(b) {
     return setViewportOverride(ed.sel, w && ed.viewportOverrides[ed.sel] !== w ? w : null);
   }
   if (act === "preset-size") {
+    /** @type {Record<string, unknown>} */
     const styles = { height: b.dataset.h === "fit-content" ? "fit-content" : Number(b.dataset.h) };
     if (b.dataset.w) styles.width = Number(b.dataset.w);
     return patchStyles(ed.sel, styles);
   }
-  if (act === "remove-class") return patch(ed.sel, { classes: (ed.S.nodes[ed.sel].classes || []).filter((c) => c !== b.dataset.class) });
+  if (act === "remove-class") return patch(ed.sel, { classes: (S.nodes[ed.sel].classes || []).filter((c) => c !== b.dataset.class) });
   if (act === "make-class") return makeClassFrom(ed.sel);
   if (act === "delete") return removeSelected();
   if (act === "duplicate") return duplicateSelected();
@@ -353,16 +399,19 @@ export async function inspectorAction(b) {
   if (act === "dir") return patchStyles(ed.sel, { flexDirection: b.dataset.dir });
   if (act === "align") return patchStyles(ed.sel, { justifyContent: b.dataset.j, alignItems: b.dataset.a });
   if (act === "textAlign") return patchStyles(ed.sel, { textAlign: b.dataset.v === "left" ? null : b.dataset.v });
-  if (act === "clear") return patchStyles(ed.sel, { [b.dataset.key]: null });
+  if (act === "clear" && b.dataset.key) return patchStyles(ed.sel, { [b.dataset.key]: null });
   if (act === "apply-css") {
+    const cssEl = /** @type {HTMLTextAreaElement | null} */ (document.querySelector("#css-json"));
+    if (!cssEl) return;
     let styles;
-    try { styles = JSON.parse($input("#css-json").value); } catch (err) { return toast(`Invalid JSON: ${errMsg(err)}`); }
+    try { styles = JSON.parse(cssEl.value); } catch (err) { return toast(`Invalid JSON: ${errMsg(err)}`); }
     if (!styles || typeof styles !== "object" || Array.isArray(styles)) return toast("CSS must be a JSON object");
     if (await patch(ed.sel, { styles, replaceStyles: true })) toast("CSS applied");
   }
 }
 
 // The context bar's buttons (../components/canvas/ContextBar.svelte), on the selected layer.
+/** @param {string} act */
 export function ctxAction(act) {
   if (!ed.sel) return;
   if (act === "copy") return copyExport("html", ed.sel);

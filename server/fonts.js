@@ -23,10 +23,7 @@ export async function renameWithRetry(from, to, attempts = 8) {
 
 const MAX_BYTES = 8 * 1024 * 1024;
 /**
- * A font in the library: a Google Fonts family, or an uploaded file.
- * @typedef {{ id: string, family: string, source: "google" | "upload", axes?: string, builtin?: boolean,
- *   weight?: number, style?: string, weightRange?: number[], file?: string, format?: string, originalName?: string,
- *   bytes?: number }} Font
+ * @typedef {import("./types.js").Font} Font
  * @typedef {Record<string, Buffer>} FontTables
  */
 

@@ -13,11 +13,14 @@ export const TAGS = ["div", "section", "header", "footer", "nav", "main", "artic
   "svg", "g", "path", "circle", "rect", "ellipse", "line", "polyline", "polygon"];
 export const GENERIC_FONTS = ["system-ui", "sans-serif", "serif", "monospace", "inherit"];
 export const viewKey = () => (ed.S ? `paper-lite:view:${ed.S.id}:${ed.S.rootId}` : null);
+/** @type {Set<string>} */
 export const expanded = new Set(JSON.parse(localStorage.getItem("paper-lite:expanded") || "[]"));
 export const saveExpanded = () => localStorage.setItem("paper-lite:expanded", JSON.stringify([...expanded].slice(-400)));
 export { clock, stamp, fullStamp } from "./time.js";
 
+/** @param {number} n @param {string} word */
 export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/** @param {string} iso */
 export function ago(iso) {
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
   if (!Number.isFinite(s)) return "";
@@ -37,23 +40,27 @@ export const $input = (s) => /** @type {HTMLInputElement} */ ($(s));
 export const tgt = (e) => /** @type {HTMLElement} */ (e.target);
 /** The nearest element matching `sel` from where the event came from. @param {Event} e @param {string} sel */
 export const closestTo = (e, sel) => /** @type {HTMLElement | null} */ (tgt(e).closest(sel));
-/** A layer by id; undefined for no id (null parentId, nothing selected) or a layer that no longer exists. @param {string | null | undefined} id */
-export const nodeOf = (id) => (id == null ? undefined : ed.S.nodes[id]);
+/** A layer by id; undefined before state loads, for no id (null parentId, nothing selected), or for a layer that no longer exists. @param {string | null | undefined} id */
+export const nodeOf = (id) => (!ed.S || id == null ? undefined : ed.S.nodes[id]);
 /** @param {unknown} err */
 export const errMsg = (err) => (err instanceof Error ? err.message : String(err));
 export const app = $("#app"), stage = $("#stage"), world = $("#world"),
   inspector = $("#inspector"), rightHead = $("#right-head"), inspectorFoot = $("#inspector-foot"),
   commentsPanelEl = $("#comments-panel"), commentThreadEl = $("#comment-thread");
+/** @param {unknown} v */
 export const px = (v) => (v == null ? "" : String(v).replace(/^(-?[\d.]+)px$/, "$1"));
-export const num = (v, fallback = 0) => { const n = parseFloat(v); return Number.isFinite(n) ? n : fallback; };
+/** @param {unknown} v @param {number} [fallback] */
+export const num = (v, fallback = 0) => { const n = parseFloat(String(v)); return Number.isFinite(n) ? n : fallback; };
 /** @param {string} id @returns {HTMLElement | null} */
 export const elOf = (id) => world.querySelector(`[data-node-id="${CSS.escape(id)}"]`);
 // Everything selected: the multi-selection, else the single selected layer.
 export const selectedIds = () => (ed.multi.length ? ed.multi : ed.sel ? [ed.sel] : []);
 // Without layers inside other selected layers (moving or deleting a parent already takes its children along).
 export const topmostSelected = () => {
+  const S = ed.S;
+  if (!S) return [];
   const ids = selectedIds(), set = new Set(ids);
-  return ids.filter((id) => { for (let p = ed.S.nodes[id]?.parentId; p; p = ed.S.nodes[p]?.parentId) if (set.has(p)) return false; return true; });
+  return ids.filter((id) => { for (let p = S.nodes[id]?.parentId; p; p = S.nodes[p]?.parentId) if (set.has(p)) return false; return true; });
 };
 // The .is-selected class (outline, and what interact.js drags) on exactly the selected layers' elements.
 export function markSelected() {
@@ -61,8 +68,11 @@ export function markSelected() {
   for (const el of /** @type {NodeListOf<HTMLElement>} */ (world.querySelectorAll(".is-selected"))) if (!ids.has(el.dataset.nodeId ?? "")) el.classList.remove("is-selected");
   for (const id of ids) elOf(id)?.classList.add("is-selected");
 }
-export const isArtboard = (id) => ed.S && ed.S.nodes[id] && ed.S.nodes[id].parentId === ed.S.rootId;
-export const isTextNode = (id) => { const n = ed.S.nodes[id]; return n && !n.children.length && !VOID_TAGS.has(n.tag) && !SVG_TAGS.has(n.tag) && (n.text !== "" || TEXT_TAGS.has(n.tag)); };
+/** @param {string | null | undefined} id */
+export const isArtboard = (id) => Boolean(id && ed.S && ed.S.nodes[id] && ed.S.nodes[id].parentId === ed.S.rootId);
+/** @param {string} id */
+export const isTextNode = (id) => { const n = ed.S?.nodes[id]; return Boolean(n && !n.children.length && !VOID_TAGS.has(n.tag) && !SVG_TAGS.has(n.tag) && (n.text !== "" || TEXT_TAGS.has(n.tag))); };
+/** @param {string | null | undefined} c */
 export const isDarkColor = (c) => {
   const m = /^#?([0-9a-f]{6})$/i.exec((c || "").trim());
   if (!m) return false;
@@ -70,6 +80,7 @@ export const isDarkColor = (c) => {
   const lum = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
   return lum < 0.45;
 };
+/** @type {ReturnType<typeof setTimeout> | undefined} */
 let toastTimer;
 /**
  * @param {unknown} msg
@@ -87,7 +98,7 @@ export function toast(msg, { agent = false, action = null, onAction = null, ms =
 // `onError(status, data)`: handle an error response yourself (return true) instead of the default toast.
 /**
  * @param {string} method @param {string} url @param {unknown} [body]
- * @param {{ onError?: (status: number, data: any) => boolean | undefined | void }} [opts]
+ * @param {{ onError?: (status: number, data: { error?: string, needsRestore?: boolean, othersEdits?: number, othersWho?: string[] }) => boolean | undefined | void }} [opts]
  */
 export async function api(method, url, body, { onError } = {}) {
   try {
@@ -106,11 +117,14 @@ export async function api(method, url, body, { onError } = {}) {
     return null;
   }
 }
+/** @param {string} id @param {Record<string, unknown>} body */
 export const patch = (id, body) => api("PATCH", `/api/nodes/${encodeURIComponent(id)}`, body);
+/** @param {string} id @param {Record<string, unknown>} styles */
 export const patchStyles = (id, styles) => patch(id, { styles });
 
 // Snap state synced with Floating HUD button
 export const snapInput = $input("#snap"), snapBtn = $("#snap-btn");
+/** @param {boolean} on */
 export function setSnap(on) {
   snapInput.checked = Boolean(on);
   snapBtn.classList.toggle("snap-on", snapInput.checked);

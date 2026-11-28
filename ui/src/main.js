@@ -56,6 +56,7 @@ mount(DashDialog, { target: byId("dash-modal") });
 
 // The editor engine (src/editor) starts first (this module loads after it), so it may already have sent data, or the user may
 // have opened the palette, before these components listened. Replay the current state now.
+/** @param {string} type */
 const replay = (type) => window.weft.events.dispatchEvent(new Event(type));
 replay("history");
 replay("comments");

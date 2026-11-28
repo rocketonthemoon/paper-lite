@@ -23,16 +23,20 @@
   const mine = $derived(n.classes || []);
   // What the layer's shared classes set (later classes win), so a field the layer doesn't set itself shows the class
   // value greyed out, as Figma does for values coming from a style, instead of a misleading "auto" or "none".
-  const fromClasses = $derived(Object.assign({}, ...mine.map((c) => h.baseStylesOf(c))));
+  const fromClasses = $derived(Object.assign({}, ...mine.map((/** @type {string} */ c) => h.baseStylesOf(c))));
+  /** @param {string} key @param {string} fallback */
   const ph = (key, fallback) => (fromClasses[key] != null ? h.px(fromClasses[key]) : fallback);
-  const avail = $derived(m.definedClasses.filter((c) => !mine.includes(c)));
+  const avail = $derived(m.definedClasses.filter((/** @type {string} */ c) => !mine.includes(c)));
   const classable = $derived(Object.keys(h.classableStyles(n)).length > 0);
+  /** @param {string} c */
   const summary = (c) => {
     const base = Object.entries(h.baseStylesOf(c)).map(([k, v]) => `${h.kebabCss(k)}: ${v}`).join("; ");
     const more = h.rulesUsing(c).length;
     return `${base || "(no base styles)"}${more ? ` + ${more} state / media / nested rule${more === 1 ? "" : "s"}` : ""}`;
   };
+  /** @param {number | null | string} pw @param {number | null | string} ph */
   const presetOn = (pw, ph) => (!pw || h.px(st.width) == pw) && h.px(st.height) == ph; // eslint-disable-line eqeqeq
+  /** @param {string | undefined} v */
   const justify = (v) => (v === "start" ? "flex-start" : v === "end" ? "flex-end" : v || "flex-start");
   const alignCells = $derived.by(() => {
     const col = st.flexDirection === "column";

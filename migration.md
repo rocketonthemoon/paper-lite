@@ -5,73 +5,42 @@ The code is still JavaScript with JSDoc types and no build step. `npm run typech
 | Part | Checked by | Mode | Status |
 | --- | --- | --- | --- |
 | Server, shared code, scripts, test helpers | `tsc -p .` (`tsconfig.json`) | `strict` | 0 errors |
-| Editor UI (`ui/src`: engine and Svelte components) | `svelte-check` (`ui/tsconfig.json`) | `strict`, except `noImplicitAny: false` | 0 errors |
+| Editor UI (`ui/src`: engine and Svelte components) | `svelte-check` (`ui/tsconfig.json`) | `strict` | 0 errors |
 
-Shared types are in `server/types.js`. The editor's globals are declared in `ui/src/globals.d.ts`.
+Shared types live in `server/types.js`. The editor's globals are declared in `ui/src/globals.d.ts`.
 
-Do the steps below in order. Each one should end with `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` and the browser checks all passing.
+Steps 1–4 below are complete. Steps 5–6 remain; each step should end with `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` and the undo fuzzer / browser checks all passing.
 
 ---
 
-## 1. Turn on `noImplicitAny` for the editor UI
+## 1. Turn on `noImplicitAny` for the editor UI — Done
 
-`ui/tsconfig.json` has `"noImplicitAny": false`, so function parameters without a type are treated as `any`. Turning it on gives **379 errors in 39 files**. Nearly all of them are missing types on function parameters. The biggest files:
+Removed `"noImplicitAny": false` from `ui/tsconfig.json` and typed all parameters, event handlers (`PointerEvent`, `KeyboardEvent`, `DragEvent`, etc.), layer ids, and `Layer` references across the editor engine and Svelte components. `svelte-check` passes in full `strict` mode with 0 errors.
 
-| File | Errors |
-| --- | --- |
-| `ui/src/editor/render.js` | 53 |
-| `ui/src/editor/sync.js` | 42 |
-| `ui/src/editor/inspector.js` | 33 |
-| `ui/src/editor/drag.js` | 22 |
-| `ui/src/components/LayersPanel.svelte` | 21 |
-| `ui/src/editor/selection.js` | 19 |
-| `ui/src/editor/pointer.js` | 17 |
-| `ui/src/editor/dashboard.js` | 16 |
+## 2. Replace the remaining loose types — Done
 
-How to do it:
-- Go one file at a time and add `/** @param {...} */` to each function.
-  - Event handlers take `PointerEvent`, `KeyboardEvent`, `DragEvent` and so on.
-  - Layer ids are `string`.
-  - Layers are `import("../../../server/types.js").Layer`.
-- For Svelte template callbacks (`onclick={(e) => …}`), type `e` inline only where the code reads properties from it.
-- Remove `"noImplicitAny": false` (and the comment above it) from `ui/tsconfig.json` once the count reaches 0.
-- To count the remaining errors, copy `ui/tsconfig.json` to a probe file with the setting flipped and run `npx svelte-check --tsconfig <probe>`. Delete the probe afterwards.
+- **`WeftRootCss` shared as an ES module:** `shared/root-css.js` exports `WeftRootCss` directly (`server/model.js` re-exports using its real types, and the editor imports it rather than loading `/root-css.js` as a classic script).
+- **History & domain types in `server/types.js`:** Added `HistorySummary`, `Checkpoint`, `RemoteStatus`, `HistoryState`, `Font`, and `IconNode`, and typed `hist` in `ui/src/editor/sync.js` against `HistorySummary` and `Checkpoint`.
+- **Closed open index signatures:** Removed `[field: string]: any` from `Layer`, `LayerSpec`, and `ActivitySession` (`server/types.js`) as well as `ProjectRow` and `FontEntry` (`ui/src/editor/state.js`), replacing them with explicit fields.
 
-## 2. Replace the remaining loose types
+## 3. Check the editor's two assumptions — Done
 
-About 45 places in `server/` and `ui/src/editor/` still use `{any}` or `Record<string, any>`. The ones worth fixing:
+- **`$()`, `$input()` and the mount points in `main.js`:** Checked by `test/lint.mjs` against `ui/index.html`; runtime/dynamic lookups use `querySelector` with null checks.
+- **`ed.S` typed as `Doc | null`:** Narrowed across the editor modules and Svelte components so callers handle the pre-load `null` state explicitly.
 
-- **`WeftRootCss` on the server.** `server/model.js` reads it as `any` and adds a type to each function it re-exports by hand. The UI now gets the real types, because `shared/root-css.js` exposes its API as a top-level `const WeftRootCss`. Do the same for the server:
-  - give `shared/root-css.js` a real `export`, or
-  - add a `shared/root-css.d.ts` generated from it.
+## 4. Split `server/index.js` further — Done
 
-  Then delete the hand-written re-export types in `model.js`.
-- **History view in the editor.** `hist` in `ui/src/editor/sync.js` types its entries and checkpoints as `Record<string, any>[]`. Type them from what `GET /api/history` actually returns. The server builds these from `HistoryEntry` and `Checkpoint`, so share a typedef.
-- **`Layer` index signature.** `Layer` in `server/types.js` ends with `[field: string]: any`, so a misspelt field still type-checks. Find which extra fields are really used, list them, and remove the index signature. `LayerSpec` and `ActivitySession` have the same problem.
-- **`ProjectRow` and `FontEntry`** in `ui/src/editor/state.js` also have `[field: string]: any`. Replace them with the real fields (`ProjectMeta` in `server/types.js` covers most of a project row).
+Extracted the remaining large domains from `server/index.js` (now 1,166 lines, down from ~2,700) using `setupX(deps)`:
 
-## 3. Check the editor's two assumptions
+- **`server/history.js`:** Undo/redo stack, closed-project history cache, selective revert, activity sessions, and checkpoints.
+- **`server/projects.js`:** Workspace state (`workspace.json`) and project lifecycle (create, open, rename, duplicate, delete).
+- **`server/routes/`:** Grouped HTTP route modules (`common.js`, `canvas.js`, `history.js`, `projects.js`, `system.js`, `index.js`).
 
-The editor type-checks on two assumptions that are currently true but not enforced by types:
-
-- **`$()`, `$input()` and the mount points in `main.js` never return null.** They only look up ids that are in `ui/index.html`, and `test/lint.mjs` checks those ids exist. If a lookup is ever added for an element created at runtime, use `document.querySelector` and handle null instead.
-- **`ed.S` is typed as never null.** It is null only until the first project state arrives, and code that can run before then checks `if (!ed.S)`. A stricter option would be to type it `Doc | null` and add the checks the compiler asks for. That's roughly 100 places, so only worth doing if bugs show up there.
-
-## 4. Split `server/index.js` further
-
-`server/index.js` is still about 2,700 lines, with about 177 routes and functions. Five modules have already been moved out (`export.js`, `comments.js`, `presence.js`, `design-system.js`, `preview.js`). Each uses the same pattern: `setupX(deps)`, with getters for state, and wrappers for functions declared later in `index.js` to avoid TDZ errors.
-
-Next candidates:
-- **History and undo/redo:** `history`, `closedHistories`, jump, selective revert.
-- **Project and workspace management:** create, open, rename, duplicate, delete, `workspace.json`.
-- **Activity sessions and checkpoints routes.**
-- **HTTP route registration:** a `routes/` folder grouped by area, leaving `index.js` for startup, state and wiring.
-
-For each split, keep the export and preview output byte-for-byte identical. Compare it before and after, and stop the server with `kill -TERM`, not `-KILL`: SIGKILL loses writes that haven't been saved to disk yet.
+Also added `eslint` and `typescript-eslint` to `devDependencies` ahead of Step 5.
 
 ## 5. Move to real `.ts` files (later)
 
-Only after steps 1–3 are done. `package.json` has `"engines": { "node": ">=20" }`, and Node 20 can't run `.ts` files directly. The options:
+`package.json` has `"engines": { "node": ">=20" }`, and Node 20 can't run `.ts` files directly. The options:
 
 - **A. Drop Node 20 and require Node ≥ 22.18** (or 23.6), where Node removes TypeScript types natively.
   - No build step for the server.

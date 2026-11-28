@@ -10,15 +10,17 @@ import { openCmdk } from "./cmdk.js";
 
 export const exportMenu = $("#export-menu");
 function countProjectLayers() {
-  if (!ed.S) return 0;
+  const S = ed.S;
+  if (!S) return 0;
   const seen = new Set();
-  for (const pid of ed.S.pages || []) {
-    const stack = [...(ed.S.nodes[pid]?.children || [])];
+  for (const pid of S.pages || []) {
+    /** @type {string[]} */
+    const stack = [...(S.nodes[pid]?.children || [])];
     while (stack.length) {
       const nid = stack.pop();
-      if (!nid || seen.has(nid) || !ed.S.nodes[nid]) continue;
+      if (!nid || seen.has(nid) || !S.nodes[nid]) continue;
       seen.add(nid);
-      for (const c of ed.S.nodes[nid].children || []) stack.push(c);
+      for (const c of S.nodes[nid].children || []) stack.push(c);
     }
   }
   return seen.size;
@@ -35,6 +37,7 @@ export function exportMenuModel() {
     slug: ed.S.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "project",
   };
 }
+/** @param {string} act @param {string} [zipFmt] */
 export function exportAction(act, zipFmt) {
   if (act === "copy-sel-html") return copyExport("html", ed.sel);
   if (act === "copy-sel-jsx") return copyExport("jsx", ed.sel);
@@ -57,6 +60,7 @@ export function setUiHidden(on = !app.classList.contains("ui-hidden")) {
   b.title = on ? "Show UI (Ctrl+\\)" : "Hide UI (Ctrl+\\)";
   setTimeout(updateOverlay);
 }
+/** @param {boolean} open */
 export function setZoomMenuOpen(open) {
   $("#zoom-menu").hidden = !open;
   $("#zoom-btn").setAttribute("aria-expanded", String(open));
@@ -99,14 +103,16 @@ export function setup() {
   });
   $("#show-ui").addEventListener("click", () => setUiHidden(false));
   $("#zoom-btn").addEventListener("click", () => setZoomMenuOpen($("#zoom-menu").hidden));
-  $("#zoom-menu").addEventListener("click", (e) => { const b = closestTo(e, "[data-zoom]"); if (!b) return; setZoomMenuOpen(false); zoomCmd(b.dataset.zoom); });
+  $("#zoom-menu").addEventListener("click", (e) => { const b = closestTo(e, "[data-zoom]"); if (!b || !b.dataset.zoom) return; setZoomMenuOpen(false); zoomCmd(b.dataset.zoom); });
   document.addEventListener("pointerdown", (e) => { if (!$("#zoom-menu").hidden && !closestTo(e, "#zoom-menu, #zoom-btn")) setZoomMenuOpen(false); });
   $("#hud-fit").addEventListener("click", () => zoomCmd("fit"));
   $("#hud-hide-ui").addEventListener("click", () => setUiHidden());
   $("#hide-ui").addEventListener("click", () => setUiHidden(true));
   $("#add-artboard").addEventListener("click", () => {
+    const S = ed.S;
+    if (!S) return;
     const b = worldBounds([...world.children]);
-    createNode({ parentId: ed.S.rootId, tag: "section", name: `Frame ${ed.S.nodes[ed.S.rootId].children.length + 1}`,
+    createNode({ parentId: S.rootId, tag: "section", name: `Frame ${S.nodes[S.rootId].children.length + 1}`,
       styles: { left: b ? Math.round(b.x + b.w + 80) : 0, top: b ? Math.round(b.y) : 0 } });
   });
   window.addEventListener("resize", updateOverlay);

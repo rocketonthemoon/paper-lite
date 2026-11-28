@@ -4,6 +4,7 @@ import { $, GRID, elOf, isArtboard, isDarkColor, snapInput, stage, world } from 
 import { placeBox } from "./render.js";
 import { createNode } from "./selection.js";
 
+/** @param {PointerEvent} e */
 export function startCreate(e) {
   const s = stage.getBoundingClientRect();
   const a = { x: e.clientX - s.left, y: e.clientY - s.top, cx: e.clientX, cy: e.clientY };
@@ -13,20 +14,24 @@ export function startCreate(e) {
   const marquee = $("#marquee");
   const gestureTool = ed.tool; // fixed for the whole gesture, even if the tool changes before pointerup
   stage.setPointerCapture(e.pointerId);
+  /** @param {PointerEvent} m */
   const move = (m) => {
     if (gestureTool === "text") return;
     const bx = m.clientX - s.left, by = m.clientY - s.top;
     placeBox(marquee, { x: Math.min(a.x, bx), y: Math.min(a.y, by), w: Math.abs(bx - a.x), h: Math.abs(by - a.y) });
   };
+  /** @param {PointerEvent} u */
   const up = (u) => {
     stage.removeEventListener("pointermove", move);
     stage.removeEventListener("pointerup", up);
     placeBox(marquee, null);
+    const S = ed.S;
+    if (!S) return;
     const bx = u.clientX - s.left, by = u.clientY - s.top;
     const dragged = Math.abs(bx - a.x) > 4 || Math.abs(by - a.y) > 4;
     let x = (Math.min(a.x, bx) - ed.view.x) / ed.view.z, y = (Math.min(a.y, by) - ed.view.y) / ed.view.z;
     let w = Math.abs(bx - a.x) / ed.view.z, h = Math.abs(by - a.y) / ed.view.z;
-    let parentId = ed.S.rootId;
+    let parentId = S.rootId;
     const board = boardId && isArtboard(boardId) ? elOf(boardId) : null; // the artboard's current element, if it still exists
     if (board && boardId) {
       const br = board.getBoundingClientRect();
@@ -34,12 +39,13 @@ export function startCreate(e) {
       x = (Math.min(a.cx, u.clientX) - br.left) / ed.view.z;
       y = (Math.min(a.cy, u.clientY) - br.top) / ed.view.z;
     }
+    /** @param {number} v */
     const snap = (v) => (snapInput.checked ? Math.round(v / GRID) * GRID : Math.round(v));
     const pos = { position: "absolute", left: snap(x), top: snap(y) };
-    const top = parentId === ed.S.rootId;
-    const count = ed.S.nodes[ed.S.rootId].children.length + 1;
+    const top = parentId === S.rootId;
+    const count = S.nodes[S.rootId].children.length + 1;
     if (gestureTool === "text") {
-      const darkPage = isDarkColor(ed.S.nodes[ed.S.rootId].styles.backgroundColor);
+      const darkPage = isDarkColor(S.nodes[S.rootId].styles.backgroundColor);
       const styles = { ...pos, margin: 0, fontFamily: "'Geist', system-ui, sans-serif", fontSize: 16, color: top && darkPage ? "#e6e6e6" : "#0a0b0d", whiteSpace: "pre-wrap" };
       if (top) Object.assign(styles, { width: null, height: null, backgroundColor: null, overflow: null });
       return createNode({ parentId, tag: "p", name: "Text", text: "Text", styles }, { edit: true });

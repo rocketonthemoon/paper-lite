@@ -3,6 +3,7 @@ FROM node:22-slim AS ui
 WORKDIR /build
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
+COPY shared ./shared
 COPY ui ./ui
 RUN npm run build
 

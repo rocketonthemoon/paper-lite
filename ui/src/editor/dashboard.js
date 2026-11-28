@@ -1,12 +1,20 @@
 // Dashboard (all projects): its header (search, sort, view), the card menu and dialog, and project thumbnails.
 // The grid, recent list and activity feed are ../components/dashboard/*.svelte.
+import { WeftRootCss } from "../../../shared/root-css.js";
 import { ed } from "./state.js";
 import { $, closestTo, $input, api, plural, toast } from "./core.js";
 import { buildNodeEl, layerStyleList } from "./render.js";
 import { copyText, downloadZip } from "./inspector.js";
 
+/**
+ * @typedef {import("../../../server/types.js").Layer} Layer
+ * @typedef {import("../../../server/types.js").RootCss} RootCss
+ * @typedef {{ rootIds: string[], nodes: Record<string, Layer>, rootCss?: RootCss }} PreviewData
+ */
+
 export const dashEl = $("#dashboard"), dashContent = $("#dash-content"), dashMenu = $("#dash-menu"), dashModal = $("#dash-modal");
 let dashQuery = "", dashSort = "updated", dashView = localStorage.getItem("paper-lite:dash-view") || "grid";
+/** @type {Map<string, { key: string, data: PreviewData }>} */
 const dashPreviews = new Map();
 
 const applyDashViewSeg = () => /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("[data-dash-view]")).forEach((b) => b.classList.toggle("on", b.dataset.dashView === dashView));
@@ -31,8 +39,9 @@ export function openDashboard(open = dashEl.hidden) {
   }
 }
 
+/** @param {HTMLElement} thumbEl @param {PreviewData} preview */
 function fitThumb(thumbEl, preview) {
-  const worldEl = thumbEl.querySelector(".dash-thumb-world");
+  const worldEl = /** @type {HTMLElement | null} */ (thumbEl.querySelector(".dash-thumb-world"));
   if (!worldEl) return;
   if (!preview?.rootIds?.length) return;
   // Each thumbnail gets its own scoped copy of its project's root CSS and layer styles.
@@ -42,7 +51,7 @@ function fitThumb(thumbEl, preview) {
   if (!styleEl) { styleEl = document.createElement("style"); styleEl.className = "thumb-css"; thumbEl.prepend(styleEl); }
   styleEl.textContent = WeftRootCss.canvasCss(preview.rootCss || { vars: {}, rules: [] }, layerStyleList(preview.nodes, preview.rootIds), `.dash-thumb-world[data-scope="${scope}"]`);
   worldEl.replaceChildren(...preview.rootIds.map((id) => buildNodeEl(preview.nodes, id)));
-  const kids = [...worldEl.children];
+  const kids = /** @type {HTMLElement[]} */ ([...worldEl.children]);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const el of kids) {
     const x = el.offsetLeft, y = el.offsetTop, w = el.offsetWidth || 390, h = el.offsetHeight || 844;
@@ -59,6 +68,7 @@ function fitThumb(thumbEl, preview) {
   worldEl.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
 }
 
+/** @param {HTMLElement} thumbEl @param {import("./state.js").ProjectRow} p */
 export async function loadThumb(thumbEl, p) {
   const key = `${p.updatedAt}:${p.bg || ""}`;
   const cached = dashPreviews.get(p.id);
@@ -125,18 +135,21 @@ export function closeDashModal() {
   window.weft.events.dispatchEvent(new Event("dash-modal"));
 }
 
+/** @param {import("./state.js").DashModalOpts} opts */
 function openDashModal({ title, message = "", value = "", okText, danger = false, input = true, onOk }) {
   ed.dashModalOpts = { title, message, value, okText, danger, input, onOk };
   dashModal.hidden = false;
   window.weft.events.dispatchEvent(new Event("dash-modal"));
 }
 
+/** @param {string} id */
 export async function openProjectFromDash(id) {
   if (id !== ed.S?.id) await api("POST", `/api/projects/${encodeURIComponent(id)}/open`);
   openDashboard(false);
 }
 
 // A card's menu button (../components/dashboard/DashContent.svelte): open the menu (DashMenu.svelte) below it.
+/** @param {string} pid @param {HTMLElement} btn */
 export function openDashMenu(pid, btn) {
   if (!ed.projects.some((x) => x.id === pid)) return;
   closeDashMenu();
@@ -150,6 +163,7 @@ export function openDashMenu(pid, btn) {
 }
 
 // The card menu's items, on the project it was opened for.
+/** @param {string} act */
 export async function dashMenuAction(act) {
   const pid = dashMenu.dataset.pid;
   const p = ed.projects.find((x) => x.id === pid);
@@ -179,9 +193,11 @@ export async function dashMenuAction(act) {
 }
 
 // "Revert session" in the activity feed (DashActivity.svelte).
+/** @param {string} id */
 export async function revertSession(id) {
   const url = `/api/activity/${encodeURIComponent(id)}/revert`;
   // By default only this session's own changes are taken back; anything you or another agent changed since stays.
+  /** @param {{ ok?: boolean, mode?: string, kept?: unknown[], keptShared?: unknown[] } | null} res */
   const done = (res) => {
     if (!res?.ok) return;
     if (res.mode === "restore") return toast("Restored the project to before the session");
@@ -194,10 +210,10 @@ export async function revertSession(id) {
     onError: (status, data) => {
       if (status !== 409 || !data?.needsRestore) return false;
       // Its steps aren't in the undo history any more (restart, or too old): offer the whole-project restore.
-      const loses = data.othersEdits ? ` This also discards ${plural(data.othersEdits, "later edit")} by ${data.othersWho.join(", ")}.` : "";
+      const loses = data.othersEdits ? ` This also discards ${plural(data.othersEdits, "later edit")} by ${(data.othersWho || []).join(", ")}.` : "";
       openDashModal({
         title: "Restore to before this session?",
-        message: `${data.error.replace(/ Restore the project.*$/, "")}${loses}`,
+        message: `${(data.error || "").replace(/ Restore the project.*$/, "")}${loses}`,
         okText: "Restore project",
         danger: true,
         input: false,

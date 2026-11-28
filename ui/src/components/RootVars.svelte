@@ -3,6 +3,7 @@
   import { flushSync } from "svelte";
   import { weft } from "../lib/bridge.svelte.js";
 
+  /** @type {string[]} */
   let vars = $state.raw([]);
   weft.events.addEventListener("root-vars", () => {
     const next = weft.rootVarNames();

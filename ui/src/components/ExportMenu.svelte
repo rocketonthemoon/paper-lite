@@ -4,12 +4,15 @@
   import { flushSync } from "svelte";
   import { weft } from "../lib/bridge.svelte.js";
 
+  /** @typedef {{ k: string, val: string[], comma: string, len: number }} PreviewPart */
+
   let m = $state.raw(/** @type {ReturnType<typeof import("../lib/bridge.svelte.js").weft["exportMenu"]>} */ (null));
   let zipFmt = $state("html");
   weft.events.addEventListener("export-menu", () => { m = weft.exportMenu(); flushSync(); });
 
   const NUM = /^-?\d+(?:\.\d+)?$/;
   // The selection's first styles as a JSX-ish preview, wrapped at ~44 characters. Each part: [kind, text].
+  /** @param {{ tag: string, styles?: Record<string, unknown> }} node */
   function preview(node) {
     const entries = Object.entries(node.styles || {}).slice(0, 6);
     const parts = entries.map(([k, v], i) => {
@@ -19,8 +22,11 @@
       const comma = i < entries.length - 1 ? "," : "";
       return { k, val, comma, len: `${k}: ${val[1]}${comma}`.length };
     });
+    /** @type {PreviewPart[][]} */
     const lines = [];
-    let line = [], len = 0;
+    /** @type {PreviewPart[]} */
+    let line = [];
+    let len = 0;
     for (const p of parts) {
       if (line.length && len + 1 + p.len > 44) { lines.push(line); line = [p]; len = p.len; }
       else { line.push(p); len += (line.length > 1 ? 1 : 0) + p.len; }
@@ -30,6 +36,7 @@
   }
   const lines = $derived(m?.sel ? preview(m.sel.node) : []);
 
+  /** @param {string} act */
   function run(act) {
     weft.closeExportMenu();
     weft.exportAction(act, zipFmt);

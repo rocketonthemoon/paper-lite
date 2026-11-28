@@ -21,6 +21,9 @@ export { weft };
 export const api = (...args) => weft.api(...args);
 /** @type {typeof weft.toast} */
 export const toast = (...args) => weft.toast(...args);
+/** @param {string} iso */
 export const clock = (iso) => weft.clock(iso);
+/** @param {string} iso */
 export const stamp = (iso) => weft.stamp(iso);
+/** @param {string} iso */
 export const fullStamp = (iso) => weft.fullStamp(iso);

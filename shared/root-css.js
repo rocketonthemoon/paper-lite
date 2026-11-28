@@ -2,9 +2,8 @@
 // @media queries and nesting (&:hover, & .title, &__title, nested @media) are parsed into a flat, ordered rule list:
 //   { vars: { "--name": value }, rules: [{ selector, media?, styles: { camelCase | --var: value } }] }
 // Shared by the server (validation, exports) and the editor (canvas rendering, the Root CSS text editor):
-// loaded as a classic script in the browser (window.WeftRootCss) and imported for its side effect in Node.
-// The API is also a top-level const so the editor's type check (ui/tsconfig.json) sees its types as the global WeftRootCss.
-const WeftRootCss = (function () {
+// Imported as an ES module by both the server and the editor (Vite bundles it for the browser).
+export const WeftRootCss = (function () {
   /**
    * @typedef {{ selector: string, media?: string, styles: Record<string, string> }} Rule
    * @typedef {{ vars: Record<string, string>, rules: Rule[] }} Root
@@ -442,4 +441,3 @@ const WeftRootCss = (function () {
     isBase, canvasCss, canvasCssParts, layerCss, kebab, camel, splitTop,
   };
 })();
-/** @type {any} */ (globalThis).WeftRootCss = WeftRootCss;

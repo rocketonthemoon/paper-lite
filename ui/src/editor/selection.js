@@ -4,6 +4,7 @@ import { nodeOf, api, elOf, expanded, isTextNode, markSelected, patch, saveExpan
 import { markStale, render, renderLayers, updateOverlay } from "./render.js";
 import { renderInspector } from "./inspector.js";
 
+/** @param {string | null} id */
 export function select(id) {
   ed.pendingSel = null; // an explicit choice wins over a selection still waiting on the server (e.g. a fresh duplicate)
   ed.pendingMulti = null;
@@ -13,7 +14,8 @@ export function select(id) {
   if (id === ed.sel && !wasMulti) return;
   if (ed.editingId) finishEdit(true);
   ed.sel = id;
-  if (ed.sel) { for (let p = ed.S.nodes[ed.sel]?.parentId; p && p !== ed.S.rootId; p = ed.S.nodes[p]?.parentId) expanded.add(p); saveExpanded(); }
+  const S = ed.S;
+  if (ed.sel && S) { for (let p = S.nodes[ed.sel]?.parentId; p && p !== S.rootId; p = S.nodes[p]?.parentId) expanded.add(p); saveExpanded(); }
   markSelected();
   renderLayers();
   renderInspector(true);
@@ -22,16 +24,19 @@ export function select(id) {
 }
 
 // Several layers at once (marquee, Shift+click, Ctrl+A). `primary` is the one the inspector shows.
-export function selectMany(ids, primary) {
-  const list = [...new Set(ids)].filter((id) => ed.S.nodes[id] && id !== ed.S.rootId);
+/** @param {string[]} ids @param {string | null} [primary] */
+export function selectMany(ids, primary = null) {
+  const S = ed.S;
+  if (!S) return;
+  const list = [...new Set(ids)].filter((id) => S.nodes[id] && id !== S.rootId);
   if (list.length <= 1) return select(list[0] ?? null);
   ed.pendingSel = null;
   ed.pendingMulti = null;
   ed.selEpoch += 1;
   if (ed.editingId) finishEdit(true);
   ed.multi = list;
-  ed.sel = list.includes(primary) ? primary : list[list.length - 1];
-  for (const id of list) for (let p = ed.S.nodes[id].parentId; p && p !== ed.S.rootId; p = ed.S.nodes[p]?.parentId) expanded.add(p);
+  ed.sel = primary && list.includes(primary) ? primary : list[list.length - 1];
+  for (const id of list) for (let p = S.nodes[id].parentId; p && p !== S.rootId; p = S.nodes[p]?.parentId) expanded.add(p);
   saveExpanded();
   markSelected();
   renderLayers();
@@ -41,6 +46,7 @@ export function selectMany(ids, primary) {
 }
 
 // Shift / Ctrl / Cmd + click: add a layer to the selection, or take it out.
+/** @param {string} id */
 export function toggleSelected(id) {
   const cur = selectedIds();
   if (cur.includes(id)) selectMany(cur.filter((x) => x !== id));
@@ -48,14 +54,18 @@ export function toggleSelected(id) {
 }
 
 // While a marquee is dragged: outline what it covers, without rebuilding the inspector and layers on every move.
+/** @param {string[]} ids */
 export function previewSelection(ids) {
-  const list = [...new Set(ids)].filter((id) => ed.S.nodes[id]);
+  const S = ed.S;
+  if (!S) return;
+  const list = [...new Set(ids)].filter((id) => S.nodes[id]);
   ed.multi = list.length > 1 ? list : [];
   ed.sel = list[list.length - 1] ?? null;
   markSelected();
   updateOverlay();
 }
 
+/** @type {ReturnType<typeof setTimeout> | undefined} */
 let shareTimer;
 export function shareSelection() {
   clearTimeout(shareTimer);
@@ -63,14 +73,20 @@ export function shareSelection() {
 }
 
 // Several edits as one undo step (see POST /api/nodes/batch).
+/** @param {Record<string, unknown>[]} ops */
 export const batchEdit = (ops) => api("POST", "/api/nodes/batch", { ops });
 
+/** @param {string} id */
 export function pathTo(id) {
+  const S = ed.S;
+  if (!S) return [];
+  /** @type {string[]} */
   const path = [];
-  for (let n = nodeOf(id); n && n.id !== ed.S.rootId; n = nodeOf(n.parentId)) path.unshift(n.id);
+  for (let n = nodeOf(id); n && n.id !== S.rootId; n = nodeOf(n.parentId)) path.unshift(n.id);
   return path;
 }
 
+/** @param {string} deepest */
 export function pickTarget(deepest) {
   const path = pathTo(deepest);
   if (ed.sel) {
@@ -82,13 +98,14 @@ export function pickTarget(deepest) {
   return path[1] || path[0];
 }
 
+/** @param {string} id */
 export function startEdit(id) {
   const el = elOf(id);
   if (!el) { ed.pendingEdit = id; return; }
   if (!isTextNode(id)) return;
   select(id);
   ed.editingId = id;
-  ed.editOriginal = ed.S.nodes[id].text;
+  ed.editOriginal = ed.S?.nodes[id]?.text ?? "";
   el.contentEditable = "plaintext-only";
   if (el.contentEditable !== "plaintext-only") el.contentEditable = "true";
   el.classList.add("editing");
@@ -109,6 +126,7 @@ export function startEdit(id) {
   el.addEventListener("blur", () => finishEdit(true), { signal });
 }
 
+/** @param {boolean} commit */
 export function finishEdit(commit) {
   if (!ed.editingId) return;
   const id = ed.editingId;
@@ -142,7 +160,7 @@ export async function duplicateSelected() {
     const epoch = ed.selEpoch;
     const res = await batchEdit(topmostSelected().map((id) => ({ op: "duplicate", id })));
     // The copies arrive over SSE; render() selects them once they are all there.
-    if (res && ed.selEpoch === epoch) { ed.pendingMulti = res.results.map((r) => r.id); render(); }
+    if (res && ed.selEpoch === epoch) { ed.pendingMulti = res.results.map((/** @type {{ id: string }} */ r) => r.id); render(); }
     return;
   }
   if (!ed.sel || !ed.S?.nodes[ed.sel]) return;
@@ -151,6 +169,7 @@ export async function duplicateSelected() {
   if (dup && ed.selEpoch === epoch) { ed.pendingSel = dup.id; render(); }
 }
 
+/** @param {Record<string, unknown>} body @param {{ edit?: boolean }} [opts] */
 export async function createNode(body, { edit = false } = {}) {
   const epoch = ed.selEpoch, fromToolEpoch = ed.toolEpoch;
   const node = await api("POST", "/api/nodes", body);
@@ -163,6 +182,7 @@ export async function createNode(body, { edit = false } = {}) {
   if (ed.toolEpoch === fromToolEpoch) setTool("select");
 }
 
+/** @param {string} t */
 export function setTool(t) {
   ed.tool = t;
   ed.toolEpoch += 1;
