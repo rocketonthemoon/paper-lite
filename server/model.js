@@ -44,6 +44,8 @@ export const SLOT_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const COMMENT_STATUSES = new Set(["open", "read", "replied", "resolved"]);
 
 export class HttpError extends Error {
+  /** Extra fields merged into the JSON error response. @type {Record<string, any> | undefined} */
+  details;
   constructor(status, message) {
     super(message);
     this.status = status;
@@ -201,6 +203,11 @@ function coalesceMatchingRule(rules, rule) {
  *   otherwise each rule merges into the existing rule with the same selector and @media (or is appended) and :root variables merge.
  * - vars: { "--name": value | null }.
  * - classes: { name: { camelCase: value | null } | null }: the plain `.name { }` rule; null removes it.
+ */
+/**
+ * @param {any} base
+ * @param {{ css?: string, vars?: Record<string, any>, classes?: Record<string, any>, rules?: any[] }} [patch]
+ * @param {{ replace?: boolean }} [opts]
  */
 export function mergeRootCss(base, { css, vars, classes, rules } = {}, { replace = false } = {}) {
   const out = replace ? emptyRootCss() : structuredClone(base || emptyRootCss());
@@ -437,6 +444,7 @@ function normalizeComments(rawComments) {
  * Accepts the older single-page shape ({ rootId, nodes }). With `warnings` it is lenient:
  * bad tags become div, bad styles/attrs are dropped and reported.
  */
+/** @param {any} raw @param {{ id?: string, name?: string, warnings?: string[] | null }} [opts] */
 export function normalizeProject(raw, { id, name, warnings = null } = {}) {
   if (!raw || typeof raw !== "object" || !raw.nodes || typeof raw.nodes !== "object") {
     throw new HttpError(400, "Project must have a nodes object");

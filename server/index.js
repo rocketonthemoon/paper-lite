@@ -412,6 +412,7 @@ function trimHistoryLog(id) {
 }
 
 // Search the edit log (and anything not yet flushed) by layer id, time range and source; newest first.
+/** @param {{ nodeId?: string, after?: string, before?: string, source?: string, limit?: number | string }} [query] */
 async function searchHistory({ nodeId, after, before, source, limit } = {}) {
   await flushWrites();
   const afterMs = after ? Date.parse(after) : -Infinity;
@@ -1155,6 +1156,7 @@ function agentRedo(mine) {
 // Revert history entries' own changes as one new step. Throws (and records nothing) when nothing could be reverted.
 function selectiveRevert(entries, { source, tool, target, kind, mine = () => true }) {
   const label = `${tool} · ${target}`;
+  /** @type {ReturnType<typeof revertPatches>} set by mutate(), which runs its callback before returning */
   let out;
   mutate(source, (s) => {
     out = revertPatches(s, entries.map((e) => e.patch));
@@ -1165,6 +1167,7 @@ function selectiveRevert(entries, { source, tool, target, kind, mine = () => tru
     }
     return out;
   }, { tool, target, label, entryExtra: { kind, revertOf: entries.map((e) => e.id) } });
+  /** @type {Record<string, any>} */
   const report = {
     changed: out.reverted.length,
     ...(out.skipped.length ? { kept: annotateSkipped(out.skipped, entries, mine) } : {}),
@@ -1738,6 +1741,11 @@ function documentOrder() {
   return out;
 }
 
+/**
+ * @param {{ artboardIds?: string[], pageId?: string, query?: string, tag?: string, hasClass?: string, classes?: string[], addClasses?: string[],
+ *   removeClasses?: string[], styles?: Record<string, any>, replaceStyles?: boolean, attrs?: Record<string, any> }} [match]
+ * @param {string} [source]
+ */
 function updateNodesMatching({ artboardIds, pageId, query, tag, hasClass, classes, addClasses, removeClasses, styles, replaceStyles, attrs } = {}, source = "mcp") {
   const filterArtboards = artboardIds?.length ? new Set(artboardIds.map((aid) => getNode(aid).id)) : null;
   if (pageId) getPage(pageId);
@@ -2032,6 +2040,10 @@ function varCycles(vars) {
   return cycles;
 }
 
+/**
+ * @param {{ vars?: Record<string, any>, classes?: Record<string, any>, css?: string, rules?: any[], replace?: boolean, pruneUnused?: boolean }} [change]
+ * @param {string} [source]
+ */
 async function updateRootCss({ vars, classes, css, rules, replace = false, pruneUnused = false } = {}, source = "api") {
   const before = state.rootCss || emptyRootCss();
   let next = mergeRootCss(before, { css, vars, classes, rules }, { replace });
@@ -2123,6 +2135,7 @@ async function updateRootCss({ vars, classes, css, rules, replace = false, prune
   };
 }
 
+/** @param {{ sourceProjectId?: string, mode?: string, varsOnly?: boolean, classes?: string[] }} [opts] @param {string} [source] */
 async function importRootCss({ sourceProjectId, mode = "merge", varsOnly = false, classes } = {}, source = "mcp") {
   if (!["merge", "replace"].includes(mode)) throw new HttpError(400, `Invalid mode "${mode}" (use merge or replace)`);
   if (!sourceProjectId || !ID_RE.test(String(sourceProjectId))) throw new HttpError(400, "Invalid sourceProjectId");
@@ -2172,6 +2185,7 @@ async function importRootCss({ sourceProjectId, mode = "merge", varsOnly = false
   };
 }
 
+/** @param {{ tokens?: any, mode?: string }} [opts] @param {string} [source] */
 async function applyDesignTokens({ tokens, mode = "merge" } = {}, source = "mcp") {
   if (!["merge", "replace"].includes(mode)) throw new HttpError(400, `Invalid mode "${mode}" (use merge or replace)`);
   const parsed = importDesignTokens(tokens);
@@ -2256,6 +2270,7 @@ function listIcons(doc = state) {
     .map((ic) => ({ name: ic.name, ...(ic.viewBox ? { viewBox: ic.viewBox } : {}), shapes: ic.children.length }));
 }
 
+/** @param {{ icons?: any[], name?: string, svg?: string, replace?: boolean }} [opts] @param {string} [source] */
 function registerIcons({ icons, name, svg, replace = false } = {}, source = "mcp") {
   const entries = Array.isArray(icons) ? icons : (name !== undefined || svg !== undefined ? [{ name, svg }] : []);
   if (!entries.length) throw new HttpError(400, "Provide icons: [{ name, svg }] or { name, svg }");
@@ -2333,6 +2348,7 @@ function latestMcpStep() {
   return null;
 }
 
+/** @param {{ status?: string, nodeId?: string, agentView?: boolean }} [filter] */
 function listComments({ status, nodeId, agentView = false } = {}) {
   const list = state.comments || [];
   return list.filter((c) => {
@@ -2366,6 +2382,7 @@ function addComment({ nodeId, text, agentsCanSee = true }) {
   return thread;
 }
 
+/** @param {string} id @param {{ text?: string, author?: string, linkStep?: boolean, agentsCanSee?: boolean, reopen?: boolean }} [reply] */
 function replyComment(id, { text, author = "you", linkStep = false, agentsCanSee, reopen = false } = {}) {
   const thread = (state.comments || []).find((c) => c.id === id);
   if (!thread) throw new HttpError(404, `Comment "${id}" not found`);
@@ -2399,6 +2416,7 @@ function replyComment(id, { text, author = "you", linkStep = false, agentsCanSee
   };
 }
 
+/** @param {string} id @param {{ status?: string, agentsCanSee?: boolean }} [change] */
 function updateComment(id, { status, agentsCanSee } = {}) {
   const thread = (state.comments || []).find((c) => c.id === id);
   if (!thread) throw new HttpError(404, `Comment "${id}" not found`);
@@ -2424,6 +2442,7 @@ function deleteComment(id) {
   return { deleted: id };
 }
 
+/** @param {{ status?: string, nodeId?: string }} [filter] */
 function mcpGetComments({ status, nodeId } = {}) {
   const list = listComments({ status, nodeId, agentView: true });
   const now = new Date().toISOString();
@@ -2611,6 +2630,7 @@ const canShareSvgs = (doc) => !(doc.rootCss?.rules || []).some((r) => SVG_SELECT
 // markIds tags every element with data-layer="<id>" so the renderer can find layers that have no class of their own.
 // Exports stay small: layers with identical styles share one rule (named after the first such layer), and an SVG
 // that appears more than once is written once as a <symbol> and reused with <use>.
+/** @param {string} [nodeId] @param {{ fontBase?: string, filesBase?: string, doc?: any, sheet?: any, markIds?: boolean }} [opts] */
 function toHtml(nodeId, { fontBase = PUBLIC_URL, filesBase, doc = state, sheet, markIds = false } = {}) {
   const roots = exportRoots(nodeId, doc);
   const css = [];
@@ -2729,6 +2749,7 @@ function componentName(name) {
 // JSX for a set of screens. Repeated identical subtrees (a sidebar on every screen, the same icon twice) become one
 // component, and without a shared sheet repeated inline styles become one entry in a `styles` object.
 // `roots` are the exported top-level nodes (artboards or a single layer); they themselves are never folded.
+/** @param {any} doc @param {string[]} roots @param {{ sheet?: any }} [opts] */
 function jsxBuilder(doc, roots, { sheet } = {}) {
   const keyOf = subtreeKeys(doc);
   // Declared components (create_component): an instance that matches its component's definition, apart from the
@@ -2917,6 +2938,7 @@ function jsxBuilder(doc, roots, { sheet } = {}) {
   };
 }
 
+/** @param {string} [nodeId] @param {{ filesBase?: string, doc?: any, sheet?: any }} [opts] */
 function toJsx(nodeId, { filesBase, doc = state, sheet } = {}) {
   const roots = exportRoots(nodeId, doc);
   const b = jsxBuilder(doc, roots, { sheet });
@@ -3204,6 +3226,7 @@ function answerTabMeasure(id, body) {
   else if (--m.waiting <= 0) m.done(null);
   return { ok: true };
 }
+/** @param {{ nodeIds?: string[], nodeId?: string, width?: number, checkContrast?: boolean, checkTapTargets?: boolean }} [opts] */
 async function auditArtboards({ nodeIds, nodeId, width, checkContrast = false, checkTapTargets } = {}) {
   const rawIds = nodeIds?.length
     ? nodeIds

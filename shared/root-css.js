@@ -21,7 +21,7 @@
   const MAX_DEPTH = 8;
 
   const fail = (message) => {
-    const err = new Error(message);
+    const err = /** @type {Error & { status?: number }} */ (new Error(message));
     err.status = 400;
     throw err;
   };
@@ -380,4 +380,4 @@
     VAR_NAME_RE, CLASS_NAME_RE, CANVAS_PREFIX, parse, toText, flatCss, checkSelector, checkMedia, classesIn, definedClasses,
     isBase, canvasCss, canvasCssParts, layerCss, kebab, camel, splitTop,
   };
-})(typeof window !== "undefined" ? window : globalThis);
+})(typeof globalThis.window !== "undefined" ? globalThis.window : globalThis);

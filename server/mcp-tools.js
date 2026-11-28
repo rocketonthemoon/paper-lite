@@ -144,7 +144,7 @@ const styleSchema = z
   .describe('camelCase CSS, e.g. {"backgroundColor":"#4c7dff","width":320}. Numbers become px; null removes.');
 
 /**
- * @param {import("@modelcontextprotocol/sdk/server/mcp.js").McpServer} server
+ * @param {import("@modelcontextprotocol/sdk/server/mcp.js").McpServer} mcpServer
  * @param {object} ctx  canvas operations provided by server.js
  */
 export function registerTools(mcpServer, ctx) {

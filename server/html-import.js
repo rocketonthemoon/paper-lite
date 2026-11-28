@@ -137,7 +137,7 @@ export function htmlToSpecs(html) {
   for (const c of frag.childNodes) {
     if (SKIP.has(c.nodeName)) continue;
     if (c.nodeName === "#text") {
-      const t = squash(c.value).trim();
+      const t = squash(/** @type {any} */ (c).value).trim();
       if (t) specs.push({ tag: "span", name: "Text", text: t, styles: {}, attrs: {}, children: [] });
       continue;
     }

@@ -581,6 +581,7 @@ export function createComponentEngine({
       }
     }
     const updatedComp = { ...prevComp, tree: normalizeComponentTree(nextTree, { warnings }) };
+    /** @type {Record<string, any>} */
     let stats;
     mutate(source, (s) => {
       s.components ||= {};

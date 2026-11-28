@@ -132,11 +132,11 @@ export class Renderer {
     }).catch((err) => { this.stop(); throw err; });
     // Don't let the browser (or helpers it leaves behind after a crash) keep Node's event loop alive.
     proc.unref();
-    proc.stderr.unref?.();
+    /** @type {any} */ (proc.stderr).unref?.();
     const port = new URL(wsUrl).port;
     let page;
     for (let i = 0; i < 40 && !page; i++) {
-      try { page = (await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) })).json()).find((t) => t.type === "page"); } catch {}
+      try { page = /** @type {any[]} */ (await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) })).json()).find((t) => t.type === "page"); } catch {}
       if (!page) await sleep(150);
     }
     if (!page) { this.stop(); throw new Error("Chrome page target not found"); }
@@ -220,6 +220,7 @@ export class Renderer {
     return next;
   }
 
+  /** @param {string} artboardId @param {number} width @param {number} height @param {number | null | { widthOverride?: number | boolean | null }} [opts] */
   async load(artboardId, width, height, opts = {}) {
     const rawOverride = typeof opts === "number" ? opts : opts?.widthOverride;
     const wOverride = typeof rawOverride === "number" && Number.isFinite(rawOverride) && rawOverride > 0 ? Math.round(rawOverride) : null;
@@ -235,7 +236,7 @@ export class Renderer {
     const loaded = new Promise((res) => {
       const prev = this.ws.onmessage;
       const t = setTimeout(res, 8000);
-      this.ws.onmessage = (m) => { prev(m); if (JSON.parse(m.data).method === "Page.loadEventFired") { clearTimeout(t); this.ws.onmessage = prev; res(); } };
+      this.ws.onmessage = (m) => { prev.call(this.ws, m); if (JSON.parse(m.data).method === "Page.loadEventFired") { clearTimeout(t); this.ws.onmessage = prev; res(); } };
     });
     await this.send("Page.navigate", { url });
     await loaded;
@@ -244,7 +245,8 @@ export class Renderer {
   }
 
   /** Screenshot a node (rendered inside its artboard). Returns { png: Buffer, width, height, scale, diagnostics? }. */
-  screenshot({ artboardId, nodeId, width, height, scale = 1, maxSize = 1600, widthOverride = false, diagnostics = false, checkContrast = false, checkTapTargets } = {}) {
+  /** @param {{ artboardId: string, nodeId?: string, width?: number, height?: number, scale?: number, maxSize?: number, widthOverride?: boolean | number, diagnostics?: boolean, checkContrast?: boolean, checkTapTargets?: boolean }} opts */
+  screenshot({ artboardId, nodeId, width, height, scale = 1, maxSize = 1600, widthOverride = false, diagnostics = false, checkContrast = false, checkTapTargets }) {
     return this.run(async () => {
       await this.load(artboardId, width, height, { widthOverride });
       const rect = await this.evaluate(`(() => { const el = document.querySelector('[data-layer="${nodeId}"], .layer-${nodeId}'); if (!el) return null;
@@ -269,7 +271,8 @@ export class Renderer {
   }
 
   /** Run DOM & rendering health diagnostics on an artboard (images, overflows, fonts, tap targets, contrast). */
-  audit({ artboardId, width, height, widthOverride = null, checkContrast = false, checkTapTargets } = {}) {
+  /** @param {{ artboardId: string, width?: number, height?: number, widthOverride?: number | null, checkContrast?: boolean, checkTapTargets?: boolean }} opts */
+  audit({ artboardId, width, height, widthOverride = null, checkContrast = false, checkTapTargets }) {
     return this.run(async () => {
       await this.load(artboardId, width, height, widthOverride);
       const effectiveWidth = Number.isFinite(widthOverride) && widthOverride > 0 ? Math.round(widthOverride) : width;

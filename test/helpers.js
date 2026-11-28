@@ -12,7 +12,7 @@ async function freePort() {
     srv.unref();
     srv.on("error", reject);
     srv.listen(0, "127.0.0.1", () => {
-      const { port } = srv.address();
+      const { port } = /** @type {import("node:net").AddressInfo} */ (srv.address());
       srv.close(() => resolve(port));
     });
   });
@@ -39,6 +39,7 @@ export async function startServer(dataDir, extraEnv = {}) {
   }
   // "SIGTERM" means a graceful stop (flush pending writes, then exit). It goes over IPC so it behaves the same on
   // Windows, where child.kill("SIGTERM") terminates the process without running its signal handlers.
+  /** @param {NodeJS.Signals} [signal] */
   const stop = (signal = "SIGKILL") => new Promise((r) => {
     if (child.exitCode !== null) return r();
     child.once("exit", r);

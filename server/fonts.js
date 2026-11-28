@@ -26,6 +26,7 @@ const BUILTIN = [
   { id: "builtin-geist", family: "Geist", source: "google", axes: "wght@300..800", builtin: true },
   { id: "builtin-geist-mono", family: "Geist Mono", source: "google", axes: "wght@400..700", builtin: true },
 ];
+/** @type {[string, number][]} */
 const WEIGHT_WORDS = [
   ["extralight", 200], ["ultralight", 200], ["semibold", 600], ["demibold", 600], ["extrabold", 800], ["ultrabold", 800],
   ["hairline", 100], ["thin", 100], ["light", 300], ["regular", 400], ["normal", 400], ["book", 400], ["medium", 500],
@@ -144,6 +145,8 @@ function nameString(name, ids) {
   return null;
 }
 
+/** @typedef {{ family?: string, weight?: number, style?: string, weightRange?: number[] }} FontMeta */
+/** @param {Buffer} buf @param {string} format @returns {FontMeta | null} */
 export function readFontMeta(buf, format) {
   try {
     const t = format === "woff2" ? woff2Tables(buf) : format === "woff" ? woffTables(buf) : sfntTables(buf);
@@ -232,6 +235,7 @@ export class FontLibrary {
     return `'${family}', ${/mono|code/i.test(family) ? "ui-monospace, monospace" : "system-ui, sans-serif"}`;
   }
 
+  /** @param {{ fileName?: string, data: Buffer | string, family?: string, weight?: number | string, style?: string }} upload */
   async addUpload({ fileName, data, family, weight, style }) {
     const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data || ""), "base64");
     if (!buf.length) throw new HttpError(400, "Font file is empty");
@@ -239,7 +243,7 @@ export class FontLibrary {
     const format = sniffFormat(buf);
     if (!format) throw new HttpError(400, "Not a font file (expected woff2, woff, ttf or otf)");
     // Prefer what the font file says about itself; fall back to the file name.
-    const meta = readFontMeta(buf, format) || {};
+    const meta = readFontMeta(buf, format) || /** @type {FontMeta} */ ({});
     const guess = parseFontFileName(fileName);
     const fam = String(family || meta.family || guess.family).trim().replace(/\s+/g, " ");
     if (!FAMILY_RE.test(fam)) throw new HttpError(400, `Invalid family name "${fam}"`);
@@ -303,6 +307,7 @@ export class FontLibrary {
   }
 
   /** Stylesheet for the given families (all when omitted). baseUrl makes file URLs absolute; filesBase overrides the font files directory. */
+  /** @param {{ families?: Iterable<string>, baseUrl?: string, filesBase?: string }} [opts] */
   css({ families, baseUrl = "", filesBase } = {}) {
     const want = families ? new Set([...families].map((f) => f.toLowerCase())) : null;
     const fonts = this.list().filter((f) => !want || want.has(f.family.toLowerCase()));

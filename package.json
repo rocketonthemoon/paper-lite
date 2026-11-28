@@ -12,6 +12,7 @@
     "build": "vite build --config ui/vite.config.js",
     "dev:ui": "vite --config ui/vite.config.js",
     "lint": "node test/lint.mjs",
+    "typecheck": "tsc -p .",
     "gen:css-properties": "node scripts/gen-css-properties.mjs",
     "fuzz:undo": "node scripts/fuzz-undo.mjs",
     "pretest": "npm run build",
@@ -29,8 +30,11 @@
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.7",
     "interactjs": "^1.10.29",
     "svelte": "^5.57.3",
+    "typescript": "^5.9.3",
     "vite": "^8.3.8"
   }
 }

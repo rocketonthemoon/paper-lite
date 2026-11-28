@@ -166,6 +166,7 @@ export class CheckpointRepo {
       delete rest.version; // bumps on every edit; keeping it would make weft.json change in every checkpoint
       const ids = Object.keys(nodes);
       const oids = await this.blobs(ids.map((id) => `${JSON.stringify(nodes[id], null, 2)}\n`));
+      /** @type {import("isomorphic-git").TreeObject} */
       const nodeEntries = ids.map((id, i) => ({ mode: "100644", path: `${id}.json`, type: "blob", oid: oids[i] }));
       const nodesTree = await git.writeTree({ fs, gitdir: this.gitdir, tree: nodeEntries });
       const docOid = await this.blob(`${JSON.stringify({ format: FORMAT, ...rest }, null, 2)}\n`);

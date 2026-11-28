@@ -34,7 +34,8 @@ const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed
 const pick = (a) => a[Math.floor(rnd() * a.length)];
 const log = []; // every call, so a failure can show what led to it (VERBOSE)
 const call = async (client, name, args = {}) => { log.push(`${client} ${name} ${JSON.stringify(args)}`); const r = await fetch(`${B}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "x-weft-client": client }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) }); if (r.status >= 500) throw new Error(`server error ${r.status} on ${name}`); const t = await r.text(); const l = t.split(/\r?\n/).find((x) => x.startsWith("data: ")); const b = JSON.parse(l.slice(6)); const tx = b.result.content[0].text; if (b.result.isError) return { ERR: tx }; try { return JSON.parse(tx); } catch { return tx; } };
-const rest = (m, u, body) => (log.push(`user ${m} ${u} ${JSON.stringify(body || {})}`), fetch)(B + u, { method: m, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) }).then(async (r) => { if (r.status >= 500) throw new Error(`server error ${r.status} on ${m} ${u}`); return { status: r.status, body: await r.json().catch(() => null) }; });
+const rest = (m, u, body) => (log.push(`user ${m} ${u} ${JSON.stringify(body || {})}`), fetch)(B + u, { method: m, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) }).then(async (r) => { if (r.status >= 500) throw new Error(`server error ${r.status} on ${m} ${u}`); return { status: r.status, body: /** @type {any} */ (await r.json().catch(() => null)) }; });
+/** @returns {Promise<any>} */
 const st = async () => (await fetch(B + "/api/state")).json();
 function check(s, ctx) {
   const errs = [];
@@ -119,7 +120,7 @@ for (let i = 0; i < N && ok; i++) {
   ok = check(await st(), `${i} ${who} ${op} ${JSON.stringify(r).slice(0, process.env.VERBOSE ? 2000 : 200)}`);
 }
 // session reverts at the end
-const act = await (await fetch(B + "/api/activity")).json();
+const act = /** @type {any} */ (await (await fetch(B + "/api/activity")).json());
 for (const sess of act.sessions.filter((x) => x.source === "mcp")) {
   const r = await rest("POST", `/api/activity/${sess.id}/revert`, {});
   stats[`revert-session:${r.status}`] = (stats[`revert-session:${r.status}`] || 0) + 1;
