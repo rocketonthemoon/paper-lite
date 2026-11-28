@@ -3301,6 +3301,7 @@ const components = createComponentEngine({
   getState: () => state, getNode, isPage, safePageOf, nestError, insertChild, nextArtboardPosition, definedClasses, mutate, specTag,
 });
 
+/** @type {import("./mcp-tools.js").McpContext} */
 const mcpContext = {
   state: () => state,
   urls: { ui: PUBLIC_URL, mcp: `${PUBLIC_URL}/mcp` },

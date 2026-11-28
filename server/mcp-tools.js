@@ -103,16 +103,20 @@ takes. Aim for 2–4 calls per screen, not 10–15:
 - If content clips, set the artboard height to "fit-content" instead of guessing a fixed height.
 `;
 
+/** @param {string | undefined} s @param {number} [n] */
 const trunc = (s, n = 60) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s || undefined);
 // Compact JSON: indentation costs agents ~40% more tokens for the same data.
+/** @param {unknown} value */
 const text = (value) => ({ content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }] });
 // Long id lists in write results: the first few are enough to act on; the count says how many there were.
 const MAX_LISTED = 50;
+/** @param {unknown[]} list @param {string} key */
 const capList = (list, key) => (list.length > MAX_LISTED ? { [key]: list.slice(0, MAX_LISTED), [`${key}Total`]: list.length } : { [key]: list });
 const READ = { readOnlyHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 // Unknown arguments are refused instead of silently dropped: a typo such as `style` for `styles` would otherwise
 // "succeed" and change nothing. The error names the closest known key.
+/** @param {string} a @param {string} b */
 function editDistance(a, b) {
   const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
   for (let j = 1; j <= b.length; j++) d[0][j] = j;
@@ -121,6 +125,7 @@ function editDistance(a, b) {
   }
   return d[a.length][b.length];
 }
+/** @template {import("zod").ZodRawShape} T @param {T} shape */
 function strictShape(shape) {
   const known = Object.keys(shape);
   return z.strictObject(shape, {
@@ -144,12 +149,54 @@ const styleSchema = z
   .describe('camelCase CSS, e.g. {"backgroundColor":"#4c7dff","width":320}. Numbers become px; null removes.');
 
 /**
+ * What the tools can do to the canvas: the `mcpContext` object in index.js. Document lookups are typed exactly;
+ * the operations themselves are typed loosely until index.js is typed.
+ * @typedef {(...args: any[]) => any} Op
+ * @typedef {{
+ *   state: () => import("./types.js").Doc,
+ *   urls: { ui: string, mcp: string },
+ *   getNode: (id: string) => import("./types.js").Layer,
+ *   isPage: (id: string | null | undefined) => boolean,
+ *   pageOf: (id: string) => string,
+ *   artboardOf: (id: string) => string,
+ *   artboardSize: (id: string) => { width: number, height: number },
+ *   outline: Op, exportCode: Op, renderer: import("./renderer.js").Renderer, measureInTab: Op, auditArtboards: Op,
+ *   explainAudit: Op, createNode: Op, updateNode: Op, updateNodesMatching: Op, deleteNode: Op, duplicateNode: Op,
+ *   createArtboard: Op, writeHtml: Op, batch: Op, undo: Op, redo: Op, agentStep: Op,
+ *   selection: () => { ids: string[], at: number },
+ *   presence: () => { id: string, label: string, color: string }[],
+ *   touch: Op, look: Op, finishWorking: Op, focusNodes: Op,
+ *   components: Record<"list" | "create" | "instantiate" | "update" | "remove", Op>,
+ *   rootCss: Record<"get" | "update" | "import" | "hints", Op>,
+ *   tokens: Record<"export" | "import", Op>,
+ *   icons: Record<"list" | "register" | "remove", Op>,
+ *   projects: Record<"list" | "create" | "open" | "rename" | "duplicate" | "remove", Op>,
+ *   pages: Record<"create" | "open" | "update" | "remove", Op>,
+ *   fonts: { list: () => (Record<string, any> & { family: string, cssFamily: string })[], add: Op, remove: Op },
+ *   checkpoints: Record<"list" | "save" | "restore", Op>,
+ *   git: Record<"status" | "push" | "pull", Op>,
+ *   comments: Record<"openCount" | "list" | "reply" | "resolve", Op>,
+ *   session: { setTitle: Op },
+ * }} McpContext
+ */
+
+/**
  * @param {import("@modelcontextprotocol/sdk/server/mcp.js").McpServer} mcpServer
- * @param {object} ctx  canvas operations provided by server.js
+ * @param {McpContext} ctx  canvas operations provided by index.js
  */
 export function registerTools(mcpServer, ctx) {
-  const server = { registerTool: (name, config, cb) => mcpServer.registerTool(name, { ...config, inputSchema: strictShape(config.inputSchema ?? {}) }, cb) };
+  // Each tool's arguments are typed from its zod input schema.
+  const server = {
+    /**
+     * @template {import("zod").ZodRawShape} Shape
+     * @param {string} name
+     * @param {{ description: string, inputSchema: Shape, annotations?: Record<string, boolean> }} config
+     * @param {(args: import("zod").infer<import("zod").ZodObject<Shape>>) => Promise<any>} cb
+     */
+    registerTool: (name, config, cb) => mcpServer.registerTool(name, { ...config, inputSchema: strictShape(config.inputSchema) }, /** @type {any} */ (cb)),
+  };
   const S = () => ctx.state();
+  /** @param {string} id */
   const summary = (id) => {
     const n = S().nodes[id];
     if (!n) return null;
@@ -229,7 +276,7 @@ export function registerTools(mcpServer, ctx) {
     const n = ctx.getNode(nodeId);
     if (!ctx.isPage(n.id)) ctx.look([n.id], "get_node_info", n.name);
     const path = [];
-    for (let p = S().nodes[n.parentId]; p && !ctx.isPage(p.id); p = S().nodes[p.parentId]) path.unshift(p.name);
+    for (let p = S().nodes[n.parentId ?? ""]; p && !ctx.isPage(p.id); p = S().nodes[p.parentId ?? ""]) path.unshift(p.name);
     return text({
       id: n.id, name: n.name, tag: n.tag, text: n.text || undefined, classes: n.classes?.length ? n.classes : undefined, styles: n.styles, attrs: Object.keys(n.attrs || {}).length ? n.attrs : undefined,
       parentId: n.parentId, pageId: ctx.pageOf(n.id), artboardId: ctx.isPage(n.id) ? undefined : ctx.artboardOf(n.id),
@@ -250,7 +297,9 @@ export function registerTools(mcpServer, ctx) {
     const out = [];
     let more = false;
     // Document order (pages, then each tree depth-first), so results read top to bottom like the layers panel.
+    /** @type {string[]} */
     const order = [];
+    /** @param {string} id @returns {void} */
     const walk = (id) => { order.push(id); for (const c of s.nodes[id]?.children || []) walk(c); };
     for (const pid of s.pages) walk(pid);
     for (const id of order) {
@@ -415,7 +464,7 @@ export function registerTools(mcpServer, ctx) {
     annotations: WRITE,
   }, async ({ html, parentId, targetNodeId, mode = "insert-children", index, lint = true }) => {
     const res = ctx.writeHtml({ html, parentId, targetNodeId, mode, index, lint });
-    ctx.touch(res.created.map((c) => c.id), "write_html", res.created[0]?.name || "");
+    ctx.touch(res.created.map((/** @type {{ id: string }} */ c) => c.id), "write_html", res.created[0]?.name || "");
     return text({ ...res, ...capList(res.created, "created") });
   });
 
@@ -498,6 +547,7 @@ export function registerTools(mcpServer, ctx) {
     if (updates?.length) {
       const targetIds = updates.map((u) => u.nodeId);
       const targetName = targetIds.length === 1 ? (updates[0].name || S().nodes[targetIds[0]]?.name) : `${targetIds.length} layers`;
+      /** @type {import("./types.js").Layer[]} */
       const updated = ctx.batch("mcp", () => updates.map(({ nodeId: id, ...p }) => ctx.updateNode(id, p, "mcp")), {
         tool: "update_node",
         target: targetName,
