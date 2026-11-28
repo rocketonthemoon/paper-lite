@@ -56,7 +56,8 @@
 
 /**
  * @typedef {{ id: string, nodeId: string, pageId?: string, layerName?: string, status: string, agentsCanSee: boolean,
- *   messages: CommentMessage[], readAt?: string, resolvedAt?: string, createdAt: string }} Comment
+ *   messages: CommentMessage[], readAt?: string, resolvedAt?: string, createdAt: string,
+ *   deletedInStep?: number }} Comment
  */
 
 /**
@@ -86,6 +87,31 @@
  * @typedef {{ pages: string[], rootCss?: RootCss, icons?: Record<string, Icon>, components?: Record<string, Component> }} PatchMeta
  * @typedef {{ nodes: Record<string, Layer | null>, meta?: PatchMeta }} PatchSide
  * @typedef {{ before: PatchSide, after: PatchSide }} Patch
+ */
+
+/**
+ * A project in the workspace list (data/workspace.json); its document is in data/projects/<id>.json.
+ * @typedef {{ id: string, name: string, accentColor?: string, createdAt: string, updatedAt: string,
+ *   placeholder?: boolean, layers?: number, artboards?: number, pages?: number, bg?: string }} ProjectMeta
+ * @typedef {{ activeProjectId: string | null, projects: ProjectMeta[], placeholderChecked?: boolean }} Workspace
+ */
+
+/**
+ * One undo step: what an edit changed, who made it, and how it's labelled in the history panel.
+ * @typedef {{
+ *   id: string, patch: Patch, source: "mcp" | "you", agentId?: string | null, agentName?: string, tool: string,
+ *   target: string, label: string, nodeIds: string[], layerCount: number, at: string,
+ *   kind?: string, revertOf?: string[], revertedBy?: string, redoneBy?: string,
+ * }} HistoryEntry
+ */
+
+/**
+ * An activity session: a run of edits by you or one agent, shown (and revertible) on the dashboard.
+ * @typedef {{
+ *   id: string, projectId: string, projectName: string, source: string, agentName?: string, agentId?: string,
+ *   title: string | null, artboard: string, startedAt: string, updatedAt: string, editCount: number,
+ *   toolCounts: Record<string, number>, checkpointId: string | null, live: boolean, reverted: boolean, [field: string]: any,
+ * }} ActivitySession
  */
 
 export {};

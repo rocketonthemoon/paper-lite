@@ -63,34 +63,46 @@ const PKG_VERSION = JSON.parse(await fs.readFile(path.join(ROOT, "package.json")
 // ---------------------------------------------------------------------------
 // Workspace: projects on disk, one open project in memory (`state`)
 // ---------------------------------------------------------------------------
-let workspace = { activeProjectId: null, projects: [] }; // projects: [{ id, name, accentColor, createdAt, updatedAt }]
-let state; // { version, id, name, pages: [pageRootId], rootId: activePageId, nodes, comments }
-let historyTimeline = []; // [{ id, patch: { before, after }, source, tool, target, label, nodeIds, layerCount, at }]
+/** @type {import("./types.js").Workspace} */
+let workspace = { activeProjectId: null, projects: [] };
+/** @type {import("./types.js").Doc} the open project (set by the startup code at the end of this file) */
+let state;
+/** @type {import("./types.js").HistoryEntry[]} */
+let historyTimeline = [];
 let historyCursor = -1;
 // Undo history of projects opened earlier in this run, kept when another project is opened so that switching back
 // (by you or by another agent: the open project is shared) doesn't wipe everyone's undo. It's only restored when the
 // project's content is unchanged since, so its patches still apply. In memory only, like the open project's history.
-const closedHistories = new Map(); // id -> { timeline, cursor, fingerprint }
+/** @type {Map<string, { timeline: import("./types.js").HistoryEntry[], cursor: number, fingerprint: string }>} */
+const closedHistories = new Map();
 const CLOSED_HISTORY_LIMIT = 8;
 // It covers what history patches change (applyPatchSide), with keys sorted because loading a project can reorder them.
 const sortedJson = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
 const historyFingerprint = (doc) => sortedJson([doc.pages, doc.nodes, doc.rootCss, doc.icons ?? null, doc.components ?? {}]);
-let projectCheckpoints = []; // [{ id, name, auto, kind, at, historyId, layerCount, commit }] — snapshots live in git
-let projectRemote = { connected: false }; // open project's git remote, as the browser may see it (no token)
-let projectSessions = []; // [{ id, projectId, projectName, source, agentName, title, artboard, startedAt, updatedAt, editCount, toolCounts, checkpointId, live, reverted }]
+/** @type {import("./checkpoint-store.js").Checkpoint[]} snapshots live in git */
+let projectCheckpoints = [];
+/** @type {Record<string, any>} the open project's git remote, as the browser may see it (no token) */
+let projectRemote = { connected: false };
+/** @type {import("./types.js").ActivitySession[]} */
+let projectSessions = [];
 // Last write per agent session: each agent's run gets its own "Before agent run" checkpoint, so every agent's
 // activity session can be reverted, not only the first agent's.
+/** @type {Map<string, number>} */
 const lastMcpWriteAt = new Map();
 const mcpAgentKey = () => mcpContextStore.getStore()?.agent?.id || "default";
+/** @type {string | null} */
 let lastCheckpointHistoryKey = null;
-const pendingSessionTitles = new Map(); // agent session id -> a title set before that agent's first edit
+/** @type {Map<string, string>} agent session id -> a title set before that agent's first edit */
+const pendingSessionTitles = new Map();
 
+/** @type {AsyncLocalStorage<{ agent?: import("./presence.js").AgentSession, tool?: string, detail?: string, target?: string }>} */
 const mcpContextStore = new AsyncLocalStorage();
 const sseClients = new Set();
 const editorClients = new Set(); // the SSE streams of editor tabs (not previews), which can measure layers
 const fonts = new FontLibrary(path.join(DATA_DIR, "fonts"));
 let diskQueue = Promise.resolve();
-const sessionsCache = new Map(); // projectId -> sessions list, for projects that aren't open
+/** @type {Map<string, import("./types.js").ActivitySession[]>} projectId -> sessions, for projects that aren't open */
+const sessionsCache = new Map();
 
 const projectFile = (id) => {
   if (!ID_RE.test(id)) throw new HttpError(400, "Invalid project id");
@@ -785,7 +797,7 @@ function endTracking(tr) {
 // A read-only view of the document as it was before `patch`, for labels (which layer, which artboard).
 function beforeView(patch) {
   const nodes = new Proxy({}, {
-    get: (_t, k) => (Object.hasOwn(patch.before.nodes, k) ? patch.before.nodes[k] || undefined : state.nodes[k]),
+    get: (_t, k) => (typeof k !== "string" ? undefined : Object.hasOwn(patch.before.nodes, k) ? patch.before.nodes[k] || undefined : state.nodes[k]),
   });
   return { pages: patch.before.meta?.pages || state.pages, rootId: state.rootId, nodes };
 }
