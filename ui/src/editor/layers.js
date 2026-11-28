@@ -1,7 +1,7 @@
 // Layers panel callbacks (../components/LayersPanel.svelte): expand / collapse, hover, rename, and the rules for
 // dropping a layer onto or between others.
 import { ed } from "./state.js";
-import { SVG_TAGS, VOID_TAGS, expanded, isTextNode, patch, saveExpanded, toast } from "./core.js";
+import { SVG_TAGS, VOID_TAGS, expanded, isTextNode, patch, saveExpanded, toast, nodeOf } from "./core.js";
 import { renderLayers, updateOverlay } from "./render.js";
 import { select } from "./selection.js";
 
@@ -45,7 +45,8 @@ export function dropLayer(id, targetId, zone) {
   if (!dragIsArtboard && target.parentId === ed.S.rootId) zone = "inside";
   if (zone === "inside" && !canNestIn(id, target.id)) return toast(`Can't put ${ed.S.nodes[id].tag} inside ${target.tag}`);
   if (zone === "inside") return patch(id, { parentId: target.id });
-  const parent = ed.S.nodes[target.parentId];
+  const parent = nodeOf(target.parentId);
+  if (!parent) return;
   let index = parent.children.indexOf(target.id) + (zone === "after" ? 1 : 0);
   const cur = parent.children.indexOf(id);
   if (cur >= 0 && cur < index) index -= 1;

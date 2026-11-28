@@ -4,7 +4,7 @@
   import { flushSync } from "svelte";
   import { weft } from "../lib/bridge.svelte.js";
 
-  let t = $state.raw(null);
+  let t = $state.raw(/** @type {ReturnType<typeof import("../lib/bridge.svelte.js").weft["toastModel"]>} */ (null));
   weft.events.addEventListener("toast", () => { t = weft.toastModel(); flushSync(); });
 </script>
 

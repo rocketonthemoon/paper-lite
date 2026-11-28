@@ -1,7 +1,7 @@
 // Dashboard (all projects): its header (search, sort, view), the card menu and dialog, and project thumbnails.
 // The grid, recent list and activity feed are ../components/dashboard/*.svelte.
 import { ed } from "./state.js";
-import { $, api, plural, toast } from "./core.js";
+import { $, closestTo, $input, api, plural, toast } from "./core.js";
 import { buildNodeEl, layerStyleList } from "./render.js";
 import { copyText, downloadZip } from "./inspector.js";
 
@@ -9,7 +9,7 @@ export const dashEl = $("#dashboard"), dashContent = $("#dash-content"), dashMen
 let dashQuery = "", dashSort = "updated", dashView = localStorage.getItem("paper-lite:dash-view") || "grid";
 const dashPreviews = new Map();
 
-const applyDashViewSeg = () => document.querySelectorAll("[data-dash-view]").forEach((b) => b.classList.toggle("on", b.dataset.dashView === dashView));
+const applyDashViewSeg = () => /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("[data-dash-view]")).forEach((b) => b.classList.toggle("on", b.dataset.dashView === dashView));
 
 function closeDashMenu() {
   dashMenu.hidden = true;
@@ -98,7 +98,7 @@ export function renderDashActivity() {
   window.weft.events.dispatchEvent(new Event("dashboard"));
 }
 export function clearDashSearch() {
-  dashQuery = ""; $("#dash-search").value = "";
+  dashQuery = ""; $input("#dash-search").value = "";
   $("#dash-search-clear").hidden = true; $("#dash-search-kbd").hidden = false;
   renderDashboard();
 }
@@ -154,7 +154,7 @@ export async function dashMenuAction(act) {
   const pid = dashMenu.dataset.pid;
   const p = ed.projects.find((x) => x.id === pid);
   closeDashMenu();
-  if (!p) return;
+  if (!p || !pid) return;
   if (act === "open") return openProjectFromDash(pid);
   if (act === "rename") return openDashModal({
     title: "Rename project",
@@ -216,7 +216,7 @@ export function setup() {
   $("#dash-btn").addEventListener("click", () => openDashboard(true));
   $("#dash-back").addEventListener("click", () => openDashboard(false));
   $("#dash-search").addEventListener("input", (e) => {
-    dashQuery = e.target.value;
+    dashQuery = /** @type {HTMLInputElement} */ (e.target).value;
     $("#dash-search-clear").hidden = !dashQuery;
     $("#dash-search-kbd").hidden = Boolean(dashQuery);
     renderDashboard();
@@ -229,9 +229,9 @@ export function setup() {
     }
   });
   $("#dash-search-clear").addEventListener("click", () => { clearDashSearch(); $("#dash-search").focus(); });
-  $("#dash-sort").addEventListener("change", (e) => { dashSort = e.target.value; renderDashboard(); });
-  document.querySelectorAll("[data-dash-view]").forEach((b) => b.addEventListener("click", () => {
-    dashView = b.dataset.dashView;
+  $("#dash-sort").addEventListener("change", (e) => { dashSort = /** @type {HTMLSelectElement} */ (e.target).value; renderDashboard(); });
+  /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("[data-dash-view]")).forEach((b) => b.addEventListener("click", () => {
+    dashView = b.dataset.dashView ?? dashView;
     localStorage.setItem("paper-lite:dash-view", dashView);
     applyDashViewSeg();
     renderDashboard();
@@ -251,6 +251,6 @@ export function setup() {
     copyText(`claude mcp add --transport http weft ${location.origin}/mcp`, "Copied MCP command");
   });
   dashModal.addEventListener("pointerdown", (e) => { if (e.target === dashModal) closeDashModal(); });
-  document.addEventListener("pointerdown", (e) => { if (!dashMenu.hidden && !e.target.closest("#dash-menu, [data-dash-menu]")) closeDashMenu(); });
+  document.addEventListener("pointerdown", (e) => { if (!dashMenu.hidden && !closestTo(e, "#dash-menu, [data-dash-menu]")) closeDashMenu(); });
   window.addEventListener("hashchange", () => openDashboard(location.hash === "#dashboard"));
 }

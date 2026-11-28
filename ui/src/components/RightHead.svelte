@@ -5,7 +5,7 @@
   import { flushSync } from "svelte";
   import { weft } from "../lib/bridge.svelte.js";
 
-  let m = $state.raw(null);
+  let m = $state.raw(/** @type {ReturnType<typeof import("../lib/bridge.svelte.js").weft["rightHeadModel"]> | null} */ (null));
   weft.events.addEventListener("right-head", () => { m = weft.rightHeadModel(); flushSync(); });
 </script>
 
@@ -26,5 +26,5 @@
   <div class="right-id" data-kind="page">
     <span class="right-title" title={m.name}>{m.name}</span>
   </div>
-  <span class="right-meta">{m.artboards} {m.artboards === 1 ? "artboard" : "artboards"} · {m.layers.toLocaleString()} {m.layers === 1 ? "layer" : "layers"}</span>
+  <span class="right-meta">{m.artboards} {m.artboards === 1 ? "artboard" : "artboards"} · {(m.layers ?? 0).toLocaleString()} {m.layers === 1 ? "layer" : "layers"}</span>
 {/if}

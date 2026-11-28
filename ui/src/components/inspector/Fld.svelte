@@ -1,6 +1,8 @@
 <script>
   // A labelled style field: <input data-style={key}>. Its change event is committed by the editor engine (via Inspector.svelte).
   import { weft } from "../../lib/bridge.svelte.js";
+  /** @type {{ label: string, key: string, value: any, placeholder?: string, disabled?: boolean, title?: string, mono?: boolean,
+   *   kind?: string, list?: string, wide?: boolean }} */
   let { label, key, value, placeholder, disabled = false, title, mono = false, kind, list = "root-vars", wide = false } = $props();
 </script>
 

@@ -9,7 +9,7 @@ export function startCreate(e) {
   const a = { x: e.clientX - s.left, y: e.clientY - s.top, cx: e.clientX, cy: e.clientY };
   // Remember the artboard by id: a live update (e.g. an agent editing over MCP) can re-render the canvas before
   // pointerup, and a detached element measures as 0,0, which would drop the new layer at raw screen coordinates.
-  const boardId = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.parentElement === world && el.dataset.nodeId)?.dataset.nodeId;
+  const boardId = /** @type {HTMLElement[]} */ (document.elementsFromPoint(e.clientX, e.clientY)).find((el) => el.parentElement === world && el.dataset.nodeId)?.dataset.nodeId;
   const marquee = $("#marquee");
   const gestureTool = ed.tool; // fixed for the whole gesture, even if the tool changes before pointerup
   stage.setPointerCapture(e.pointerId);
@@ -28,7 +28,7 @@ export function startCreate(e) {
     let w = Math.abs(bx - a.x) / ed.view.z, h = Math.abs(by - a.y) / ed.view.z;
     let parentId = ed.S.rootId;
     const board = boardId && isArtboard(boardId) ? elOf(boardId) : null; // the artboard's current element, if it still exists
-    if (board) {
+    if (board && boardId) {
       const br = board.getBoundingClientRect();
       parentId = boardId;
       x = (Math.min(a.cx, u.clientX) - br.left) / ed.view.z;

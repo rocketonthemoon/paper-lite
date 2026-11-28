@@ -7,7 +7,7 @@
 
   const m = $derived(dash.m);
   const stats = (p) => `${weft.plural(p.pages ?? 1, "page")} · ${weft.plural(p.artboards ?? 0, "artboard")} · ${(p.layers ?? 0).toLocaleString()} ${p.layers === 1 ? "layer" : "layers"}`;
-  const newProject = () => document.getElementById("dash-new").click();
+  const newProject = () => document.getElementById("dash-new")?.click();
   function menu(e, p) {
     e.stopPropagation();
     weft.openDashMenu(p.id, e.currentTarget);

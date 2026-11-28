@@ -41,6 +41,7 @@
 
   // ---- git remote
   let gitEditing = $state(false);
+  /** @type {string | null} */
   let gitBusy = $state(null);
   let draft = $state({ url: "", token: "", username: "", autoPush: false });
   const whenShort = (iso) => {

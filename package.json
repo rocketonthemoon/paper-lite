@@ -12,7 +12,8 @@
     "build": "vite build --config ui/vite.config.js",
     "dev:ui": "vite --config ui/vite.config.js",
     "lint": "node test/lint.mjs",
-    "typecheck": "tsc -p .",
+    "typecheck": "tsc -p . && npm run typecheck:ui",
+    "typecheck:ui": "svelte-check --tsconfig ui/tsconfig.json --threshold error",
     "gen:css-properties": "node scripts/gen-css-properties.mjs",
     "fuzz:undo": "node scripts/fuzz-undo.mjs",
     "pretest": "npm run build",
@@ -34,6 +35,7 @@
     "@types/node": "^22.20.7",
     "interactjs": "^1.10.29",
     "svelte": "^5.57.3",
+    "svelte-check": "^4.7.8",
     "typescript": "^5.9.3",
     "vite": "^8.3.8"
   }

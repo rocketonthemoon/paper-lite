@@ -1,0 +1,28 @@
+// Type-checks the editor UI (npm run typecheck:ui, via svelte-check): JSDoc types in .js and .svelte files, no build step.
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [],
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    // Unannotated parameters (DOM event handlers, Svelte template callbacks) stay `any`; everything else is strict.
+    "noImplicitAny": false,
+    "skipLibCheck": true,
+    "verbatimModuleSyntax": true
+  },
+  "include": [
+    "src/**/*.js",
+    "src/**/*.svelte",
+    "src/**/*.d.ts",
+    "../shared/root-css.js"
+  ]
+}

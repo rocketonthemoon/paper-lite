@@ -26,7 +26,8 @@ function canMeasure(req) {
 
 export function measure(req) {
   const z = ed.view.z; // the canvas is scaled by the zoom; boxes are reported in design pixels
-  const root = elOf(req.artboardId).getBoundingClientRect();
+  // canMeasure() checked the artboard is on this tab's canvas.
+  const root = /** @type {HTMLElement} */ (elOf(req.artboardId)).getBoundingClientRect();
   const out = {};
   for (const id of req.nodeIds) {
     const el = elOf(id);

@@ -1,6 +1,6 @@
 // Editor chrome: the tool rail, export menu, layer filter, Hide UI, zoom menu and the add-artboard button.
 import { ed } from "./state.js";
-import { $, api, app, plural, stage, world } from "./core.js";
+import { $, closestTo, $input, api, app, plural, stage, world } from "./core.js";
 import { renderLayers, updateOverlay } from "./render.js";
 import { copyExport, downloadZip } from "./inspector.js";
 import { createNode, setTool } from "./selection.js";
@@ -16,7 +16,7 @@ function countProjectLayers() {
     const stack = [...(ed.S.nodes[pid]?.children || [])];
     while (stack.length) {
       const nid = stack.pop();
-      if (seen.has(nid) || !ed.S.nodes[nid]) continue;
+      if (!nid || seen.has(nid) || !ed.S.nodes[nid]) continue;
       seen.add(nid);
       for (const c of ed.S.nodes[nid].children || []) stack.push(c);
     }
@@ -65,7 +65,7 @@ export function setZoomMenuOpen(open) {
 // Listeners and initial state; ./index.js runs each module's setup() once, in startup order.
 export function setup() {
   $("#rail").addEventListener("click", (e) => {
-    const b = e.target.closest(".tool");
+    const b = closestTo(e, ".tool");
     if (!b) return;
     if (b.dataset.cmd === "undo") return api("POST", "/api/undo");
     if (b.dataset.cmd === "redo") return api("POST", "/api/redo");
@@ -74,12 +74,12 @@ export function setup() {
     if (b.dataset.tool) setTool(b.dataset.tool);
   });
   $("#export-btn").addEventListener("click", () => openExportMenu());
-  document.addEventListener("pointerdown", (e) => { if (!exportMenu.hidden && !e.target.closest("#export-menu, #export-btn")) openExportMenu(false); });
+  document.addEventListener("pointerdown", (e) => { if (!exportMenu.hidden && !closestTo(e, "#export-menu, #export-btn")) openExportMenu(false); });
   $("#layer-filter").addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       e.stopPropagation(); e.preventDefault();
       if (ed.layerFilter) {
-        ed.layerFilter = ""; $("#layer-filter").value = "";
+        ed.layerFilter = ""; $input("#layer-filter").value = "";
         $("#layer-filter-clear").hidden = true; $("#layer-filter-kbd").hidden = false;
         renderLayers();
       }
@@ -87,20 +87,20 @@ export function setup() {
     }
   });
   $("#layer-filter").addEventListener("input", (e) => {
-    ed.layerFilter = e.target.value;
+    ed.layerFilter = /** @type {HTMLInputElement} */ (e.target).value;
     $("#layer-filter-clear").hidden = !ed.layerFilter;
     $("#layer-filter-kbd").hidden = Boolean(ed.layerFilter);
     renderLayers();
   });
   $("#layer-filter-clear").addEventListener("click", () => {
-    ed.layerFilter = ""; $("#layer-filter").value = "";
+    ed.layerFilter = ""; $input("#layer-filter").value = "";
     $("#layer-filter-clear").hidden = true; $("#layer-filter-kbd").hidden = false;
     renderLayers(); $("#layer-filter").focus();
   });
   $("#show-ui").addEventListener("click", () => setUiHidden(false));
   $("#zoom-btn").addEventListener("click", () => setZoomMenuOpen($("#zoom-menu").hidden));
-  $("#zoom-menu").addEventListener("click", (e) => { const b = e.target.closest("[data-zoom]"); if (!b) return; setZoomMenuOpen(false); zoomCmd(b.dataset.zoom); });
-  document.addEventListener("pointerdown", (e) => { if (!$("#zoom-menu").hidden && !e.target.closest("#zoom-menu, #zoom-btn")) setZoomMenuOpen(false); });
+  $("#zoom-menu").addEventListener("click", (e) => { const b = closestTo(e, "[data-zoom]"); if (!b) return; setZoomMenuOpen(false); zoomCmd(b.dataset.zoom); });
+  document.addEventListener("pointerdown", (e) => { if (!$("#zoom-menu").hidden && !closestTo(e, "#zoom-menu, #zoom-btn")) setZoomMenuOpen(false); });
   $("#hud-fit").addEventListener("click", () => zoomCmd("fit"));
   $("#hud-hide-ui").addEventListener("click", () => setUiHidden());
   $("#hide-ui").addEventListener("click", () => setUiHidden(true));

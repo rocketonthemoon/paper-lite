@@ -2,7 +2,7 @@
 // fonts, focus), the right panel tabs, and window.weft, the bridge the Svelte components read.
 import { ed } from "./state.js";
 import { answerMeasure } from "./measure.js";
-import { $, GENERIC_FONTS, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, toast, viewKey, world } from "./core.js";
+import { $, closestTo, GENERIC_FONTS, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, toast, viewKey, world } from "./core.js";
 import { applyView, baseStylesOf, kebabCss, layerRows, render, renderLayers, resolveVars, rootOf, rulesUsing, setViewportOverride, updateOverlay } from "./render.js";
 import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel } from "./inspector.js";
 import { createNode, select, shareSelection, toggleSelected } from "./selection.js";
@@ -17,6 +17,8 @@ import { clearDashSearch, closeDashModal, dashEl, dashMenuAction, dashModel, loa
 import { exportAction, exportMenuModel, openExportMenu } from "./chrome.js";
 import { closeCommentThread, commentPins, commentRows, commentThread, focusAgentNode, openCommentThread, renderCommentPins, renderCommentThread, renderCommentsPanel, submitComment, updateCommentsBadge } from "./comments.js";
 
+// The undo history and checkpoints as the server sends them (GET /api/history and the "history" event).
+/** @type {{ entries: Record<string, any>[], cursor: number, limit: number, checkpoints: Record<string, any>[], remote?: Record<string, any>, [field: string]: any }} */
 let hist = { entries: [], cursor: -1, limit: 60, checkpoints: [] };
 const historyEl = $("#history-panel");
 function renderHistory() {
@@ -28,7 +30,7 @@ export function setRightTab(tab) {
   if (!$(`#right-tabs [data-tab="${tab}"]`)) tab = "design";
   ed.rightTab = tab;
   localStorage.setItem("weft:right-tab", tab);
-  for (const b of $("#right-tabs").children) {
+  for (const b of /** @type {HTMLCollectionOf<HTMLElement>} */ ($("#right-tabs").children)) {
     b.classList.toggle("on", b.dataset.tab === tab);
     b.setAttribute("aria-selected", String(b.dataset.tab === tab));
   }
@@ -74,7 +76,7 @@ export function connect() {
     if (viewKey() === prevKey) return render();
     if (prevProject && prevProject !== ed.S.id) expanded.clear();
     ed.sel = null; ed.hoverId = null; ed.pendingSel = ed.pendingSel && ed.S.nodes[ed.pendingSel] ? ed.pendingSel : null;
-    const saved = localStorage.getItem(viewKey());
+    const saved = localStorage.getItem(viewKey() ?? "");
     if (saved) ed.view = JSON.parse(saved);
     applyView();
     render();
@@ -106,7 +108,7 @@ export function connect() {
     ed.fontLib = fonts || [];
     ed.fontsRev = rev ?? 0;
     renderFontList();
-    if (v) { $("#fonts-css").href = `/fonts.css?v=${v}`; document.fonts?.ready.then(updateOverlay); }
+    if (v) { /** @type {HTMLLinkElement} */ ($("#fonts-css")).href = `/fonts.css?v=${v}`; document.fonts?.ready.then(updateOverlay); }
     if (ed.S && !ed.sel) renderInspector();
   });
   // After any patches already received, so the answer reflects the version the server asked about.
@@ -167,10 +169,11 @@ export function connect() {
 }
 
 // Listeners and initial state; ./index.js runs each module's setup() once, in startup order.
-export function setup() {
-  // Bridge to the Svelte components in ui/src (loaded after this script): helpers they call and live data they
-  // render. renderHistory() hands the latest history to the Svelte History panel (ui/src/components/HistoryPanel).
-  window.weft = {
+// Bridge to the Svelte components in ui/src (loaded after this script): helpers they call and live data they
+// render. renderHistory() hands the latest history to the Svelte History panel (ui/src/components/HistoryPanel).
+// Its return type is window.weft's type (ui/src/globals.d.ts).
+export function weftBridge() {
+  return {
     api, toast, clock, stamp, fullStamp, history: hist, events: new EventTarget(),
     // Command palette (CommandPalette.svelte)
     cmdkEntries: () => buildCmdkEntries(),
@@ -226,7 +229,7 @@ export function setup() {
     dashModal: () => ed.dashModalOpts,
     closeDashModal: () => closeDashModal(),
     dashMenuModel: () => ({ onlyProject: ed.projects.length < 2 }),
-    overlay: { labels: [], ctx: null, agents: { boxes: [], cursors: [] }, crumbs: { page: "Page 1", artboard: "" } },
+    overlay: /** @type {import("./render.js").Overlay} */ ({ labels: [], ctx: null, agents: { boxes: [], cursors: [] }, crumbs: { page: "Page 1", artboard: "" } }),
     ctxAction: (act) => ctxAction(act),
     setViewportOverride: (id, w) => setViewportOverride(id, w),
     // Inspector and its header (inspector/Inspector.svelte, RightHead.svelte): field events and data-action buttons
@@ -243,17 +246,21 @@ export function setup() {
     labelPointerDown: (e, id) => labelPointerDown(e, id),
     renameRow: (id) => renameRow(id),
   };
-  $("#right-tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) setRightTab(b.dataset.tab); });
+}
+
+export function setup() {
+  window.weft = weftBridge();
+  $("#right-tabs").addEventListener("click", (e) => { const b = closestTo(e, "[data-tab]"); if (b) setRightTab(b.dataset.tab); });
 
   $("#empty-onboarding")?.addEventListener("click", (e) => {
-    const preset = e.target.closest("[data-onb-preset]")?.dataset.onbPreset;
+    const preset = closestTo(e, "[data-onb-preset]")?.dataset.onbPreset;
     if (preset === "desktop") {
       return createNode({ parentId: ed.S.rootId, tag: "section", name: "Desktop · 1440×900", styles: { left: 0, top: 0, width: 1440, height: 900, backgroundColor: "#ffffff" } });
     }
     if (preset === "mobile") {
       return createNode({ parentId: ed.S.rootId, tag: "section", name: "Mobile · 390×844", styles: { left: 0, top: 0, width: 390, height: 844, backgroundColor: "#ffffff" } });
     }
-    if (e.target.closest("#onb-copy-mcp")) {
+    if (closestTo(e, "#onb-copy-mcp")) {
       return copyText(`claude mcp add --transport http weft ${location.origin}/mcp`, "Copied MCP command");
     }
   });

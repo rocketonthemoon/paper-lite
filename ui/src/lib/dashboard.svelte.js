@@ -3,6 +3,7 @@
 import { flushSync } from "svelte";
 import { weft } from "./bridge.svelte.js";
 
+/** @type {{ m: ReturnType<typeof weft.dashboard> }} */
 export const dash = $state({ m: { list: [], view: "grid", query: "", recent: [], sessions: [] } });
 weft.events.addEventListener("dashboard", () => {
   dash.m = weft.dashboard();

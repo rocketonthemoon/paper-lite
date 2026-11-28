@@ -17,7 +17,9 @@ weft.events.addEventListener("history", () => {
 // The editor engine (src/editor) itself, for components that call into it (command palette entries, comment threads, …).
 export { weft };
 
+/** @type {typeof weft.api} */
 export const api = (...args) => weft.api(...args);
+/** @type {typeof weft.toast} */
 export const toast = (...args) => weft.toast(...args);
 export const clock = (iso) => weft.clock(iso);
 export const stamp = (iso) => weft.stamp(iso);

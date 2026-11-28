@@ -5,9 +5,10 @@
   import { flushSync, tick } from "svelte";
   import { weft } from "../lib/bridge.svelte.js";
 
+  /** @type {ReturnType<typeof import("../lib/bridge.svelte.js").weft["layerRows"]>["rows"]} */
   let rows = $state.raw([]);
   let filtered = $state(false);
-  const list = document.getElementById("layers"); // the component renders its rows straight into #layers
+  const list = /** @type {HTMLElement} */ (document.getElementById("layers")); // the component renders its rows straight into #layers
   // Leaving the whole tree clears the canvas hover box (not each 1px gap between rows).
   list.addEventListener("pointerleave", () => weft.hoverLayer(null));
 
@@ -20,9 +21,10 @@
   weft.events.addEventListener("layers", refresh);
 
   // ---- rename (double-click a row, or an artboard label on the canvas)
+  /** @type {string | null} */
   let renaming = $state(null);
   let draft = $state("");
-  weft.events.addEventListener("layer-rename", (e) => startRename(e.detail));
+  weft.events.addEventListener("layer-rename", (e) => startRename(/** @type {CustomEvent} */ (e).detail));
   function startRename(id) {
     const row = rows.find((r) => r.id === id);
     if (!row) return;
@@ -61,7 +63,8 @@
 
   // ---- drag to reorder / reparent
   let dragId = null;
-  let drop = $state(null); // { id, zone } of the row under the pointer
+  /** @type {{ id: string, zone: string } | null} */
+  let drop = $state(null); // the row under the pointer
   function zoneFor(e, rowEl, targetId) {
     const box = rowEl.getBoundingClientRect();
     const f = (e.clientY - box.top) / box.height;
@@ -99,9 +102,9 @@
     class:sel={r.sel}
     class:agent-editing={r.agent}
     class:ab={r.artboard}
-    class:drop-before={drop?.id === r.id && drop.zone === "before"}
-    class:drop-after={drop?.id === r.id && drop.zone === "after"}
-    class:drop-inside={drop?.id === r.id && drop.zone === "inside"}
+    class:drop-before={drop?.zone === "before" && drop.id === r.id}
+    class:drop-after={drop?.zone === "after" && drop.id === r.id}
+    class:drop-inside={drop?.zone === "inside" && drop.id === r.id}
     role="treeitem"
     aria-selected={r.sel}
     draggable={r.draggable ? "true" : undefined}

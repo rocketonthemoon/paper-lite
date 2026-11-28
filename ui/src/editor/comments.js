@@ -1,7 +1,7 @@
 // Comments on the canvas: pins and the thread popover (../components/comments), the Comments tab's rows, and
 // following the agent (Follow agent button, clicking an agent's cursor).
 import { ed } from "./state.js";
-import { $, ago, api, clock, commentThreadEl, commentsPanelEl, elOf, plural, stage, toast } from "./core.js";
+import { $, nodeOf, ago, api, clock, commentThreadEl, commentsPanelEl, elOf, plural, stage, toast } from "./core.js";
 import { commentPageId, commentPinMap, iconFor, pageCommentsList, rectOnStage, render, renderLayers } from "./render.js";
 import { select } from "./selection.js";
 import { fitTo, worldBounds, zoomCmd } from "./view.js";
@@ -95,9 +95,10 @@ export async function openCommentThread(id) {
 export function commentThread() {
   if (!ed.activeThreadId && !ed.draftCommentNodeId) return null;
   const isNew = Boolean(ed.draftCommentNodeId);
-  const c = isNew ? { nodeId: ed.draftCommentNodeId, status: "open", agentsCanSee: true, messages: [] } : ed.comments.find((x) => x.id === ed.activeThreadId);
+  /** @type {Partial<import("./state.js").Comment> | undefined} */
+  const c = isNew ? { nodeId: ed.draftCommentNodeId ?? undefined, status: "open", agentsCanSee: true, messages: [] } : ed.comments.find((x) => x.id === ed.activeThreadId);
   if (!c) return null;
-  const node = ed.S?.nodes?.[c.nodeId];
+  const node = ed.S ? nodeOf(c.nodeId) : undefined;
   return {
     key: isNew ? `new:${ed.draftCommentNodeId}` : `t:${ed.activeThreadId}`,
     id: c.id,

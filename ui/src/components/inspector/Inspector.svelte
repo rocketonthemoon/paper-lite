@@ -9,14 +9,14 @@
   import PagePanel from "./PagePanel.svelte";
   import MultiPanel from "./MultiPanel.svelte";
 
-  let m = $state.raw(null);
+  let m = $state.raw(/** @type {ReturnType<typeof import("../../lib/bridge.svelte.js").weft["inspectorModel"]> | null} */ (null));
   let forced = $state(0);
-  const host = document.getElementById("inspector");
+  const host = /** @type {HTMLElement} */ (document.getElementById("inspector"));
 
   weft.events.addEventListener("inspector", (e) => {
     const scroll = host.scrollTop;
     m = weft.inspectorModel();
-    if (e.detail?.force) forced += 1;
+    if ((/** @type {CustomEvent} */ (e)).detail?.force) forced += 1;
     flushSync();
     host.scrollTop = scroll;
   });

@@ -14,7 +14,7 @@ function dragStart(e, id, fromLabel = false) {
   const n = ed.S.nodes[id];
   if (n && ed.multi.includes(id) && ed.tool === "select" && !ed.spaceDown && !ed.editingId) {
     const items = topmostSelected().filter((sid) => ed.S.nodes[sid]?.styles.position === "absolute" && elOf(sid)).map((sid) => {
-      const el = elOf(sid), st = ed.S.nodes[sid].styles;
+      const el = /** @type {HTMLElement} */ (elOf(sid)), st = ed.S.nodes[sid].styles; // the filter kept only rendered layers
       markStale(el);
       return { id: sid, el, x0: num(st.left, el.offsetLeft), y0: num(st.top, el.offsetTop) };
     });
@@ -28,6 +28,7 @@ function dragStart(e, id, fromLabel = false) {
     return;
   }
   const el = elOf(id);
+  if (!el) { e.interaction.stop(); return; }
   op = { id, el, x0: num(n.styles.left, el.offsetLeft), y0: num(n.styles.top, el.offsetTop), dx: 0, dy: 0 };
   markStale(el); // the drag preview sets inline left/top
   ed.busy = true;
@@ -100,7 +101,7 @@ function resizeMove(e) {
 // can't catch them). Dragging one resizes from that corner, with the same preview and single save as an edge.
 function handleDown(e) {
   const corner = e.currentTarget.className; // nw | ne | sw | se
-  if (e.button !== 0 || !beginResize(ed.sel, elOf(ed.sel))) return;
+  if (e.button !== 0 || !ed.sel || !beginResize(ed.sel, elOf(ed.sel))) return;
   e.preventDefault();
   e.stopPropagation(); // not a click on whatever is behind the handle
   const edges = { left: corner.includes("w"), right: corner.includes("e"), top: corner.includes("n"), bottom: corner.includes("s") };

@@ -7,6 +7,7 @@
 
   let labels = $state.raw([]);
   weft.events.addEventListener("overlay", () => { labels = weft.overlay.labels; flushSync(); });
+  /** @type {[number, string][]} */
   const presets = [[390, "Mobile preview (390px)"], [834, "Tablet preview (834px)"], [1440, "Desktop preview (1440px)"]];
 </script>
 

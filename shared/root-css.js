@@ -3,7 +3,8 @@
 //   { vars: { "--name": value }, rules: [{ selector, media?, styles: { camelCase | --var: value } }] }
 // Shared by the server (validation, exports) and the editor (canvas rendering, the Root CSS text editor):
 // loaded as a classic script in the browser (window.WeftRootCss) and imported for its side effect in Node.
-(function (/** @type {any} */ global) {
+// The API is also a top-level const so the editor's type check (ui/tsconfig.json) sees its types as the global WeftRootCss.
+const WeftRootCss = (function () {
   /**
    * @typedef {{ selector: string, media?: string, styles: Record<string, string> }} Rule
    * @typedef {{ vars: Record<string, string>, rules: Rule[] }} Root
@@ -436,8 +437,9 @@
     return [head, layerCss(layers, scope), tail].filter(Boolean).join("\n\n");
   }
 
-  global.WeftRootCss = {
+  return {
     VAR_NAME_RE, CLASS_NAME_RE, CANVAS_PREFIX, parse, toText, flatCss, checkSelector, checkMedia, classesIn, definedClasses,
     isBase, canvasCss, canvasCssParts, layerCss, kebab, camel, splitTop,
   };
-})(/** @type {any} */ (globalThis).window ?? globalThis);
+})();
+/** @type {any} */ (globalThis).WeftRootCss = WeftRootCss;

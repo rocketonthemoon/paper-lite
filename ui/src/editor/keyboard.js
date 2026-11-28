@@ -1,6 +1,6 @@
 // Keyboard shortcuts for the canvas (tools, nudging, undo / redo, zoom, copy / paste, …).
 import { ed } from "./state.js";
-import { $, api, commentThreadEl, isTextNode, num, patchStyles, setSnap, snapInput, stage, toast, topmostSelected } from "./core.js";
+import { $, $input, api, commentThreadEl, isTextNode, num, patchStyles, setSnap, snapInput, stage, toast, topmostSelected, nodeOf } from "./core.js";
 import { copyExport, openPreview, toggleFlex } from "./inspector.js";
 import { batchEdit, duplicateSelected, removeSelected, select, selectMany, setTool, startEdit } from "./selection.js";
 import { zoomCmd } from "./view.js";
@@ -19,7 +19,7 @@ export function setup() {
     const k = e.key.toLowerCase();
     if (mod && k === "k") {
       e.preventDefault();
-      if (!dashEl.hidden) { $("#dash-search").focus(); $("#dash-search").select(); return; }
+      if (!dashEl.hidden) { $input("#dash-search").focus(); $input("#dash-search").select(); return; }
       return openCmdk();
     }
     if (mod && e.shiftKey && k === "p") { e.preventDefault(); return openDashboard(); }
@@ -27,13 +27,13 @@ export function setup() {
     if (!exportMenu.hidden && e.key === "Escape") { e.preventDefault(); return openExportMenu(false); }
     if (!projectMenu.hidden && e.key === "Escape") { e.preventDefault(); return openProjectMenu(false); }
     if (!$("#zoom-menu").hidden && e.key === "Escape") { e.preventDefault(); return setZoomMenuOpen(false); }
-    if (mod && k === "f" && dashEl.hidden) { e.preventDefault(); $("#layer-filter").focus(); $("#layer-filter").select(); return; }
+    if (mod && k === "f" && dashEl.hidden) { e.preventDefault(); $input("#layer-filter").focus(); $input("#layer-filter").select(); return; }
     if (typing(e)) return;
     // Ctrl/Cmd+A: every layer at the selection's level (its siblings), or every artboard on the page.
     if (mod && k === "a" && dashEl.hidden && ed.S) {
       e.preventDefault();
       const parent = ed.sel ? ed.S.nodes[ed.sel]?.parentId : ed.S.rootId;
-      return selectMany(ed.S.nodes[parent]?.children || [], ed.sel);
+      return selectMany(nodeOf(parent)?.children || [], ed.sel);
     }
     if (!dashModal.hidden) { if (e.key === "Escape") closeDashModal(); return; }
     if (!dashEl.hidden) { if (e.key === "Escape") openDashboard(false); return; }
@@ -41,7 +41,7 @@ export function setup() {
     if (mod && k === "z") { e.preventDefault(); return api("POST", e.shiftKey ? "/api/redo" : "/api/undo"); }
     if (mod && k === "y") { e.preventDefault(); return api("POST", "/api/redo"); }
     if (mod && k === "d") { e.preventDefault(); return duplicateSelected(); }
-    if (mod && k === "c") { if (getSelection().toString()) return; e.preventDefault(); return copyExport("html", ed.sel); }
+    if (mod && k === "c") { if (getSelection()?.toString()) return; e.preventDefault(); return copyExport("html", ed.sel); }
     if (mod && (k === "=" || k === "+")) { e.preventDefault(); return zoomCmd("in"); }
     if (mod && k === "-") { e.preventDefault(); return zoomCmd("out"); }
     if (mod && k === "0") { e.preventDefault(); return zoomCmd("100"); }

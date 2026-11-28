@@ -5,6 +5,7 @@ export const stamp = (iso, now = new Date()) => {
   const d = new Date(iso);
   if (Number.isNaN(+d)) return "";
   if (d.toDateString() === now.toDateString()) return clock(iso);
+  /** @type {Intl.DateTimeFormatOptions} */
   const opts = { month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) };
   return `${d.toLocaleDateString([], opts)} ${clock(iso)}`;
 };

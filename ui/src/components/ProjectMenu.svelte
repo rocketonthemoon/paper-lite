@@ -5,8 +5,10 @@
   import { flushSync } from "svelte";
   import { weft, api, toast } from "../lib/bridge.svelte.js";
 
+  /** @type {ReturnType<typeof import("../lib/bridge.svelte.js").weft["projectMenu"]>} */
   let m = $state.raw({ projects: [], current: null });
-  let form = $state(null); // { label, value, okText, danger, input, onOk }
+  /** @type {{ label: string, value?: string, okText: string, danger?: boolean, input?: boolean, onOk: (value: any) => unknown } | null} */
+  let form = $state(null);
   const refresh = () => { m = weft.projectMenu(); flushSync(); };
   weft.events.addEventListener("project-menu", () => { form = null; refresh(); });
   weft.events.addEventListener("projects", refresh);
@@ -20,7 +22,8 @@
     form = { input: true, value: "", danger: false, ...f };
   }
   async function submit() {
-    const v = form.input ? form.value.trim() : true;
+    if (!form) return;
+    const v = form.input ? (form.value ?? "").trim() : true;
     if (form.input && !v) return;
     const onOk = form.onOk;
     close();
@@ -39,16 +42,20 @@
     ask({ label: "New project name", value: "Untitled", okText: "Create", onOk: (name) => api("POST", "/api/projects", { name }) });
   }
   function rename() {
+    if (!cur) return;
     ask({ label: "Rename project", value: cur.name, okText: "Rename", onOk: (name) => api("PATCH", `/api/projects/${encodeURIComponent(cur.id)}`, { name }) });
   }
   async function duplicate() {
     close();
+    if (!cur) return;
     const copy = await api("POST", `/api/projects/${encodeURIComponent(cur.id)}/duplicate`, {});
     if (copy) toast(`Created “${copy.name}”`);
   }
   function remove() {
+    if (!cur) return;
+    const { id } = cur;
     ask({ label: `Delete “${cur.name}” permanently? This cannot be undone.`, okText: "Delete project", danger: true, input: false,
-      onOk: () => api("DELETE", `/api/projects/${encodeURIComponent(cur.id)}`) });
+      onOk: () => api("DELETE", `/api/projects/${encodeURIComponent(id)}`) });
   }
 </script>
 
