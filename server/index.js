@@ -77,7 +77,9 @@ let historyCursor = -1;
 const closedHistories = new Map();
 const CLOSED_HISTORY_LIMIT = 8;
 // It covers what history patches change (applyPatchSide), with keys sorted because loading a project can reorder them.
+/** @param {unknown} v */
 const sortedJson = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
+/** @param {import("./types.js").Doc} doc */
 const historyFingerprint = (doc) => sortedJson([doc.pages, doc.nodes, doc.rootCss, doc.icons ?? null, doc.components ?? {}]);
 /** @type {import("./checkpoint-store.js").Checkpoint[]} snapshots live in git */
 let projectCheckpoints = [];
@@ -100,49 +102,59 @@ const mcpContextStore = new AsyncLocalStorage();
 const sseClients = new Set();
 const editorClients = new Set(); // the SSE streams of editor tabs (not previews), which can measure layers
 const fonts = new FontLibrary(path.join(DATA_DIR, "fonts"));
+/** @type {Promise<void>} */
 let diskQueue = Promise.resolve();
 /** @type {Map<string, import("./types.js").ActivitySession[]>} projectId -> sessions, for projects that aren't open */
 const sessionsCache = new Map();
 
+/** @param {string} id */
 const projectFile = (id) => {
   if (!ID_RE.test(id)) throw new HttpError(400, "Invalid project id");
   return path.join(PROJECTS_DIR, `${id}.json`);
 };
 // Before checkpoints moved to git they were stored here, snapshots included; read once to migrate.
+/** @param {string} id */
 const legacyCheckpointFile = (id) => {
   if (!ID_RE.test(id)) throw new HttpError(400, "Invalid project id");
   return path.join(PROJECTS_DIR, `${id}.checkpoints.json`);
 };
+/** @param {string} id */
 const repoDir = (id) => {
   if (!ID_RE.test(id)) throw new HttpError(400, "Invalid project id");
   return path.join(PROJECTS_DIR, `${id}.git`);
 };
 // Git remote settings and token for a project. Kept outside the repo so they are never pushed.
+/** @param {string} id */
 const remoteFile = (id) => {
   if (!ID_RE.test(id)) throw new HttpError(400, "Invalid project id");
   return path.join(PROJECTS_DIR, `${id}.remote.json`);
 };
 const repos = new Map(); // projectId -> CheckpointRepo (one git job queue per repo)
+/** @param {string} id @returns {CheckpointRepo} */
 function repoOf(id) {
   if (!repos.has(id)) repos.set(id, new CheckpointRepo(repoDir(id), remoteFile(id)));
   return repos.get(id);
 }
+/** @param {string} id */
 const sessionsFile = (id) => {
   if (!ID_RE.test(id)) throw new HttpError(400, "Invalid project id");
   return path.join(PROJECTS_DIR, `${id}.sessions.json`);
 };
 // Append-only edit log: one JSON line per history step ({ id, at, source, tool, target, label, nodeIds }), no patches.
 // It answers "when did this layer change?" across restarts; undo/redo still only use the in-memory timeline.
+/** @param {string} id */
 const historyLogFile = (id) => {
   if (!ID_RE.test(id)) throw new HttpError(400, "Invalid project id");
   return path.join(PROJECTS_DIR, `${id}.history.jsonl`);
 };
+/** @param {string} id @returns {import("./types.js").ProjectMeta} */
 const metaOf = (id) => {
   const m = workspace.projects.find((p) => p.id === id);
   if (!m) throw new HttpError(404, `Project "${id}" not found${didYouMean("project", id, workspace.projects)}`);
   return m;
 };
 
+/** @param {string} file @param {string | Buffer} text */
 async function writeAtomic(file, text) {
   const tmp = `${file}.${process.pid}.${randomBytes(2).toString("hex")}.tmp`;
   await fs.writeFile(tmp, text, "utf8");
@@ -150,8 +162,9 @@ async function writeAtomic(file, text) {
 }
 
 // All disk writes are serialized so files are never written concurrently.
+/** @param {() => Promise<unknown>} job @returns {Promise<void>} */
 function queueDisk(job) {
-  diskQueue = diskQueue.then(job).catch((err) => console.error("[weft] write failed:", err.message));
+  diskQueue = diskQueue.then(job).then(() => {}, (err) => console.error("[weft] write failed:", err.message));
   return diskQueue;
 }
 
@@ -159,7 +172,9 @@ function queueDisk(job) {
 // latest content is written; returning null skips the write. flushWrites() runs before anything reads these
 // files back or switches project, and on shutdown.
 const pendingWrites = new Map(); // key -> { file, getText }
+/** @type {NodeJS.Timeout | null} */
 let flushTimer = null;
+/** @param {string} key @param {string} file @param {() => string | null} getText */
 function scheduleWrite(key, file, getText) {
   pendingWrites.set(key, { file, getText });
   if (PERSIST_THROTTLE_MS <= 0) return flushWrites();
@@ -167,6 +182,7 @@ function scheduleWrite(key, file, getText) {
   return diskQueue;
 }
 const pendingLogLines = new Map(); // projectId -> [jsonLine]
+/** @param {string} id @param {Record<string, unknown>} entry */
 function scheduleLogAppend(id, entry) {
   const line = JSON.stringify(entry);
   pendingLogLines.set(id, [...(pendingLogLines.get(id) || []), line]);
@@ -198,10 +214,12 @@ const saveSessions = (id = state.id, list = projectSessions) =>
   scheduleWrite(`sessions:${id}`, sessionsFile(id), () => JSON.stringify(list));
 
 // A project's sessions: the open project's live list, or the cached / on-disk list of another project.
+/** @param {string} id @returns {Promise<import("./types.js").ActivitySession[]>} */
 async function sessionsOf(id) {
   if (id === state?.id) return projectSessions;
   return storedSessions(id);
 }
+/** @param {string} id @returns {Promise<import("./types.js").ActivitySession[]>} */
 async function storedSessions(id) {
   if (!sessionsCache.has(id)) {
     const list = await readJsonSafe(sessionsFile(id), []);
@@ -210,6 +228,7 @@ async function storedSessions(id) {
   return sessionsCache.get(id);
 }
 
+/** @template T @param {string} file @param {T} fallback @returns {Promise<T>} */
 async function readJsonSafe(file, fallback) {
   try {
     return JSON.parse(await fs.readFile(file, "utf8"));
@@ -225,6 +244,7 @@ function layerCountOf(doc = state) {
   return Math.max(0, Object.keys(doc.nodes).length - doc.pages.length);
 }
 
+/** @param {import("./types.js").Doc} doc */
 function projectSummary(doc) {
   const pages = doc.pages.length;
   const artboards = doc.pages.reduce((a, pid) => a + (doc.nodes[pid]?.children?.length || 0), 0);
@@ -233,6 +253,7 @@ function projectSummary(doc) {
   return { pages, artboards, layers, bg };
 }
 
+/** @param {import("./types.js").Doc} doc */
 function buildPreview(doc) {
   const page = doc.nodes[doc.rootId] || doc.nodes[doc.pages[0]];
   const bg = page?.styles?.backgroundColor || "#eef2f6";
@@ -244,6 +265,7 @@ function buildPreview(doc) {
   const nodes = {};
   const rootIds = [];
   let total = 0;
+  /** @param {string} id @returns {void} */
   const copySub = (id) => {
     const n = doc.nodes[id];
     if (!n) return;
@@ -251,6 +273,7 @@ function buildPreview(doc) {
     total += 1;
     for (const c of n.children) copySub(c);
   };
+  /** @param {string} id @returns {number} */
   const countSub = (id) => 1 + (doc.nodes[id]?.children || []).reduce((a, c) => a + countSub(c), 0);
   for (const id of sorted) {
     if (rootIds.length >= 6) break;
@@ -262,6 +285,7 @@ function buildPreview(doc) {
   return { bg, rootIds, nodes, rootCss: doc.rootCss || emptyRootCss() };
 }
 
+/** @param {string} id */
 async function projectPreview(id) {
   const meta = metaOf(id);
   const key = `${meta.updatedAt}:${meta.bg || ""}`;
@@ -340,7 +364,7 @@ async function loadWorkspace() {
   // Older versions created the startup "Untitled" project without the placeholder flag. Only the workspace's first
   // project can be that one (the New project dialog also suggests "Untitled", so the name alone proves nothing), and
   // only while it is still empty and has never been edited.
-  const first = workspace.projects.reduce((a, p) => (!a || String(p.createdAt) < String(a.createdAt) ? p : a), null);
+  const first = workspace.projects.reduce((/** @type {import("./types.js").ProjectMeta | null} */ a, p) => (!a || String(p.createdAt) < String(a.createdAt) ? p : a), null);
   if (first && !first.placeholder && !workspace.placeholderChecked && first.name === "Untitled" && first.createdAt === first.updatedAt && !first.layers && !first.artboards && first.pages === 1) {
     first.placeholder = true;
   }
@@ -365,6 +389,7 @@ async function loadWorkspace() {
   await createProject("Untitled", { open: true, source: "init", placeholder: true });
 }
 
+/** @param {string} id @returns {Promise<import("./types.js").Doc>} */
 async function readProject(id) {
   const meta = metaOf(id);
   if (state?.id === id) return structuredClone(state);
@@ -407,6 +432,7 @@ function sendHistory() {
 
 // Move checkpoints from the old JSON file (full snapshots) into the project's git repo, oldest first.
 // Safe to re-run after a crash: checkpoints already in the repo are skipped. The old file is kept as *.migrated.
+/** @param {string} id */
 async function migrateLegacyCheckpoints(id) {
   const file = legacyCheckpointFile(id);
   if (!existsSync(file)) return;
@@ -422,6 +448,7 @@ async function migrateLegacyCheckpoints(id) {
 }
 
 // Keep the edit log bounded: on open, rewrite it with only the newest HISTORY_LOG_LIMIT lines.
+/** @param {string} id */
 function trimHistoryLog(id) {
   return queueDisk(async () => {
     let text;
@@ -458,6 +485,7 @@ async function searchHistory({ nodeId, after, before, source, limit } = {}) {
   return { entries: out, count: out.length, limit: max };
 }
 
+/** @param {string} id */
 async function loadProjectExtras(id) {
   trimHistoryLog(id);
   try {
@@ -472,6 +500,7 @@ async function loadProjectExtras(id) {
   sessionsCache.delete(id);
 }
 
+/** @param {string} id @param {string} [source] @returns {Promise<import("./types.js").Doc>} */
 async function openProject(id, source = "api") {
   metaOf(id);
   if (state?.id === id) return state;
@@ -483,7 +512,7 @@ async function openProject(id, source = "api") {
   if (state && historyTimeline.length) {
     closedHistories.delete(state.id);
     closedHistories.set(state.id, { timeline: historyTimeline, cursor: historyCursor, fingerprint: historyFingerprint(state) });
-    while (closedHistories.size > CLOSED_HISTORY_LIMIT) closedHistories.delete(closedHistories.keys().next().value);
+    while (closedHistories.size > CLOSED_HISTORY_LIMIT) closedHistories.delete(/** @type {string} */ (closedHistories.keys().next().value));
   }
   const kept = closedHistories.get(id);
   closedHistories.delete(id);
@@ -510,6 +539,11 @@ async function openProject(id, source = "api") {
   return state;
 }
 
+/**
+ * @param {string} name
+ * @param {{ auto?: boolean, kind?: string, doc?: import("./types.js").Doc, historyId?: string | null }} [opts]
+ * @returns {import("./checkpoint-store.js").Checkpoint}
+ */
 function makeCheckpointEntry(name, { auto = false, kind = auto ? "auto" : "manual", doc = state, historyId = null } = {}) {
   return {
     id: newId(),
@@ -526,6 +560,7 @@ function makeCheckpointEntry(name, { auto = false, kind = auto ? "auto" : "manua
 // Commit a checkpoint to the project's repo in the background. The document is copied now, so later edits
 // don't leak into it; restore waits for the commit (pendingCommits) if it hasn't landed yet.
 const pendingCommits = new Map(); // checkpointId -> Promise<oid>
+/** @param {string} projectId @param {import("./checkpoint-store.js").Checkpoint} cp @param {import("./types.js").Doc} doc */
 function commitCheckpoint(projectId, cp, doc) {
   const job = repoOf(projectId).commit(cp, docSnapshot(doc))
     .then((oid) => {
@@ -541,12 +576,14 @@ function commitCheckpoint(projectId, cp, doc) {
 
 // The startup "Untitled" project exists only so the editor always has something open. It is a placeholder until it is
 // edited or renamed; the first project the user creates replaces it, so it doesn't linger as an empty extra card.
+/** @param {string} keepId @param {string} source */
 async function dropPlaceholders(keepId, source) {
   for (const p of [...workspace.projects]) {
     if (p.placeholder && p.id !== keepId && workspace.projects.length > 1) await deleteProject(p.id, source);
   }
 }
 
+/** @param {unknown} name @param {{ open?: boolean, source?: string, placeholder?: boolean }} [opts] */
 async function createProject(name, { open = true, source = "api", placeholder = false } = {}) {
   const id = newId();
   const doc = emptyProject(id, cleanName(name, "Untitled"));
@@ -567,6 +604,7 @@ async function createProject(name, { open = true, source = "api", placeholder = 
   return { id, name: doc.name };
 }
 
+/** @param {string} id @param {unknown} name @param {string} [source] */
 async function renameProject(id, name, source = "api") {
   const meta = metaOf(id);
   meta.name = cleanName(name, meta.name);
@@ -587,6 +625,7 @@ async function renameProject(id, name, source = "api") {
   return { id, name: meta.name };
 }
 
+/** @param {string} id @param {unknown} [name] */
 async function duplicateProject(id, name) {
   const doc = await readProject(id);
   const copyId = newId();
@@ -608,6 +647,7 @@ async function duplicateProject(id, name) {
 }
 
 // "Main copy", then "Main copy 2", "Main copy 3", … so duplicates stay tell-apart in lists.
+/** @param {string} base */
 function uniqueProjectName(base) {
   const taken = new Set(workspace.projects.map((p) => p.name));
   if (!taken.has(base)) return base;
@@ -616,6 +656,7 @@ function uniqueProjectName(base) {
   return `${base} ${i}`;
 }
 
+/** @param {string} id @param {string} [source] */
 async function deleteProject(id, source = "api") {
   metaOf(id);
   if (workspace.projects.length === 1) throw new HttpError(400, "Cannot delete the only project");
@@ -648,11 +689,13 @@ async function deleteProject(id, source = "api") {
 // ---------------------------------------------------------------------------
 // Live sync, labelled undo history, checkpoints & activity sessions
 // ---------------------------------------------------------------------------
+/** @param {string} event @param {unknown} data */
 function sendEvent(event, data) {
   const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const res of sseClients) res.write(msg);
 }
 // Full document: on connect and when another project opens. Edits send only what changed (broadcastPatch).
+/** @param {string} source */
 const broadcast = (source) => {
   lastSentRootCss = state.rootCss;
   lastSentComponents = state.components;
@@ -661,8 +704,11 @@ const broadcast = (source) => {
 
 // Send browsers the nodes that changed ({ id: node | null } for deleted), the page list, and the root CSS when
 // it changed. A browser applies it only on top of `baseVersion`; one that missed a step reloads the full state.
+/** @type {import("./types.js").RootCss | null} */
 let lastSentRootCss = null;
+/** @type {Record<string, import("./types.js").Component> | null} */
 let lastSentComponents = null;
+/** @param {string} source @param {Iterable<string>} ids @param {number} [baseVersion] */
 function broadcastPatch(source, ids, baseVersion = state.version) {
   const nodes = {};
   for (const id of ids) nodes[id] = state.nodes[id] ?? null;
@@ -692,6 +738,7 @@ function currentStateKey() {
   return `${historyCursor}:${currentHistoryId() || "init"}:${state?.version || 0}`;
 }
 
+/** @param {string} name @param {{ auto?: boolean, kind?: string }} [opts] */
 function createCheckpoint(name, { auto = false, kind = auto ? "auto" : "manual" } = {}) {
   const cp = makeCheckpointEntry(name, { auto, kind, doc: state, historyId: currentHistoryId() });
   projectCheckpoints.push(cp);
@@ -701,6 +748,7 @@ function createCheckpoint(name, { auto = false, kind = auto ? "auto" : "manual" 
   return cp;
 }
 
+/** @param {Doc} beforeState @returns {string | null} */
 function ensureAgentStartCheckpoint(beforeState) {
   const now = Date.now();
   const last = lastMcpWriteAt.get(mcpAgentKey()) || 0;
@@ -736,12 +784,31 @@ function ensureAgentStartCheckpoint(beforeState) {
 // While an edit runs, `state.nodes` is a proxy that copies each node the first time the edit reads or writes it.
 // Afterwards those copies are compared with the live nodes; the ones that differ become the undo patch.
 // ---------------------------------------------------------------------------
+/**
+ * @typedef {import("./types.js").Doc} Doc
+ * @typedef {import("./types.js").Patch} Patch
+ * @typedef {import("./types.js").HistoryEntry} HistoryEntry
+ * Whose steps an agent's undo may take back.
+ * @typedef {(e: HistoryEntry) => boolean} Mine
+ * The document as seen when labelling a step (the live one, or a view of it before the step).
+ * @typedef {{ pages: string[], rootId: string, nodes: Record<string, import("./types.js").Layer | undefined> }} DocView
+ * How an edit is labelled in the undo history and activity feed.
+ * @typedef {{ tool?: string, target?: string, label?: string, nodeIds?: string[], artboard?: string, entryExtra?: Record<string, unknown> }} EditMeta
+ * An edit in progress: the original node map, the proxy that records which nodes it reads or writes, and their copies.
+ * @typedef {{ raw: Record<string, import("./types.js").Layer>, proxy: Record<string, import("./types.js").Layer>,
+ *   touched: Map<string, import("./types.js").Layer | null>, meta: import("./types.js").PatchMeta }} Tracking
+ */
+
+/** @param {Doc} doc @returns {import("./types.js").PatchMeta} */
 const docMeta = (doc) => ({ pages: [...doc.pages], rootCss: structuredClone(doc.rootCss || emptyRootCss()), icons: structuredClone(doc.icons || {}), components: structuredClone(doc.components || {}) });
+/** @param {unknown} a @param {unknown} b */
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 function beginTracking() {
   const raw = state.nodes;
-  const touched = new Map(); // id -> copy of the node before the edit, or null if it didn't exist
+  /** @type {Map<string, import("./types.js").Layer | null>} id -> copy of the node before the edit, or null if it didn't exist */
+  const touched = new Map();
+  /** @param {string | symbol} id */
   const remember = (id) => {
     if (typeof id === "string" && !touched.has(id)) touched.set(id, Object.hasOwn(raw, id) ? structuredClone(raw[id]) : null);
   };
@@ -759,6 +826,7 @@ function beginTracking() {
 }
 
 // Undo an unfinished edit (it threw): put every touched node and the page list back.
+/** @param {Tracking} tr */
 function rollbackTracking(tr) {
   state.nodes = tr.raw; // even if the edit swapped in a new map, the original is intact apart from touched nodes
   for (const [id, prev] of tr.touched) {
@@ -773,13 +841,17 @@ function rollbackTracking(tr) {
 
 // Finish an edit: returns { before, after } with only the nodes that changed ({ id: node | null }) and the
 // page list / root CSS when those changed.
+/** @param {Tracking} tr @returns {Patch} */
 function endTracking(tr) {
   const replaced = state.nodes !== tr.proxy;
   if (!replaced) state.nodes = tr.raw;
-  const before = { nodes: {} }, after = { nodes: {} };
+  /** @type {import("./types.js").PatchSide} */
+  const before = { nodes: {} };
+  /** @type {import("./types.js").PatchSide} */
+  const after = { nodes: {} };
   const ids = replaced ? new Set([...Object.keys(tr.raw), ...Object.keys(state.nodes)]) : tr.touched.keys();
   for (const id of ids) {
-    const prev = tr.touched.has(id) ? tr.touched.get(id) : (Object.hasOwn(tr.raw, id) ? tr.raw[id] : null);
+    const prev = tr.touched.has(id) ? tr.touched.get(id) ?? null : (Object.hasOwn(tr.raw, id) ? tr.raw[id] : null);
     const cur = Object.hasOwn(state.nodes, id) ? state.nodes[id] : null;
     if (!prev && !cur) continue;
     if (prev && cur && sameJson(prev, cur)) continue;
@@ -795,6 +867,7 @@ function endTracking(tr) {
 }
 
 // A read-only view of the document as it was before `patch`, for labels (which layer, which artboard).
+/** @param {Patch} patch */
 function beforeView(patch) {
   const nodes = new Proxy({}, {
     get: (_t, k) => (typeof k !== "string" ? undefined : Object.hasOwn(patch.before.nodes, k) ? patch.before.nodes[k] || undefined : state.nodes[k]),
@@ -803,6 +876,7 @@ function beforeView(patch) {
 }
 
 // Apply one side of a history patch to the live document.
+/** @param {import("./types.js").PatchSide} side */
 function applyPatchSide(side) {
   for (const [id, n] of Object.entries(side.nodes)) {
     if (n) state.nodes[id] = structuredClone(n);
@@ -817,6 +891,7 @@ function applyPatchSide(side) {
   if (!state.pages.includes(state.rootId)) state.rootId = state.pages[0];
 }
 
+/** @param {string[]} nodeIds @param {DocView} [doc] @param {DocView | null} [prevDoc] @returns {string | null} */
 function artboardNameForNodes(nodeIds, doc = state, prevDoc = null) {
   for (const id of nodeIds) {
     const src = doc.nodes[id] ? doc : (prevDoc?.nodes[id] ? prevDoc : null);
@@ -834,6 +909,7 @@ function artboardNameForNodes(nodeIds, doc = state, prevDoc = null) {
   return activePage?.name || "Page 1";
 }
 
+/** @param {string[]} nodeIds @param {DocView} before @param {DocView} after @param {EditMeta | null} meta */
 function targetSummary(nodeIds, before, after, meta) {
   if (meta?.target) return meta.target;
   const store = mcpContextStore.getStore();
@@ -856,6 +932,7 @@ function targetSummary(nodeIds, before, after, meta) {
   return cleanName(page?.name, "Canvas").slice(0, 36);
 }
 
+/** @param {{ histSource: string, tool: string, artboard: string | null, checkpointId: string | null, at: string }} step */
 function recordSessionActivity({ histSource, tool, artboard, checkpointId, at }) {
   const nowMs = Date.parse(at);
   const store = mcpContextStore.getStore();
@@ -948,6 +1025,7 @@ function sendActivity() {
 let batchDepth = 0;
 let batchStartCheckpointId = null;
 
+/** @template T @param {string} source @param {(s: Doc) => T} fn @param {EditMeta | null} [meta] @returns {T} */
 function mutate(source, fn, meta = null) {
   if (batchDepth) return fn(state);
   const histSource = source === "mcp" ? "mcp" : "you";
@@ -964,6 +1042,7 @@ function mutate(source, fn, meta = null) {
   return result;
 }
 
+/** @template T @param {string} source @param {() => T} fn @param {EditMeta | null} [meta] @returns {T} */
 function batch(source, fn, meta = null) {
   if (batchDepth) return fn();
   const histSource = source === "mcp" ? "mcp" : "you";
@@ -985,12 +1064,14 @@ function batch(source, fn, meta = null) {
   return result;
 }
 
+/** @param {string} id @returns {string | null} */
 function safePageOf(id) {
   let n = state?.nodes?.[id];
   while (n?.parentId && state.nodes[n.parentId]) n = state.nodes[n.parentId];
   return n && isPage(n.id) ? n.id : null;
 }
 
+/** @param {number} stepNum */
 function syncCommentsWithState(stepNum) {
   const list = state?.comments;
   if (!list?.length) return false;
@@ -1010,6 +1091,7 @@ function syncCommentsWithState(stepNum) {
   return changed;
 }
 
+/** @param {string} source @param {Patch} patch @param {EditMeta | null} [meta] @param {string | null} [startCpId] */
 function commit(source, patch, meta = null, startCpId = null) {
   if (historyCursor < historyTimeline.length - 1) {
     historyTimeline.length = historyCursor + 1;
@@ -1025,6 +1107,7 @@ function commit(source, patch, meta = null, startCpId = null) {
   const target = targetSummary(nodeIds, before, state, meta);
   const label = meta?.label || `${tool} · ${target}`;
   const at = new Date().toISOString();
+  /** @type {HistoryEntry} */
   const entry = {
     id: newId(),
     patch,
@@ -1056,8 +1139,11 @@ function commit(source, patch, meta = null, startCpId = null) {
 
 // Walk the live document to history position `target` (-1 = before the first entry), one patch at a time.
 // Returns the ids of every node the move touched.
+/** @param {number} target @returns {Set<string>} */
 function moveHistoryCursor(target) {
+  /** @type {Set<string>} */
   const touched = new Set();
+  /** @param {import("./types.js").PatchSide} side */
   const apply = (side) => {
     for (const id of Object.keys(side.nodes)) touched.add(id);
     applyPatchSide(side);
@@ -1074,6 +1160,7 @@ function moveHistoryCursor(target) {
   return touched;
 }
 
+/** @param {string} source @param {Iterable<string>} touched */
 function afterHistoryMove(source, touched) {
   const commentsChanged = syncCommentsWithState(Math.max(1, historyCursor + 1));
   persist();
@@ -1082,6 +1169,7 @@ function afterHistoryMove(source, touched) {
   if (commentsChanged) sendEvent("comments", { comments: state.comments });
 }
 
+/** @param {string} source @param {"undo" | "redo"} direction */
 function stepHistory(source, direction) {
   if (direction === "undo") {
     if (historyCursor < 0) return false;
@@ -1100,9 +1188,11 @@ function stepHistory(source, direction) {
 // step; when someone edited after it, only that step's own changes are reverted, field by field, and whatever others
 // changed since is kept and reported (selective-revert.js). includeUserEdits / includeOtherAgentsEdits still let an
 // agent move someone else's step at the top of the history when the user asks for that.
+/** @param {"undo" | "redo"} direction @param {{ includeUserEdits?: boolean, includeOtherAgentsEdits?: boolean }} [opts] */
 function agentHistoryStep(direction, { includeUserEdits = false, includeOtherAgentsEdits = false } = {}) {
   const me = mcpContextStore.getStore()?.agent?.id || null;
   // Steps recorded before agents were told apart (no agentId) count as this agent's.
+  /** @param {HistoryEntry} e */
   const mine = (e) => e.source === "mcp" && (!e.agentId || !me || e.agentId === me);
   const key = direction === "undo" ? "undone" : "redone";
   const top = historyTimeline[direction === "undo" ? historyCursor : historyCursor + 1];
@@ -1117,6 +1207,7 @@ function agentHistoryStep(direction, { includeUserEdits = false, includeOtherAge
 
 // After an agent's undo / redo, its cursor shows that, on the layers the step touched, instead of still showing the
 // edit before it. When none of those layers exist any more (an undone creation), the cursor goes away.
+/** @param {Record<string, any>} res @param {"undo" | "redo"} direction */
 function pointCursorAt(res, direction) {
   if (!res?.[direction === "undo" ? "undone" : "redone"]) return;
   const entry = historyTimeline.find((e) => e.label === res.step?.label && e.at === res.step?.at);
@@ -1129,11 +1220,13 @@ function pointCursorAt(res, direction) {
   }
 }
 
+/** @param {HistoryEntry} e @param {Mine} mine */
 const stepInfo = (e, mine) => {
   const by = e.source !== "mcp" ? "user" : mine(e) ? "agent" : "another agent";
   return { label: e.label, by, ...(by === "another agent" ? { agent: e.agentName } : {}), at: e.at };
 };
 
+/** @param {Mine} mine @returns {Record<string, any>} */
 function agentUndo(mine) {
   let idx = -1;
   for (let i = historyCursor; i >= 0; i--) {
@@ -1151,6 +1244,7 @@ function agentUndo(mine) {
   return { undone: true, mode: "selective", step: stepInfo(e, mine), ...res.report };
 }
 
+/** @param {Mine} mine @returns {Record<string, any>} */
 function agentRedo(mine) {
   const next = historyTimeline[historyCursor + 1];
   if (next && mine(next)) {
@@ -1174,6 +1268,10 @@ function agentRedo(mine) {
 }
 
 // Revert history entries' own changes as one new step. Throws (and records nothing) when nothing could be reverted.
+/**
+ * @param {HistoryEntry[]} entries
+ * @param {{ source: string, tool: string, target: string, kind: string, mine?: Mine }} opts
+ */
 function selectiveRevert(entries, { source, tool, target, kind, mine = () => true }) {
   const label = `${tool} · ${target}`;
   /** @type {ReturnType<typeof revertPatches>} set by mutate(), which runs its callback before returning */
@@ -1198,6 +1296,7 @@ function selectiveRevert(entries, { source, tool, target, kind, mine = () => tru
 }
 
 // Who changed each skipped layer after the reverted steps (for the agent and the dashboard to act on).
+/** @param {import("./selective-revert.js").Skipped[]} skipped @param {HistoryEntry[]} entries @param {Mine} mine */
 function annotateSkipped(skipped, entries, mine) {
   const from = Math.min(...entries.map((e) => historyTimeline.indexOf(e)).filter((i) => i >= 0));
   return skipped.map((sk) => {
@@ -1210,11 +1309,13 @@ function annotateSkipped(skipped, entries, mine) {
     return { layer: sk.name, id: sk.id, fields: sk.fields, ...(by.size ? { editedBy: [...by] } : {}) };
   });
 }
+/** @param {{ skipped: import("./selective-revert.js").Skipped[] }} out @param {HistoryEntry[]} entries @param {Mine} mine */
 function describeSkipped(out, entries, mine) {
   const ann = annotateSkipped(out.skipped, entries, mine);
   return ann.length ? ` (${ann.slice(0, 3).map((k) => `${k.layer}${k.editedBy ? ` by ${k.editedBy.join(", ")}` : ""}`).join("; ")})` : "";
 }
 
+/** @param {string} source @param {number} targetIndex */
 function jumpHistory(source, targetIndex) {
   if (!Number.isInteger(targetIndex) || targetIndex < -1 || targetIndex >= historyTimeline.length) {
     throw new HttpError(400, "Invalid history index");
@@ -1225,6 +1326,7 @@ function jumpHistory(source, targetIndex) {
   return { cursor: historyCursor, moved };
 }
 
+/** @param {string} source */
 function undoLastAgentRun(source) {
   let lastMcp = -1;
   for (let i = historyCursor; i >= 0; i--) {
@@ -1239,6 +1341,7 @@ function undoLastAgentRun(source) {
   return { ok: true, undone: res.moved, cursor: res.cursor };
 }
 
+/** @param {string} id @param {string} [source] */
 async function restoreCheckpointById(id, source = "api") {
   const cp = projectCheckpoints.find((c) => c.id === id);
   if (!cp) throw new HttpError(404, `Checkpoint "${id}" not found${didYouMean("checkpoint", id, projectCheckpoints)}`);
