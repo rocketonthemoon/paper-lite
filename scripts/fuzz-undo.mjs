@@ -28,14 +28,21 @@ for (const SEED of SEEDS) {
 }
 process.exit(failed ? 1 : 0);
 
+/** @param {string} B @param {number} seedIn */
 async function run(B, seedIn) {
 let seed = seedIn;
 const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+/** @template T @param {T[]} a @returns {T} */
 const pick = (a) => a[Math.floor(rnd() * a.length)];
+/** @type {string[]} */
 const log = []; // every call, so a failure can show what led to it (VERBOSE)
-const call = async (client, name, args = {}) => { log.push(`${client} ${name} ${JSON.stringify(args)}`); const r = await fetch(`${B}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "x-weft-client": client }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) }); if (r.status >= 500) throw new Error(`server error ${r.status} on ${name}`); const t = await r.text(); const l = t.split(/\r?\n/).find((x) => x.startsWith("data: ")); const b = JSON.parse(l.slice(6)); const tx = b.result.content[0].text; if (b.result.isError) return { ERR: tx }; try { return JSON.parse(tx); } catch { return tx; } };
-const rest = (m, u, body) => (log.push(`user ${m} ${u} ${JSON.stringify(body || {})}`), fetch)(B + u, { method: m, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) }).then(async (r) => { if (r.status >= 500) throw new Error(`server error ${r.status} on ${m} ${u}`); return { status: r.status, body: await r.json().catch(() => null) }; });
+/** @param {string} client @param {string} name @param {Record<string, any>} [args] @returns {Promise<any>} */
+const call = async (client, name, args = {}) => { log.push(`${client} ${name} ${JSON.stringify(args)}`); const r = await fetch(`${B}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "x-weft-client": client }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) }); if (r.status >= 500) throw new Error(`server error ${r.status} on ${name}`); const t = await r.text(); const l = t.split(/\r?\n/).find((x) => x.startsWith("data: ")) ?? ""; const b = JSON.parse(l.slice(6)); const tx = b.result.content[0].text; if (b.result.isError) return { ERR: tx }; try { return JSON.parse(tx); } catch { return tx; } };
+/** @param {string} m @param {string} u @param {Record<string, unknown>} [body] */
+const rest = (m, u, body) => (log.push(`user ${m} ${u} ${JSON.stringify(body || {})}`), fetch)(B + u, { method: m, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) }).then(async (r) => { if (r.status >= 500) throw new Error(`server error ${r.status} on ${m} ${u}`); return { status: r.status, body: /** @type {any} */ (await r.json().catch(() => null)) }; });
+/** @returns {Promise<any>} */
 const st = async () => (await fetch(B + "/api/state")).json();
+/** @param {any} s @param {string} ctx */
 function check(s, ctx) {
   const errs = [];
   for (const pid of s.pages) if (!s.nodes[pid]) errs.push(`page ${pid} missing`);
@@ -59,8 +66,11 @@ function check(s, ctx) {
 }
 const ab = await call("A", "create_artboard", { name: "Fuzz", width: 800, height: 800 });
 const actors = ["A", "B", "user"];
-let ok = true, stats = {};
+let ok = true;
+/** @type {Record<string, number>} */
+const stats = {};
 for (let i = 0; i < N && ok; i++) {
+  /** @type {{ pages: string[], rootId: string, nodes: Record<string, any>, components: Record<string, unknown> }} */
   const s = await st();
   // Sorted by name: ids are random, and numeric-looking ones change object key order, which would make seeds differ.
   const layers = Object.values(s.nodes).filter((n) => !s.pages.includes(n.id) && !s.pages.includes(n.parentId) && s.nodes[n.parentId])
@@ -119,8 +129,8 @@ for (let i = 0; i < N && ok; i++) {
   ok = check(await st(), `${i} ${who} ${op} ${JSON.stringify(r).slice(0, process.env.VERBOSE ? 2000 : 200)}`);
 }
 // session reverts at the end
-const act = await (await fetch(B + "/api/activity")).json();
-for (const sess of act.sessions.filter((x) => x.source === "mcp")) {
+const act = /** @type {any} */ (await (await fetch(B + "/api/activity")).json());
+for (const sess of act.sessions.filter((/** @type {any} */ x) => x.source === "mcp")) {
   const r = await rest("POST", `/api/activity/${sess.id}/revert`, {});
   stats[`revert-session:${r.status}`] = (stats[`revert-session:${r.status}`] || 0) + 1;
   ok = check(await st(), `session revert ${sess.agentName}`) && ok;

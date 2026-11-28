@@ -9,23 +9,35 @@ import { HttpError, newId } from "./model.js";
  * fs.rename that retries briefly on Windows' transient lock errors (antivirus or the search indexer holding the
  * file for a moment), as graceful-fs does. Other errors, and errors that persist, are thrown.
  */
+/** @param {string} from @param {string} to @param {number} [attempts] */
 export async function renameWithRetry(from, to, attempts = 8) {
   for (let i = 1; ; i++) {
     try {
       return await fs.rename(from, to);
     } catch (err) {
-      if (i >= attempts || !["EPERM", "EBUSY", "EACCES"].includes(err.code)) throw err;
+      if (i >= attempts || !["EPERM", "EBUSY", "EACCES"].includes(/** @type {NodeJS.ErrnoException} */ (err).code ?? "")) throw err;
       await new Promise((r) => setTimeout(r, 15 * i));
     }
   }
 }
 
 const MAX_BYTES = 8 * 1024 * 1024;
+/**
+ * A font in the library: a Google Fonts family, or an uploaded file.
+ * @typedef {{ id: string, family: string, source: "google" | "upload", axes?: string, builtin?: boolean,
+ *   weight?: number, style?: string, weightRange?: number[], file?: string, format?: string, originalName?: string,
+ *   bytes?: number }} Font
+ * @typedef {Record<string, Buffer>} FontTables
+ */
+
+/** @type {Record<string, string>} */
 const FORMATS = { woff2: "woff2", woff: "woff", ttf: "truetype", otf: "opentype" };
+/** @type {Font[]} */
 const BUILTIN = [
   { id: "builtin-geist", family: "Geist", source: "google", axes: "wght@300..800", builtin: true },
   { id: "builtin-geist-mono", family: "Geist Mono", source: "google", axes: "wght@400..700", builtin: true },
 ];
+/** @type {[string, number][]} */
 const WEIGHT_WORDS = [
   ["extralight", 200], ["ultralight", 200], ["semibold", 600], ["demibold", 600], ["extrabold", 800], ["ultrabold", 800],
   ["hairline", 100], ["thin", 100], ["light", 300], ["regular", 400], ["normal", 400], ["book", 400], ["medium", 500],
@@ -33,6 +45,7 @@ const WEIGHT_WORDS = [
 ];
 const FAMILY_RE = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$/;
 
+/** @param {Buffer} buf */
 function sniffFormat(buf) {
   if (buf.length < 4) return null;
   const sig = buf.subarray(0, 4).toString("latin1");
@@ -53,7 +66,9 @@ const WOFF2_TAGS = ["cmap", "head", "hhea", "hmtx", "maxp", "name", "OS/2", "pos
   "hsty", "just", "lcar", "mort", "morx", "opbd", "prop", "trak", "Zapf", "Silf", "Glat", "Gloc", "Feat", "Sill"];
 const WANTED = new Set(["name", "OS/2", "fvar"]);
 
+/** @param {Buffer} buf @returns {FontTables} */
 function sfntTables(buf) {
+  /** @type {FontTables} */
   const tables = {};
   const n = buf.readUInt16BE(4);
   for (let i = 0; i < n; i++) {
@@ -64,7 +79,9 @@ function sfntTables(buf) {
   return tables;
 }
 
+/** @param {Buffer} buf @returns {FontTables} */
 function woffTables(buf) {
+  /** @type {FontTables} */
   const tables = {};
   const n = buf.readUInt16BE(12);
   for (let i = 0; i < n; i++) {
@@ -78,6 +95,7 @@ function woffTables(buf) {
   return tables;
 }
 
+/** @param {Buffer} buf @returns {FontTables} */
 function woff2Tables(buf) {
   if (buf.readUInt32BE(4) === 0x74746366) throw new Error("WOFF2 collections are not supported");
   const n = buf.readUInt16BE(12);
@@ -93,6 +111,7 @@ function woff2Tables(buf) {
     }
     throw new Error("bad UIntBase128");
   };
+  /** @type {{ tag: string, length: number }[]} */
   const dir = [];
   for (let i = 0; i < n; i++) {
     if (p >= buf.length) throw new Error("EOF");
@@ -105,6 +124,7 @@ function woff2Tables(buf) {
     dir.push({ tag, length: transformed ? base128() : orig });
   }
   const data = zlib.brotliDecompressSync(buf.subarray(p, p + compressed), { maxOutputLength: 32 * 1024 * 1024 });
+  /** @type {FontTables} */
   const tables = {};
   let off = 0;
   for (const t of dir) {
@@ -114,6 +134,7 @@ function woff2Tables(buf) {
   return tables;
 }
 
+/** @param {Buffer} name @param {number[]} ids @returns {string | null} */
 function nameString(name, ids) {
   const count = name.readUInt16BE(2), strings = name.readUInt16BE(4);
   for (const id of ids) {
@@ -144,6 +165,8 @@ function nameString(name, ids) {
   return null;
 }
 
+/** @typedef {{ family?: string | null, weight?: number | null, style?: string, weightRange?: number[] | null }} FontMeta */
+/** @param {Buffer} buf @param {string} format @returns {FontMeta | null} */
 export function readFontMeta(buf, format) {
   try {
     const t = format === "woff2" ? woff2Tables(buf) : format === "woff" ? woffTables(buf) : sfntTables(buf);
@@ -152,6 +175,7 @@ export function readFontMeta(buf, format) {
     const sub = nameString(t.name, [17, 2]) || "";
     let weight = t["OS/2"] && t["OS/2"].length >= 6 ? t["OS/2"].readUInt16BE(4) : null;
     const italic = (t["OS/2"] && t["OS/2"].length >= 64 && (t["OS/2"].readUInt16BE(62) & 0x0201) !== 0) || /italic|oblique/i.test(sub);
+    /** @type {number[] | null} */
     let weightRange = null;
     if (t.fvar && t.fvar.length >= 16) {
       const axesOff = t.fvar.readUInt16BE(4), axes = t.fvar.readUInt16BE(8), size = t.fvar.readUInt16BE(10);
@@ -173,6 +197,7 @@ export function readFontMeta(buf, format) {
 }
 
 /** "Inter-SemiBoldItalic.woff2" → { family: "Inter", weight: 600, style: "italic" } */
+/** @param {unknown} fileName */
 export function parseFontFileName(fileName) {
   const base = path.basename(String(fileName || "font")).replace(/\.[^.]+$/, "").replace(/\[[^\]]*\]/g, "");
   const parts = base.split(/[-_ ]+/).filter(Boolean);
@@ -192,11 +217,15 @@ export function parseFontFileName(fileName) {
 }
 
 export class FontLibrary {
+  /** @param {string} dir */
   constructor(dir) {
     this.dir = dir;
     this.filesDir = path.join(dir, "files");
     this.indexFile = path.join(dir, "fonts.json");
+    /** @type {Font[]} */
     this.fonts = [];
+    /** @type {Promise<void> | undefined} */
+    this.saving = undefined;
   }
 
   async load() {
@@ -228,10 +257,12 @@ export class FontLibrary {
   }
 
   /** CSS font-family value with a sensible fallback stack for a library family. */
+  /** @param {string} family */
   stack(family) {
     return `'${family}', ${/mono|code/i.test(family) ? "ui-monospace, monospace" : "system-ui, sans-serif"}`;
   }
 
+  /** @param {{ fileName?: string, data: Buffer | string, family?: string, weight?: number | string, style?: string }} upload */
   async addUpload({ fileName, data, family, weight, style }) {
     const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data || ""), "base64");
     if (!buf.length) throw new HttpError(400, "Font file is empty");
@@ -239,7 +270,7 @@ export class FontLibrary {
     const format = sniffFormat(buf);
     if (!format) throw new HttpError(400, "Not a font file (expected woff2, woff, ttf or otf)");
     // Prefer what the font file says about itself; fall back to the file name.
-    const meta = readFontMeta(buf, format) || {};
+    const meta = readFontMeta(buf, format) || /** @type {FontMeta} */ ({});
     const guess = parseFontFileName(fileName);
     const fam = String(family || meta.family || guess.family).trim().replace(/\s+/g, " ");
     if (!FAMILY_RE.test(fam)) throw new HttpError(400, `Invalid family name "${fam}"`);
@@ -251,7 +282,8 @@ export class FontLibrary {
     const id = existing?.id || newId();
     const file = `${id}.${format}`;
     await fs.writeFile(path.join(this.filesDir, file), buf);
-    if (existing && existing.file !== file) await fs.rm(path.join(this.filesDir, existing.file), { force: true });
+    if (existing?.file && existing.file !== file) await fs.rm(path.join(this.filesDir, existing.file), { force: true });
+    /** @type {Font} */
     const entry = { id, family: fam, weight: w, style: st, ...(range ? { weightRange: range } : {}), source: "upload", file, format,
       originalName: path.basename(String(fileName || file)), bytes: buf.length };
     this.fonts = existing ? this.fonts.map((f) => (f.id === id ? entry : f)) : [...this.fonts, entry];
@@ -259,6 +291,7 @@ export class FontLibrary {
     return entry;
   }
 
+  /** @param {string} filePath @param {{ family?: string, weight?: number | string, style?: string }} [opts] */
   async addFromPath(filePath, opts = {}) {
     const ext = path.extname(filePath).slice(1).toLowerCase();
     if (!FORMATS[ext]) throw new HttpError(400, "Path must point to a .woff2, .woff, .ttf or .otf file");
@@ -268,6 +301,7 @@ export class FontLibrary {
     return this.addUpload({ ...opts, fileName: path.basename(filePath), data: await fs.readFile(filePath) });
   }
 
+  /** @param {{ family?: string, axes?: string }} font */
   async addGoogle({ family, axes }) {
     const fam = String(family || "").trim().replace(/\s+/g, " ");
     if (!/^[A-Za-z0-9][A-Za-z0-9 ]{0,59}$/.test(fam)) throw new HttpError(400, `Invalid Google Fonts family "${fam}"`);
@@ -276,12 +310,14 @@ export class FontLibrary {
     if (this.list().some((f) => f.source === "google" && f.family.toLowerCase() === fam.toLowerCase())) {
       throw new HttpError(409, `${fam} is already in the library`);
     }
+    /** @type {Font} */
     const entry = { id: newId(), family: fam, source: "google", axes: ax || undefined };
     this.fonts.push(entry);
     await this.save();
     return entry;
   }
 
+  /** @param {string} id */
   async remove(id) {
     const f = this.fonts.find((x) => x.id === id);
     if (!f) throw new HttpError(BUILTIN.some((b) => b.id === id) ? 400 : 404, BUILTIN.some((b) => b.id === id) ? "Built-in fonts cannot be removed" : "Font not found");
@@ -291,18 +327,21 @@ export class FontLibrary {
     return f;
   }
 
+  /** @param {string} name */
   fileFor(name) {
     const f = this.fonts.find((x) => x.file === name);
-    return f ? { path: path.join(this.filesDir, f.file), format: f.format } : null;
+    return f?.file ? { path: path.join(this.filesDir, f.file), format: f.format } : null;
   }
 
+  /** @param {Iterable<string> | null | undefined} families */
   uploadedFor(families) {
     const want = families ? new Set([...families].map((f) => f.toLowerCase())) : null;
-    return this.fonts.filter((f) => f.source === "upload" && (!want || want.has(f.family.toLowerCase())))
-      .map((f) => ({ file: f.file, path: path.join(this.filesDir, f.file) }));
+    return this.fonts.filter((f) => f.source === "upload" && f.file && (!want || want.has(f.family.toLowerCase())))
+      .map((f) => ({ file: /** @type {string} */ (f.file), path: path.join(this.filesDir, /** @type {string} */ (f.file)) }));
   }
 
   /** Stylesheet for the given families (all when omitted). baseUrl makes file URLs absolute; filesBase overrides the font files directory. */
+  /** @param {{ families?: Iterable<string>, baseUrl?: string, filesBase?: string }} [opts] */
   css({ families, baseUrl = "", filesBase } = {}) {
     const want = families ? new Set([...families].map((f) => f.toLowerCase())) : null;
     const fonts = this.list().filter((f) => !want || want.has(f.family.toLowerCase()));
@@ -312,12 +351,13 @@ export class FontLibrary {
       return `@import url("https://fonts.googleapis.com/css2?family=${q}&display=swap");`;
     });
     const faces = fonts.filter((f) => f.source === "upload").map((f) =>
-      `@font-face {\n  font-family: '${f.family}';\n  src: url("${filesDir}/${f.file}") format("${FORMATS[f.format] || f.format}");\n  font-weight: ${f.weightRange ? f.weightRange.join(" ") : f.weight};\n  font-style: ${f.style};\n  font-display: swap;\n}`);
+      `@font-face {\n  font-family: '${f.family}';\n  src: url("${filesDir}/${f.file}") format("${FORMATS[f.format ?? ""] || f.format}");\n  font-weight: ${f.weightRange ? f.weightRange.join(" ") : f.weight};\n  font-style: ${f.style};\n  font-display: swap;\n}`);
     return [...imports, ...faces].join("\n");
   }
 }
 
 /** Family names referenced by font-family values, e.g. "'Inter', system-ui" → ["Inter", "system-ui"]. */
+/** @param {unknown} fontFamily @returns {string[]} */
 export function familiesIn(fontFamily) {
   return String(fontFamily || "").split(",").map((f) => f.trim().replace(/^['"]|['"]$/g, "")).filter(Boolean);
 }

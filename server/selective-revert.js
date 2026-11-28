@@ -7,35 +7,54 @@
 // merged as values; they are rebuilt from each node's parentId at the end, keeping the step's original order where
 // it can, so moves, creations and deletions stay consistent.
 
+/**
+ * @typedef {import("./types.js").Layer} Layer
+ * @typedef {import("./types.js").Doc} Doc
+ * @typedef {import("./types.js").Patch} Patch
+ * @typedef {import("./types.js").PatchMeta} Meta
+ * @typedef {{ id: string, name: string, fields: string[] }} Skipped
+ */
+
+/** @param {unknown} a @param {unknown} b */
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const OBJECT_FIELDS = new Set(["styles", "attrs"]);
 const SKIP_FIELDS = new Set(["id", "children"]);
 // A layer's component link is one unit: reverting only some of these would leave it half-linked.
 const LINK_FIELDS = ["componentId", "componentKey", "componentRootId", "componentOverrides"];
+/** @param {Layer | null | undefined} n */
 const linkOf = (n) => Object.fromEntries(LINK_FIELDS.map((k) => [k, n?.[k]]));
 
 /**
- * @param {object} doc      the live document ({ nodes, pages, rootId, rootCss, icons, components }); mutated in place
- * @param {Array<{ before: object, after: object }>} patches  oldest first
- * @returns {{ reverted: string[], skipped: Array<{ id: string, name: string, fields: string[] }>, metaSkipped: string[] }}
+ * @param {Doc} doc  the live document; mutated in place
+ * @param {Patch[]} patches  oldest first
+ * @returns {{ reverted: string[], skipped: Skipped[], metaSkipped: string[] }}
  */
 export function revertPatches(doc, patches) {
+  /** @type {Set<string>} */
   const reverted = new Set();
-  const skipped = new Map(); // id -> { id, name, fields:Set }
+  /** @type {Map<string, { id: string, name: string, fields: Set<string> }>} */
+  const skipped = new Map();
+  /** @type {Set<string>} */
   const metaSkipped = new Set();
+  /** @param {string} id @param {string} name @param {string} field */
   const skip = (id, name, field) => {
-    if (!skipped.has(id)) skipped.set(id, { id, name, fields: new Set() });
-    skipped.get(id).fields.add(field);
+    let entry = skipped.get(id);
+    if (!entry) skipped.set(id, (entry = { id, name, fields: new Set() }));
+    entry.fields.add(field);
   };
 
   for (const patch of [...patches].reverse()) {
     const { before, after } = patch;
-    const parents = new Set(); // parents whose child lists need rebuilding
-    const beforeOrder = new Map(); // parentId -> children order before the step
-    const restore = []; // [id, node] deleted by the step, to bring back
+    /** @type {Set<string>} parents whose child lists need rebuilding */
+    const parents = new Set();
+    /** @type {Map<string, string[]>} parentId -> children order before the step */
+    const beforeOrder = new Map();
+    /** @type {[string, Layer][]} layers deleted by the step, to bring back */
+    const restore = [];
 
     // Layers the step created that must stay: someone edited them since or put their own layers inside. Whatever
     // the step created inside those stays too, so a kept layer doesn't lose its contents.
+    /** @type {Set<string>} */
     const keptCreated = new Set();
     for (const [id, b] of Object.entries(before.nodes)) {
       const a = after.nodes[id], cur = doc.nodes[id];
@@ -51,9 +70,10 @@ export function revertPatches(doc, patches) {
       for (let p = doc.nodes[id]?.parentId; p && before.nodes[p] === null && after.nodes[p]; p = doc.nodes[p]?.parentId) {
         if (keptCreated.has(p)) break;
         keptCreated.add(p);
-        skip(p, doc.nodes[p].name, "keeps a layer that was edited since");
+        skip(p, doc.nodes[p]?.name ?? p, "keeps a layer that was edited since");
       }
     }
+    /** @param {string} id */
     const insideKept = (id) => {
       for (let p = doc.nodes[id]?.parentId; p; p = doc.nodes[p]?.parentId) if (keptCreated.has(p)) return true;
       return false;
@@ -123,6 +143,7 @@ export function revertPatches(doc, patches) {
     let pending = restore;
     for (let progress = true; pending.length && progress;) {
       progress = false;
+      /** @type {[string, Layer][]} */
       const next = [];
       for (const [id, node] of pending) {
         const parentOk = !node.parentId || doc.nodes[node.parentId] || doc.pages.includes(id);
@@ -142,6 +163,7 @@ export function revertPatches(doc, patches) {
     // Rebuild the child lists of every parent involved from parentId, in the step's original order.
     // Only layers in this step can be missing from a child list (everything else was consistent before), so index
     // those by parent once instead of scanning the whole document for every parent.
+    /** @type {Map<string, string[]>} */
     const byParent = new Map();
     for (const id of Object.keys(before.nodes)) {
       const pid = doc.nodes[id]?.parentId;
@@ -168,13 +190,19 @@ export function revertPatches(doc, patches) {
   };
 }
 
+/** @param {Doc} doc @param {string} id @param {Layer | null} b @param {Layer | null} a */
 function isPageNode(doc, id, b, a) {
   return doc.pages.includes(id) || (b && !b.parentId) || (a && !a.parentId);
 }
 
+/**
+ * @param {Doc} doc @param {string} pid @param {string[] | undefined} beforeList @param {string[] | undefined} afterList
+ * @param {string[]} candidates
+ */
 function rebuildChildren(doc, pid, beforeList, afterList, candidates) {
   const parent = doc.nodes[pid];
   if (!parent) return;
+  /** @param {string} c */
   const belongs = (c) => doc.nodes[c] && doc.nodes[c].parentId === pid;
   // When nobody reordered since the step, start from the order before it; otherwise keep today's order.
   const base = beforeList && same(parent.children, afterList) ? beforeList : parent.children;
@@ -196,6 +224,7 @@ function rebuildChildren(doc, pid, beforeList, afterList, candidates) {
   parent.children = list;
 }
 
+/** @param {Doc} doc @param {Meta} b @param {Meta} a @param {Set<string>} metaSkipped @param {Set<string>} reverted */
 function revertMeta(doc, b, a, metaSkipped, reverted) {
   // Pages: like child lists, keep the ones that still exist; restored pages go back to their old position.
   if (!same(b.pages, a.pages)) {
@@ -207,7 +236,11 @@ function revertMeta(doc, b, a, metaSkipped, reverted) {
     doc.pages = list;
   }
   // Root CSS variables one by one; rules as a whole.
-  const bc = b.rootCss || {}, ac = a.rootCss || {}, cc = doc.rootCss;
+  /** @type {Partial<import("./types.js").RootCss>} */
+  const bc = b.rootCss || {};
+  /** @type {Partial<import("./types.js").RootCss>} */
+  const ac = a.rootCss || {};
+  const cc = doc.rootCss;
   cc.vars ||= {};
   for (const v of new Set([...Object.keys(bc.vars || {}), ...Object.keys(ac.vars || {})])) {
     if (same(bc.vars?.[v], ac.vars?.[v])) continue;
@@ -219,7 +252,7 @@ function revertMeta(doc, b, a, metaSkipped, reverted) {
     if (same(cc.rules, ac.rules)) { cc.rules = structuredClone(bc.rules || []); reverted.add("rootCss:rules"); } else metaSkipped.add("root CSS rules");
   }
   // Icons and components one by one.
-  for (const key of ["icons", "components"]) {
+  for (const key of /** @type {const} */ (["icons", "components"])) {
     const bo = b[key] || {}, ao = a[key] || {};
     doc[key] ||= {};
     for (const k of new Set([...Object.keys(bo), ...Object.keys(ao)])) {

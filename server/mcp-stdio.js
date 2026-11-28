@@ -13,13 +13,14 @@ const remote = new StreamableHTTPClientTransport(url, {
   requestInit: { headers: { "x-weft-client": clientId } },
 });
 
-local.onmessage = (msg) => remote.send(msg).catch((err) => {
-  if (msg.id !== undefined) {
+/** @typedef {import("@modelcontextprotocol/sdk/types.js").JSONRPCMessage} JSONRPCMessage */
+local.onmessage = (/** @type {JSONRPCMessage} */ msg) => remote.send(msg).catch((/** @type {Error} */ err) => {
+  if ("id" in msg && msg.id !== undefined) {
     local.send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: `weft unreachable at ${url}: ${err.message}` } });
   }
 });
-remote.onmessage = (msg) => local.send(msg);
-remote.onerror = (err) => process.stderr.write(`[weft stdio] ${err.message}\n`);
+remote.onmessage = (/** @type {JSONRPCMessage} */ msg) => local.send(msg);
+remote.onerror = (/** @type {Error} */ err) => process.stderr.write(`[weft stdio] ${err.message}\n`);
 local.onclose = () => { remote.close(); process.exit(0); };
 
 await remote.start();

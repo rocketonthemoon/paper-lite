@@ -8,14 +8,14 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.join(ROOT, "shared/css-properties.js");
-const CANDIDATES = [
+const CANDIDATES = /** @type {string[]} */ ([
   process.env.CHROME_PATH,
   "C:/Program Files/Google/Chrome/Application/chrome.exe",
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
   "/usr/local/bin/chrome-headless-shell", "/usr/bin/chromium-headless-shell",
   "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser",
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-].filter((p) => p && fs.existsSync(p));
+].filter((p) => p && fs.existsSync(p)));
 
 // Runs in the page: collect the camelCase property names a CSSStyleDeclaration exposes, and print them as JSON.
 const PAGE = `<script>

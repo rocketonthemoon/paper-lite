@@ -37,6 +37,9 @@ jobs:
       - name: Run syntax, CSS/DOM & ESLint checks
         run: npm run lint
 
+      - name: Type-check (TypeScript strict, checkJs)
+        run: npm run typecheck
+
       - name: Ensure headless Chromium/Chrome is available
         run: |
           if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then

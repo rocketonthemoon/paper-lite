@@ -7,7 +7,11 @@ export const GENERIC_FONT_FAMILIES = new Set([
   "inherit", "initial", "unset", "revert",
 ]);
 
+/** @typedef {{ r: number, g: number, b: number, a: number }} Rgba */
+
+/** @param {unknown} fontFamilyCss @returns {string[]} */
 export function extractCustomFontFamilies(fontFamilyCss) {
+  /** @type {string[]} */
   const out = [];
   for (const raw of String(fontFamilyCss || "").split(",")) {
     const clean = raw.trim().replace(/^['"]|['"]$/g, "").trim();
@@ -18,6 +22,7 @@ export function extractCustomFontFamilies(fontFamilyCss) {
   return out;
 }
 
+/** @param {unknown} css @returns {Rgba | null} */
 export function parseRgbaColor(css) {
   const m = /^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/i.exec(String(css || "").trim());
   if (!m) return null;
@@ -29,6 +34,7 @@ export function parseRgbaColor(css) {
   };
 }
 
+/** @param {Rgba} fg @param {Rgba} bg @returns {Rgba} */
 export function blendColor(fg, bg) {
   const a = fg.a ?? 1;
   if (a >= 0.999) return { r: fg.r, g: fg.g, b: fg.b, a: 1 };
@@ -41,7 +47,9 @@ export function blendColor(fg, bg) {
   };
 }
 
+/** @param {{ r: number, g: number, b: number }} color */
 export function relativeLuminance({ r, g, b }) {
+  /** @param {number} c */
   const chan = (c) => {
     const v = c / 255;
     return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
@@ -49,6 +57,7 @@ export function relativeLuminance({ r, g, b }) {
   return 0.2126 * chan(r) + 0.7152 * chan(g) + 0.0722 * chan(b);
 }
 
+/** @param {string | Rgba} fgCss @param {string | Rgba} bgCss */
 export function contrastRatio(fgCss, bgCss) {
   const fg = typeof fgCss === "string" ? parseRgbaColor(fgCss) : fgCss;
   const bg = typeof bgCss === "string" ? parseRgbaColor(bgCss) : bgCss;
@@ -61,15 +70,17 @@ export function contrastRatio(fgCss, bgCss) {
   return Number(((lighter + 0.05) / (darker + 0.05)).toFixed(2));
 }
 
+/** @param {string | number} fontSizePx @param {string | number} fontWeight */
 export function isLargeText(fontSizePx, fontWeight) {
-  const size = parseFloat(fontSizePx) || 0;
-  const weight = parseFloat(fontWeight) || 400;
+  const size = parseFloat(String(fontSizePx)) || 0;
+  const weight = parseFloat(String(fontWeight)) || 400;
   return size >= 24 || (size >= 18.66 && weight >= 700);
 }
 
 /**
  * Browser-side evaluation script for auditing a rendered artboard inside headless Chrome.
  */
+/** @param {{ artboardId: string, width: number, checkContrast?: boolean, checkTapTargets?: boolean }} opts */
 export function buildDomAuditScript({ artboardId, width, checkContrast = false, checkTapTargets }) {
   const tapEnabled = checkTapTargets === undefined ? width <= 480 : Boolean(checkTapTargets);
   return `(() => {
