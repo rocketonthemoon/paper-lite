@@ -1,15 +1,12 @@
-<script>
+<script lang="ts">
   // A project's thumbnail. The editor's loadThumb() fetches the project's preview and draws it into .dash-thumb-world;
   // it runs again only when the project changed since it was drawn. Clicking it opens the project.
-  import { weft } from "../../lib/bridge.svelte.js";
-  /** @typedef {import("../../editor/state.js").ProjectRow} ProjectRow */
-  let { p, compact = false } = $props();
-  /** @param {HTMLElement} el @param {ProjectRow} project */
-  function draw(el, project) {
-    /** @type {string | null} */
-    let key = null;
-    /** @param {ProjectRow} pr */
-    const run = (pr) => {
+  import type { ProjectRow } from "../../editor/state.ts";
+  import { weft } from "../../lib/bridge.svelte.ts";
+  let { p, compact = false }: { p: ProjectRow, compact?: boolean } = $props();
+  function draw(el: HTMLElement, project: ProjectRow) {
+    let key: string | null = null;
+    const run = (pr: ProjectRow) => {
       const k = `${pr.id}:${pr.updatedAt}:${pr.bg || ""}:${pr.artboards}`;
       if (k === key) return;
       key = k;

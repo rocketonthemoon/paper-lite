@@ -39,7 +39,7 @@ Items are ordered by value / effort.
 BUG FOUND WHILE DESIGNING
 - [ ] create_artboard ignores the current page right after create_page: new
       artboards land on the previous page unless pageId is passed. Default
-      should be state.rootId at call time (mcp-tools.js create_artboard).
+      should be state.rootId at call time (mcp-tools.ts create_artboard).
 
 
 1. LABELLED UNDO HISTORY  ("History" tab in the right panel)
@@ -47,7 +47,7 @@ BUG FOUND WHILE DESIGNING
 Today: undoStack holds bare snapshots (server.js commit()). `source` is passed
 to commit() but dropped, so nothing can show who did what.
 - [ ] Store entries as { snapshot, source, tool, label, nodeIds, layerCount, at }.
-      source = "you" | "mcp" (MCP writes come through mcp-tools.js; browser writes
+      source = "you" | "mcp" (MCP writes come through mcp-tools.ts; browser writes
       come through who(req) / x-client-id).
 - [ ] Derive a label per mutation: MCP tool name + target layer name,
       e.g. "write_html · Inspector", "set_text_content · 3 layers".

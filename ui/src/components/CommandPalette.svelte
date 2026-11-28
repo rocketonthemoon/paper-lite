@@ -1,4 +1,4 @@
-<script>
+<script lang="ts">
   // Command palette (Ctrl/Cmd+K): search, highlight matches, arrows / Tab / Enter. The entries come from the editor engine
   // (weft.cmdkEntries()) because they depend on the editor's state; each has { group, label, dim, kbd, isKbd,
   // icon (trusted SVG markup), pinNum, mcp, isAgentReply, search, run }. Opening is driven by the editor's openCmdk(),
@@ -6,18 +6,15 @@
   // The DOM updates synchronously (flushSync) on open and on input, as it did before the move to Svelte: code that
   // types into the palette and clicks the first result in the same step sees the filtered list.
   import { flushSync, tick } from "svelte";
-  import { weft } from "../lib/bridge.svelte.js";
+  import { weft } from "../lib/bridge.svelte.ts";
 
-  /** @typedef {ReturnType<typeof weft["cmdkEntries"]>[number]} CmdkEntry */
+  type CmdkEntry = ReturnType<typeof weft["cmdkEntries"]>[number];
 
   let query = $state("");
   let idx = $state(0);
-  /** @type {CmdkEntry[]} */
-  let entries = $state.raw([]);
-  /** @type {HTMLInputElement | undefined} */
-  let input;
-  /** @type {HTMLDivElement | undefined} */
-  let list;
+  let entries: CmdkEntry[] = $state.raw([]);
+  let input: HTMLInputElement | undefined;
+  let list: HTMLDivElement | undefined;
 
   weft.events.addEventListener("cmdk-open", () => {
     query = "";
@@ -43,8 +40,7 @@
   });
 
   // Split text into plain and matched parts for <mark>; Svelte escapes both.
-  /** @param {string | undefined} str */
-  function parts(str) {
+  function parts(str: string | undefined) {
     const raw = String(str ?? "");
     if (!terms.length) return [{ text: raw }];
     const pat = new RegExp(terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "gi");
@@ -60,8 +56,7 @@
     return out;
   }
 
-  /** @param {CmdkEntry} it */
-  function run(it) {
+  function run(it: CmdkEntry) {
     weft.closeCmdk();
     it.run();
   }
@@ -72,8 +67,7 @@
     flushSync();
   }
 
-  /** @param {KeyboardEvent} e */
-  function onKeydown(e) {
+  function onKeydown(e: KeyboardEvent) {
     e.stopPropagation();
     if (e.key === "Escape") { e.preventDefault(); weft.closeCmdk(); return; }
     if (!items.length) { if (e.key === "Tab") e.preventDefault(); return; }
@@ -81,8 +75,7 @@
     if (e.key === "ArrowUp") { e.preventDefault(); idx = (active - 1 + items.length) % items.length; return; }
     if (e.key === "Tab") {
       e.preventDefault();
-      /** @type {number[]} */
-      const starts = [];
+      const starts: number[] = [];
       items.forEach((it, i) => { if (!starts.length || items[starts[starts.length - 1]].group !== it.group) starts.push(i); });
       const g = Math.max(0, starts.findIndex((s) => items[s].group === items[active].group));
       idx = starts[(g + (e.shiftKey ? -1 : 1) + starts.length) % starts.length];
@@ -92,7 +85,7 @@
   }
 </script>
 
-{#snippet highlighted(/** @type {string | undefined} */ text)}{#each parts(text) as p, i (i)}{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}{/snippet}
+{#snippet highlighted(text: string | undefined)}{#each parts(text) as p, i (i)}{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}{/snippet}
 
 <div class="cmdk-box">
   <div class="cmdk-head">

@@ -1,19 +1,14 @@
-<script>
+<script lang="ts">
   // Right panel → History: checkpoints, the project's git remote, and the labelled undo history.
   // Markup and class names match the panel's CSS in ui/index.html.
-  import { live, api, toast, clock, stamp, fullStamp } from "../lib/bridge.svelte.js";
+  import type { Checkpoint, HistorySummary, RemoteStatus } from "../../../server/types.ts";
+  import { live, api, toast, clock, stamp, fullStamp } from "../lib/bridge.svelte.ts";
   import Bookmark from "./Bookmark.svelte";
   import GitIcon from "./GitIcon.svelte";
 
-  /**
-   * @typedef {import("../../../server/types.js").Checkpoint} Checkpoint
-   * @typedef {import("../../../server/types.js").HistorySummary} HistorySummary
-   * @typedef {import("../../../server/types.js").RemoteStatus} RemoteStatus
-   */
 
   const hist = $derived(live.history);
-  /** @type {RemoteStatus} */
-  const remote = $derived(hist.remote || { connected: false });
+  const remote: RemoteStatus = $derived(hist.remote || { connected: false });
 
   // ---- checkpoints
   let naming = $state(false);
@@ -21,10 +16,8 @@
   let showAll = $state(false);
   const checkpoints = $derived([...(hist.checkpoints || [])].sort((a, b) => String(b.at).localeCompare(String(a.at))));
   const shownCheckpoints = $derived(showAll ? checkpoints : checkpoints.slice(0, 3));
-  /** @param {Checkpoint} c */
-  const cpMeta = (c) => `${c.auto ? (c.kind === "agent-start" ? "Auto · agent run" : "Auto") : "Saved"} · ${stamp(c.at)}`;
-  /** @param {Checkpoint} c */
-  const cpTitle = (c) => `${c.name}${c.layerCount != null ? ` · ${c.layerCount} layers` : ""} · ${fullStamp(c.at)}`;
+  const cpMeta = (c: Checkpoint) => `${c.auto ? (c.kind === "agent-start" ? "Auto · agent run" : "Auto") : "Saved"} · ${stamp(c.at)}`;
+  const cpTitle = (c: Checkpoint) => `${c.name}${c.layerCount != null ? ` · ${c.layerCount} layers` : ""} · ${fullStamp(c.at)}`;
 
   function startNaming() {
     cpName = `Checkpoint ${clock(new Date().toISOString())}`;
@@ -36,34 +29,27 @@
     const cp = await api("POST", "/api/checkpoints", { name });
     if (cp) toast(`Saved checkpoint “${cp.name}”`);
   }
-  /** @param {Checkpoint} c */
-  async function restore(c) {
+  async function restore(c: Checkpoint) {
     const res = await api("POST", `/api/checkpoints/${encodeURIComponent(c.id)}/restore`);
     if (res) toast(`Restored “${c.name || "checkpoint"}”`, { action: "Undo", onAction: () => api("POST", "/api/undo") });
   }
-  /** @param {KeyboardEvent} e */
-  function nameKeys(e) {
+  function nameKeys(e: KeyboardEvent) {
     if (e.key === "Enter") { e.preventDefault(); saveCheckpoint(); }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); naming = false; }
   }
   // Focus and select the checkpoint name when the field appears.
-  /** @param {HTMLInputElement} el */
-  const focusSelect = (el) => { el.focus(); el.select(); };
-  /** @param {HTMLInputElement} el */
-  const focus = (el) => { el.focus(); };
+  const focusSelect = (el: HTMLInputElement) => { el.focus(); el.select(); };
+  const focus = (el: HTMLInputElement) => { el.focus(); };
 
   // ---- git remote
   let gitEditing = $state(false);
-  /** @type {string | null} */
-  let gitBusy = $state(null);
+  let gitBusy: string | null = $state(null);
   let draft = $state({ url: "", token: "", username: "", autoPush: false });
-  /** @param {string | null | undefined} iso */
-  const whenShort = (iso) => {
+  const whenShort = (iso: string | null | undefined) => {
     if (!iso) return "never";
     return stamp(iso);
   };
-  /** @param {string} url */
-  const repoLabel = (url) => { try { const u = new URL(url); return `${u.host}${u.pathname.replace(/\.git$/, "")}`; } catch { return url; } };
+  const repoLabel = (url: string) => { try { const u = new URL(url); return `${u.host}${u.pathname.replace(/\.git$/, "")}`; } catch { return url; } };
 
   function editRemote() {
     draft = {
@@ -89,8 +75,7 @@
     const res = await api("DELETE", "/api/git/remote");
     if (res) { gitEditing = false; live.history = { ...hist, remote: res }; toast("Git remote disconnected"); }
   }
-  /** @param {"push" | "pull"} kind */
-  async function gitAction(kind) {
+  async function gitAction(kind: "push" | "pull") {
     gitBusy = kind;
     const res = await api("POST", `/api/git/${kind}`);
     gitBusy = null;
@@ -99,9 +84,8 @@
     else if (res.mode === "up-to-date" || res.mode === "empty-remote") toast(res.mode === "empty-remote" ? "The remote has no checkpoints yet" : "Already up to date");
     else toast(res.added?.length ? `Pulled ${res.added.length} checkpoint${res.added.length === 1 ? "" : "s"}; restore one to apply it` : "Pulled from the remote", { ms: 3500 });
   }
-  /** @param {KeyboardEvent} e */
-  function gitKeys(e) {
-    if (/** @type {HTMLElement} */ (e.target).tagName !== "INPUT") return;
+  function gitKeys(e: KeyboardEvent) {
+    if ((e.target as HTMLElement).tagName !== "INPUT") return;
     if (e.key === "Enter") { e.preventDefault(); saveRemote(); }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); gitEditing = false; }
   }
@@ -111,8 +95,7 @@
   let filterOpen = $state(false);
   const entries = $derived(hist.entries || []);
   const marksByEntry = $derived.by(() => {
-    /** @type {Map<string, Checkpoint[]>} */
-    const m = new Map();
+    const m: Map<string, Checkpoint[]> = new Map();
     for (const c of checkpoints) if (c.historyId) {
       const list = m.get(c.historyId) || [];
       list.push(c);
@@ -123,10 +106,8 @@
   // Newest first, filtered by who made the change.
   const rows = $derived(entries.map((e, i) => ({ e, i })).reverse()
     .filter(({ e }) => filter === "all" || (filter === "agent" ? e.source === "mcp" : e.source !== "mcp")));
-  /** @param {number} i */
-  const stepState = (i) => (i > hist.cursor ? "undone" : i === hist.cursor ? "cur" : "");
-  /** @param {HistorySummary} e @param {number} i */
-  const stepMeta = (e, i) => {
+  const stepState = (i: number) => (i > hist.cursor ? "undone" : i === hist.cursor ? "cur" : "");
+  const stepMeta = (e: HistorySummary, i: number) => {
     const s = stepState(i);
     if (s === "undone") return "Undone · Ctrl+Shift+Z to redo";
     // Who made it: "You", or the agent's name, so steps from two agents working at once can be told apart.
@@ -136,8 +117,7 @@
   };
   const canUndoAgent = $derived(entries.some((e, i) => i <= hist.cursor && e.source === "mcp"));
 
-  /** @param {number} i */
-  function jump(i) { if (i !== hist.cursor) api("POST", "/api/history/jump", { index: i }); }
+  function jump(i: number) { if (i !== hist.cursor) api("POST", "/api/history/jump", { index: i }); }
   async function undoAgentRun() {
     const res = await api("POST", "/api/history/undo-agent-run");
     if (res?.ok) toast(`Undid the last agent run (${res.undone} ${res.undone === 1 ? "step" : "steps"})`, { action: "Redo", onAction: () => api("POST", "/api/history/jump", { index: res.cursor + res.undone }) });

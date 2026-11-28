@@ -1,11 +1,10 @@
-<script>
+<script lang="ts">
   // A right-panel section with a title row that opens and closes it, like Figma's properties panel. `info` is help
   // text shown as the title's tooltip rather than as text in the panel. The open state is
   // remembered per section (localStorage). Collapsed content stays in the page (hidden), because the editor engine
   // and its fields look controls up by id / data-* at any time.
-  /** @type {{ key: string, title: string, meta?: string, info?: string, open?: boolean, collapsible?: boolean, id?: string,
-   *   actions?: import("svelte").Snippet, children: import("svelte").Snippet }} */
-  let { key, title, meta = "", info = "", open: initial = true, collapsible = true, id = undefined, actions, children } = $props();
+  let { key, title, meta = "", info = "", open: initial = true, collapsible = true, id = undefined, actions, children }: { key: string, title: string, meta?: string, info?: string, open?: boolean, collapsible?: boolean, id?: string,
+  actions?: import("svelte").Snippet, children: import("svelte").Snippet } = $props();
 
   // A section's key and collapsibility are fixed for its lifetime (the inspector re-creates panels per selection),
   // so reading them once is intended.

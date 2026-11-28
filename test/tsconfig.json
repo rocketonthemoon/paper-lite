@@ -1,0 +1,10 @@
+// Type-checks the tests (part of npm run typecheck). Strict like the rest, except that untyped parameters and
+// variables in test code are allowed to be `any` for now: response bodies and browser (CDP) results are dynamic JSON.
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "noImplicitAny": false
+  },
+  "include": ["./**/*.ts"],
+  "exclude": ["graft/**"]
+}

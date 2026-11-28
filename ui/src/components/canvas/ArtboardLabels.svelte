@@ -1,15 +1,13 @@
-<script>
+<script lang="ts">
   // Artboard name + size labels above each screen. Positions are measured by the editor engine (src/editor). Pressing a
-  // label selects the artboard (or pans), double-click renames it, and interact.js drags it (src/editor/drag.js).
+  // label selects the artboard (or pans), double-click renames it, and interact.js drags it (src/editor/drag.ts).
   // Viewport preset toggles let a single artboard preview @media breakpoints cleanly at 390 / 834 / 1440px.
   import { flushSync } from "svelte";
-  import { weft } from "../../lib/bridge.svelte.js";
+  import { weft } from "../../lib/bridge.svelte.ts";
 
-  /** @type {import("../../editor/render.js").Overlay["labels"]} */
-  let labels = $state.raw([]);
+  let labels: import("../../editor/render.ts").Overlay["labels"] = $state.raw([]);
   weft.events.addEventListener("overlay", () => { labels = weft.overlay.labels; flushSync(); });
-  /** @type {[number, string][]} */
-  const presets = [[390, "Mobile preview (390px)"], [834, "Tablet preview (834px)"], [1440, "Desktop preview (1440px)"]];
+  const presets: [number, string][] = [[390, "Mobile preview (390px)"], [834, "Tablet preview (834px)"], [1440, "Desktop preview (1440px)"]];
 </script>
 
 {#each labels as l (l.id)}

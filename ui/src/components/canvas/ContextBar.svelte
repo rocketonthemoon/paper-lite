@@ -1,8 +1,8 @@
-<script>
+<script lang="ts">
   // Quick actions above the selection. The editor engine (src/editor) shows, hides and places the bar (#ctx-bar);
   // this renders what is in it for the selected layer and runs its buttons (weft.ctxAction).
   import { flushSync } from "svelte";
-  import { weft } from "../../lib/bridge.svelte.js";
+  import { weft } from "../../lib/bridge.svelte.ts";
 
   let c = $state.raw({ name: "", preview: false, canFlex: true, isFlex: false });
   weft.events.addEventListener("overlay", () => { if (weft.overlay.ctx) { c = weft.overlay.ctx; flushSync(); } });

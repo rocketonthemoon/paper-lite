@@ -1,11 +1,10 @@
-<script>
+<script lang="ts">
   // Right panel → Comments: this page's threads, open or resolved. Rows come from the editor engine (src/editor)
   // (weft.commentRows()); the pins and thread popover on the canvas are comments/*.svelte.
   import { flushSync } from "svelte";
-  import { weft, api } from "../lib/bridge.svelte.js";
+  import { weft, api } from "../lib/bridge.svelte.ts";
 
-  /** @type {ReturnType<typeof weft["commentRows"]>} */
-  let rows = $state.raw([]);
+  let rows: ReturnType<typeof weft["commentRows"]> = $state.raw([]);
   let filter = $state("open");
   let showResolvedPins = $state(weft.showResolvedPins);
   // Update the DOM right away, like the old panels did, so editor code reading it afterwards sees the new rows.
@@ -15,8 +14,7 @@
   const resolvedRows = $derived(rows.filter((r) => r.status === "resolved"));
   const shown = $derived(filter === "resolved" ? resolvedRows : openRows);
 
-  /** @param {MouseEvent} e */
-  function restoreOrphan(e) {
+  function restoreOrphan(e: MouseEvent) {
     e.stopPropagation();
     api("POST", "/api/undo");
   }

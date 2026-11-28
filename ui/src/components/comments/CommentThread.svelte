@@ -1,19 +1,18 @@
-<script>
+<script lang="ts">
   // The comment thread popover on the canvas: a new comment's composer, or an existing thread with its replies.
   // Which thread is open, and where the popover sits, is decided by the editor engine (src/editor); this renders it and keeps
   // what you are typing (and the More menu) while replies arrive over SSE.
   import { flushSync } from "svelte";
-  import { weft, api } from "../../lib/bridge.svelte.js";
+  import { weft, api } from "../../lib/bridge.svelte.ts";
 
-  let t = $state.raw(/** @type {ReturnType<typeof import("../../lib/bridge.svelte.js").weft["commentThread"]>} */ (null));
+  let t = $state.raw(((null) as ReturnType<typeof import("../../lib/bridge.svelte.ts").weft["commentThread"]>));
   weft.events.addEventListener("comment-thread", () => { t = weft.commentThread(); flushSync(); });
 
   // Per-thread composer state; reset when another thread (or a new draft) opens.
   let text = $state("");
   let agentsCanSee = $state(true);
   let moreOpen = $state(false);
-  /** @type {string | null} */
-  let lastKey = null;
+  let lastKey: string | null = null;
   $effect.pre(() => {
     const key = t?.key ?? null;
     if (key === lastKey) return;
@@ -23,8 +22,7 @@
     moreOpen = false;
   });
 
-  /** @type {HTMLTextAreaElement | undefined} */
-  let input = $state();
+  let input: HTMLTextAreaElement | undefined = $state();
   const id = () => encodeURIComponent(t?.id ?? "");
 
   async function send() {
@@ -32,8 +30,7 @@
     if (!body) return;
     if (await weft.submitComment(body, agentsCanSee)) { text = ""; if (input) input.value = ""; }
   }
-  /** @param {string} name @param {string} [extra] */
-  async function act(name, extra) {
+  async function act(name: string, extra?: string) {
     moreOpen = false;
     if (name === "close") return weft.closeCommentThread();
     if (name === "resolve") { await api("PATCH", `/api/comments/${id()}`, { status: "resolved" }); return weft.closeCommentThread(); }
@@ -42,15 +39,13 @@
     if (name === "jump-step") return api("POST", "/api/history/jump", { id: extra });
     if (name === "undo-step") return api("POST", "/api/undo");
   }
-  /** @param {KeyboardEvent} e */
-  function keys(e) {
+  function keys(e: KeyboardEvent) {
     e.stopPropagation();
     if (e.key === "Escape") { e.preventDefault(); weft.closeCommentThread(); }
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
   }
-  /** @param {MouseEvent} e */
-  function outside(e) {
-    if (moreOpen && !/** @type {HTMLElement} */ (e.target).closest(".ct-more-wrap")) moreOpen = false;
+  function outside(e: MouseEvent) {
+    if (moreOpen && !(e.target as HTMLElement).closest(".ct-more-wrap")) moreOpen = false;
   }
 </script>
 

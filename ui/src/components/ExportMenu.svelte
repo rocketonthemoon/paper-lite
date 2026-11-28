@@ -1,19 +1,18 @@
-<script>
+<script lang="ts">
   // Export menu (#export-menu): copy the selection or page as HTML/CSS or JSX, or download the project as a ZIP.
   // The editor engine (src/editor) opens and closes it; this reads the scope summary when it opens and runs the actions.
   import { flushSync } from "svelte";
-  import { weft } from "../lib/bridge.svelte.js";
+  import { weft } from "../lib/bridge.svelte.ts";
 
-  /** @typedef {{ k: string, val: string[], comma: string, len: number }} PreviewPart */
+  type PreviewPart = { k: string, val: string[], comma: string, len: number };
 
-  let m = $state.raw(/** @type {ReturnType<typeof import("../lib/bridge.svelte.js").weft["exportMenu"]>} */ (null));
+  let m = $state.raw(((null) as ReturnType<typeof import("../lib/bridge.svelte.ts").weft["exportMenu"]>));
   let zipFmt = $state("html");
   weft.events.addEventListener("export-menu", () => { m = weft.exportMenu(); flushSync(); });
 
   const NUM = /^-?\d+(?:\.\d+)?$/;
   // The selection's first styles as a JSX-ish preview, wrapped at ~44 characters. Each part: [kind, text].
-  /** @param {{ tag: string, styles?: Record<string, unknown> }} node */
-  function preview(node) {
+  function preview(node: { tag: string, styles?: Record<string, unknown> }) {
     const entries = Object.entries(node.styles || {}).slice(0, 6);
     const parts = entries.map(([k, v], i) => {
       const s = String(v ?? "").trim();
@@ -22,10 +21,8 @@
       const comma = i < entries.length - 1 ? "," : "";
       return { k, val, comma, len: `${k}: ${val[1]}${comma}`.length };
     });
-    /** @type {PreviewPart[][]} */
-    const lines = [];
-    /** @type {PreviewPart[]} */
-    let line = [];
+    const lines: PreviewPart[][] = [];
+    let line: PreviewPart[] = [];
     let len = 0;
     for (const p of parts) {
       if (line.length && len + 1 + p.len > 44) { lines.push(line); line = [p]; len = p.len; }
@@ -36,8 +33,7 @@
   }
   const lines = $derived(m?.sel ? preview(m.sel.node) : []);
 
-  /** @param {string} act */
-  function run(act) {
+  function run(act: string) {
     weft.closeExportMenu();
     weft.exportAction(act, zipFmt);
   }

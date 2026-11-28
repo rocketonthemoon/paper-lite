@@ -1,11 +1,10 @@
-<script>
+<script lang="ts">
   // Numbered comment pins over the canvas. Positions are measured by the editor engine (src/editor) (it owns the canvas DOM and
   // the view transform) and handed over through weft.commentPins() whenever the canvas, view or comments change.
   import { flushSync } from "svelte";
-  import { weft } from "../../lib/bridge.svelte.js";
+  import { weft } from "../../lib/bridge.svelte.ts";
 
-  /** @type {ReturnType<typeof weft["commentPins"]>} */
-  let pins = $state.raw([]);
+  let pins: ReturnType<typeof weft["commentPins"]> = $state.raw([]);
   weft.events.addEventListener("comment-pins", () => { pins = weft.commentPins(); flushSync(); });
 </script>
 

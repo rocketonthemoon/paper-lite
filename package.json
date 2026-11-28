@@ -5,22 +5,22 @@
   "license": "Apache-2.0",
   "description": "weft — self-hosted HTML/CSS design canvas with a live MCP server",
   "type": "module",
-  "main": "server/index.js",
+  "main": "server/index.ts",
   "scripts": {
-    "start": "node server/index.js",
-    "prestart": "node scripts/ensure-ui-build.mjs",
-    "build": "vite build --config ui/vite.config.js",
-    "dev:ui": "vite --config ui/vite.config.js",
-    "lint": "node test/lint.mjs",
-    "typecheck": "tsc -p . && npm run typecheck:ui",
-    "typecheck:ui": "svelte-check --tsconfig ui/tsconfig.json --threshold error",
-    "gen:css-properties": "node scripts/gen-css-properties.mjs",
-    "fuzz:undo": "node scripts/fuzz-undo.mjs",
+    "start": "node server/index.ts",
+    "prestart": "node scripts/ensure-ui-build.ts",
+    "build": "vite build --config ui/vite.config.ts",
+    "dev:ui": "vite --config ui/vite.config.ts",
+    "lint": "node test/lint.ts",
+    "typecheck": "tsc -p . && tsc -p test && npm run typecheck:ui",
+    "typecheck:ui": "svelte-check --tsconfig ui/tsconfig.json --threshold error --output human",
+    "gen:css-properties": "node scripts/gen-css-properties.ts",
+    "fuzz:undo": "node scripts/fuzz-undo.ts",
     "pretest": "npm run build",
-    "test": "node --test --test-force-exit test/*.test.js"
+    "test": "node --test --test-force-exit test/*.test.ts"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.18"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
