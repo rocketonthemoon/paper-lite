@@ -37,7 +37,7 @@ jobs:
       - name: Run syntax, CSS/DOM & ESLint checks
         run: npm run lint
 
-      - name: Type-check server, shared and scripts (TypeScript checkJs)
+      - name: Type-check (TypeScript checkJs; strict for files in tsconfig.strict.json)
         run: npm run typecheck
 
       - name: Ensure headless Chromium/Chrome is available

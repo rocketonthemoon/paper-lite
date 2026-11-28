@@ -1,0 +1,7 @@
+{
+  // Files that pass TypeScript's strict mode. Add a file here once it does; the rest are checked by tsconfig.json.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "strict": true },
+  "include": [],
+  "files": ["server/types.js", "server/selective-revert.js", "server/model.js", "shared/root-css.js"]
+}

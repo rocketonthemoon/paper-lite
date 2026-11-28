@@ -12,7 +12,7 @@
     "build": "vite build --config ui/vite.config.js",
     "dev:ui": "vite --config ui/vite.config.js",
     "lint": "node test/lint.mjs",
-    "typecheck": "tsc -p .",
+    "typecheck": "tsc -p . && tsc -p tsconfig.strict.json",
     "gen:css-properties": "node scripts/gen-css-properties.mjs",
     "fuzz:undo": "node scripts/fuzz-undo.mjs",
     "pretest": "npm run build",

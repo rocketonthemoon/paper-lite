@@ -61,6 +61,7 @@ export function expandIconAsset(iconAsset, instanceSpec = {}) {
     expanded.classes = cleanClassList(instanceSpec.classes);
   }
   if (instanceSpec.attrs && Object.keys(instanceSpec.attrs).length) {
+    /** @type {Record<string, unknown>} */
     const overrideAttrs = {};
     for (const [k, v] of Object.entries(instanceSpec.attrs)) {
       if (k === "name") continue;

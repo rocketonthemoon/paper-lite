@@ -1,0 +1,85 @@
+// Shared JSDoc types for the canvas document. This module has no runtime code; files use the types with
+// `/** @typedef {import("./types.js").Layer} Layer */` and are type-checked by `npm run typecheck`.
+
+/**
+ * A style or attribute map as stored on a layer: camelCase keys, string values.
+ * @typedef {Record<string, string>} StyleMap
+ */
+
+/**
+ * Which instance fields were edited away from the component (so a component update keeps them).
+ * @typedef {{ text?: true, tag?: true, name?: true, classes?: true, styles?: string[], attrs?: string[] }} ComponentOverrides
+ */
+
+/**
+ * A layer (node) in a project. Pages and artboards are layers too: a page has `parentId: null`.
+ * @typedef {{
+ *   id: string,
+ *   name: string,
+ *   tag: string,
+ *   parentId: string | null,
+ *   children: string[],
+ *   text: string,
+ *   styles: StyleMap,
+ *   attrs: StyleMap,
+ *   classes?: string[],
+ *   slot?: string,
+ *   componentId?: string,
+ *   componentKey?: string,
+ *   componentRootId?: string,
+ *   componentOverrides?: ComponentOverrides,
+ *   [field: string]: any,
+ * }} Layer
+ */
+
+/**
+ * One root CSS rule: a selector (".card", ".card:hover", ":root" inside @media, …), optional @media and its styles.
+ * @typedef {{ selector: string, media?: string, styles: Record<string, string> }} RootCssRule
+ */
+
+/** @typedef {{ vars: Record<string, string>, rules: RootCssRule[] }} RootCss */
+
+/**
+ * A component's stored tree: like a layer, but nested and keyed instead of by id.
+ * @typedef {{ key: string, slot?: string, tag: string, name: string, text: string, styles: StyleMap, attrs: StyleMap,
+ *   classes?: string[], children: ComponentTree[] }} ComponentTree
+ */
+
+/** @typedef {{ id: string, name: string, tree: ComponentTree }} Component */
+
+/** @typedef {{ name: string, viewBox?: string, attrs: StyleMap, styles?: StyleMap, children: any[] }} Icon */
+
+/**
+ * @typedef {{ id: string, author: string, text: string, at: string,
+ *   linkedStep?: { historyId: string, label: string, nodeIds: string[], step?: number } }} CommentMessage
+ */
+
+/**
+ * @typedef {{ id: string, nodeId: string, pageId?: string, layerName?: string, status: string, agentsCanSee: boolean,
+ *   messages: CommentMessage[], readAt?: string, resolvedAt?: string, createdAt: string }} Comment
+ */
+
+/**
+ * A project document.
+ * @typedef {{
+ *   version: number,
+ *   id: string,
+ *   name: string,
+ *   pages: string[],
+ *   rootId: string,
+ *   nodes: Record<string, Layer>,
+ *   rootCss: RootCss,
+ *   icons: Record<string, Icon>,
+ *   components: Record<string, Component>,
+ *   comments: Comment[],
+ * }} Doc
+ */
+
+/**
+ * One side of a history step: only the layers it touched (null = didn't exist) and, when they changed, the meta.
+ * @typedef {{ pages: string[], rootCss?: RootCss, icons?: Record<string, Icon>, components?: Record<string, Component> }} PatchMeta
+ * @typedef {{ nodes: Record<string, Layer | null>, meta?: PatchMeta }} PatchSide
+ * @typedef {{ before: PatchSide, after: PatchSide }} Patch
+ */
+
+export {};
