@@ -28,7 +28,6 @@
  *   componentKey?: string,
  *   componentRootId?: string,
  *   componentOverrides?: ComponentOverrides,
- *   [field: string]: any,
  * }} Layer
  */
 
@@ -47,7 +46,8 @@
 
 /** @typedef {{ id: string, name: string, tree: ComponentTree }} Component */
 
-/** @typedef {{ name: string, viewBox?: string, attrs: StyleMap, styles?: StyleMap, children: any[] }} Icon */
+/** @typedef {{ tag: string, attrs?: StyleMap, styles?: StyleMap, children: IconNode[] }} IconNode */
+/** @typedef {{ name: string, viewBox?: string, attrs: StyleMap, styles?: StyleMap, children: IconNode[] }} Icon */
 
 /**
  * @typedef {{ id: string, author: string, text: string, at: string,
@@ -62,8 +62,8 @@
 
 /**
  * A layer described before it exists in a document (from write_html, a component or an icon): nested, no ids.
- * @typedef {{ tag: string, name?: string, text?: string, styles?: Record<string, any>, attrs?: Record<string, any>,
- *   classes?: string[], iconName?: string, children?: LayerSpec[], [field: string]: any }} LayerSpec
+ * @typedef {{ tag: string, name?: string, text?: string, styles?: Record<string, unknown>, attrs?: Record<string, unknown>,
+ *   classes?: string[], iconName?: string, component?: string, slot?: string, children?: LayerSpec[] }} LayerSpec
  */
 
 /**
@@ -103,14 +103,41 @@
  *   target: string, label: string, nodeIds: string[], layerCount: number, at: string,
  *   kind?: string, revertOf?: string[], revertedBy?: string, redoneBy?: string,
  * }} HistoryEntry
+ * @typedef {Omit<HistoryEntry, "patch">} HistorySummary
+ */
+
+/**
+ * A checkpoint as listed: a commit on `main` with weft's trailers.
+ * @typedef {{ id: string, name: string, auto: boolean, kind: string, at: string, historyId: string | null,
+ *   layerCount: number, commit?: string | null }} Checkpoint
+ */
+
+/**
+ * A project's git remote status as the browser may see it (no token).
+ * @typedef {{ connected: false } | {
+ *   connected: true, url: string, username?: string, hasToken: boolean, autoPush: boolean,
+ *   lastPushAt: string | null, lastPullAt: string | null, lastError: string | null
+ * }} RemoteStatus
+ */
+
+/**
+ * History and checkpoint payload sent by GET /api/history and the "history" SSE event.
+ * @typedef {{ entries: HistorySummary[], cursor: number, limit: number, checkpoints: Checkpoint[], remote?: RemoteStatus }} HistoryState
+ */
+
+/**
+ * A font in the library: a Google Fonts family, or an uploaded file.
+ * @typedef {{ id: string, family: string, source: "google" | "upload", axes?: string, builtin?: boolean,
+ *   weight?: number, style?: string, weightRange?: number[], file?: string, format?: string, originalName?: string,
+ *   bytes?: number }} Font
  */
 
 /**
  * An activity session: a run of edits by you or one agent, shown (and revertible) on the dashboard.
  * @typedef {{
- *   id: string, projectId: string, projectName: string, source: string, agentName?: string, agentId?: string,
- *   title: string | null, artboard: string, startedAt: string, updatedAt: string, editCount: number,
- *   toolCounts: Record<string, number>, checkpointId: string | null, live: boolean, reverted: boolean, [field: string]: any,
+ *   id: string, projectId: string, projectName: string, accentColor?: string, source: string, agentName?: string,
+ *   agentId?: string, title: string | null, artboard: string, startedAt: string, updatedAt: string, editCount: number,
+ *   toolCounts: Record<string, number>, checkpointId: string | null, live: boolean, reverted: boolean,
  * }} ActivitySession
  */
 

@@ -5,16 +5,20 @@
   import { dash } from "../../lib/dashboard.svelte.js";
   import Thumb from "./Thumb.svelte";
 
+  /** @typedef {import("../../editor/state.js").ProjectRow} ProjectRow */
+
   const m = $derived(dash.m);
+  /** @param {ProjectRow} p */
   const stats = (p) => `${weft.plural(p.pages ?? 1, "page")} · ${weft.plural(p.artboards ?? 0, "artboard")} · ${(p.layers ?? 0).toLocaleString()} ${p.layers === 1 ? "layer" : "layers"}`;
   const newProject = () => document.getElementById("dash-new")?.click();
+  /** @param {MouseEvent} e @param {ProjectRow} p */
   function menu(e, p) {
     e.stopPropagation();
-    weft.openDashMenu(p.id, e.currentTarget);
+    weft.openDashMenu(p.id, /** @type {HTMLElement} */ (e.currentTarget));
   }
 </script>
 
-{#snippet menuButton(p)}
+{#snippet menuButton(/** @type {ProjectRow} */ p)}
   <button class="icon-btn" data-dash-menu={p.id} aria-expanded="false" onclick={(e) => menu(e, p)} title="Project actions" aria-label="Project actions"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="12.5" cy="8" r="1.3" /></svg></button>
 {/snippet}
 

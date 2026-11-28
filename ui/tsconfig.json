@@ -14,8 +14,6 @@
     "checkJs": true,
     "noEmit": true,
     "strict": true,
-    // Unannotated parameters (DOM event handlers, Svelte template callbacks) stay `any`; everything else is strict.
-    "noImplicitAny": false,
     "skipLibCheck": true,
     "verbatimModuleSyntax": true
   },

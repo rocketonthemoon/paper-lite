@@ -33,10 +33,12 @@
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@types/express": "^5.0.6",
     "@types/node": "^22.20.7",
+    "eslint": "^9.39.5",
     "interactjs": "^1.10.29",
     "svelte": "^5.57.3",
     "svelte-check": "^4.7.8",
     "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0",
     "vite": "^8.3.8"
   }
 }

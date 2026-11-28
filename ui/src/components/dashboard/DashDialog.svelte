@@ -20,6 +20,7 @@
     weft.closeDashModal();
     await onOk?.(v);
   }
+  /** @param {KeyboardEvent} e */
   function keys(e) {
     e.stopPropagation();
     if (e.key === "Enter") submit();

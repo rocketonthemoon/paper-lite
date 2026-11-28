@@ -4,6 +4,7 @@
   import { flushSync } from "svelte";
   import { weft } from "../lib/bridge.svelte.js";
 
+  /** @type {string[]} */
   let fonts = $state.raw([]);
   weft.events.addEventListener("fonts", () => { fonts = weft.fontFamilies(); flushSync(); });
 </script>

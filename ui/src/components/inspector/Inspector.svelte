@@ -22,9 +22,10 @@
   });
   // A fresh set of fields for each selected layer and for each forced render; otherwise fields update in place.
   const key = $derived(`${forced}:${m?.multi ? "multi" : m?.node?.id ?? "page"}`);
+  /** @param {MouseEvent} e */
   function click(e) {
-    const b = e.target.closest("[data-action]");
-    if (b) weft.inspectorAction(b);
+    const b = /** @type {HTMLElement} */ (e.target).closest("[data-action]");
+    if (b instanceof HTMLElement) weft.inspectorAction(b);
   }
 </script>
 

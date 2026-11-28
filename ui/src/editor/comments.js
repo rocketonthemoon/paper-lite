@@ -7,6 +7,7 @@ import { select } from "./selection.js";
 import { fitTo, worldBounds, zoomCmd } from "./view.js";
 
 const followBtn = $("#follow-agent-btn");
+/** @param {boolean} on @param {boolean} [notify] */
 export function setFollowAgent(on, notify = false) {
   ed.followAgent = Boolean(on);
   localStorage.setItem("weft:follow-agent", ed.followAgent ? "1" : "0");
@@ -24,13 +25,14 @@ export function updateCommentsBadge() {
 // The pins and the thread popover are ui/src/components/comments/*.svelte. This script decides which thread is open
 // and where things sit on the stage (it owns the canvas DOM and view), and tells them when to re-read that.
 export function commentPins() {
-  if (!ed.S) return [];
+  const S = ed.S;
+  if (!S) return [];
   const pinMap = commentPinMap();
-  return pageCommentsList().filter((c) => ed.S.nodes[c.nodeId] && (ed.showResolvedPins || c.status !== "resolved")).flatMap((c) => {
+  return pageCommentsList().filter((c) => S.nodes[c.nodeId] && (ed.showResolvedPins || c.status !== "resolved")).flatMap((c) => {
     const el = elOf(c.nodeId);
     if (!el) return [];
     const r = rectOnStage(el);
-    return [{ id: c.id, status: c.status, sel: ed.activeThreadId === c.id, x: Math.round(r.x), y: Math.round(r.y), title: ed.S.nodes[c.nodeId].name, pin: String(pinMap.get(c.id) || "") }];
+    return [{ id: c.id, status: c.status, sel: ed.activeThreadId === c.id, x: Math.round(r.x), y: Math.round(r.y), title: S.nodes[c.nodeId].name, pin: String(pinMap.get(c.id) || "") }];
   });
 }
 export function renderCommentPins() {
@@ -62,6 +64,7 @@ export function closeCommentThread() {
   renderCommentPins();
 }
 
+/** @param {string} nodeId */
 export function openNewComment(nodeId) {
   if (!ed.S?.nodes[nodeId]) return;
   ed.activeThreadId = null;
@@ -72,6 +75,7 @@ export function openNewComment(nodeId) {
   commentThreadEl.querySelector("textarea")?.focus();
 }
 
+/** @param {string} id */
 export async function openCommentThread(id) {
   const c = ed.comments.find((x) => x.id === id);
   if (!c) return closeCommentThread();
@@ -84,7 +88,8 @@ export async function openCommentThread(id) {
   ed.activeThreadId = id;
   if (ed.S?.nodes[c.nodeId]) {
     select(c.nodeId);
-    requestAnimationFrame(() => fitTo(worldBounds([elOf(c.nodeId)].filter(Boolean)), 2));
+    const el = elOf(c.nodeId);
+    if (el) requestAnimationFrame(() => fitTo(worldBounds([el]), 2));
   }
   renderCommentThread();
   commentThreadEl.hidden = false;
@@ -126,6 +131,7 @@ export function renderCommentThread() {
 }
 
 // Called by the composer with what was typed; true when it was saved (so the composer clears).
+/** @param {string} text @param {boolean} agentsCanSee */
 export async function submitComment(text, agentsCanSee) {
   if (ed.draftCommentNodeId) {
     const created = await api("POST", "/api/comments", { nodeId: ed.draftCommentNodeId, text, agentsCanSee });
@@ -148,11 +154,12 @@ export async function submitComment(text, agentsCanSee) {
 // The Comments tab is ui/src/components/CommentsPanel.svelte; it asks for these rows (via window.weft) whenever
 // renderCommentsPanel() says they changed.
 export function commentRows() {
-  if (!ed.S) return [];
+  const S = ed.S;
+  if (!S) return [];
   const pinMap = commentPinMap();
   const agentIds = new Set(ed.agentNodes.map((a) => a.id));
   return pageCommentsList().map((c) => {
-    const node = ed.S.nodes[c.nodeId];
+    const node = S.nodes[c.nodeId];
     const orphan = !node;
     const lastMsg = c.messages?.[c.messages.length - 1];
     const linkedCount = (c.messages || []).filter((m) => m.linkedStep).length;
@@ -160,7 +167,7 @@ export function commentRows() {
     const statusText = c.status === "replied"
       ? `${lastMsg?.author || "Claude"} replied`
       : c.status === "read"
-        ? `Read ${clock(c.readAt)}`
+        ? `Read ${clock(c.readAt ?? "")}`
         : c.status === "resolved"
           ? `Resolved${resolvedClock ? ` ${clock(resolvedClock)}` : ""}`
           : `Waiting · ${ago(c.createdAt).replace(" ago", "")}`;
@@ -184,6 +191,7 @@ export function renderCommentsPanel() {
 }
 
 // Clicking an agent's cursor (../components/canvas/AgentsLayer.svelte) selects and shows the layer it is on.
+/** @param {string} nid */
 export function focusAgentNode(nid) {
   if (ed.S?.nodes[nid]) { select(nid); zoomCmd("selection"); }
 }

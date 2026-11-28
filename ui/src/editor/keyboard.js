@@ -10,7 +10,11 @@ import { closeDashModal, dashEl, dashModal, openDashboard } from "./dashboard.js
 import { exportMenu, openExportMenu, setUiHidden, setZoomMenuOpen } from "./chrome.js";
 import { closeCommentThread } from "./comments.js";
 
-const typing = (e) => e.target.matches?.("input, textarea, select") || e.target.isContentEditable;
+/** @param {KeyboardEvent} e */
+const typing = (e) => {
+  const t = /** @type {HTMLElement | null} */ (e.target);
+  return Boolean(t?.matches?.("input, textarea, select") || t?.isContentEditable);
+};
 
 // Listeners and initial state; ./index.js runs each module's setup() once, in startup order.
 export function setup() {
@@ -53,18 +57,22 @@ export function setup() {
     if (e.shiftKey && k === "g") { setSnap(!snapInput.checked); toast(snapInput.checked ? "Snap 8px on" : "Snap 8px off"); return; }
     if (e.shiftKey && k === "a" && ed.sel) return toggleFlex(ed.sel);
     if (!commentThreadEl.hidden && k === "escape") { e.preventDefault(); return closeCommentThread(); }
+    /** @type {Record<string, string>} */
     const tools = { v: "select", h: "hand", f: "frame", r: "rect", t: "text", c: "comment" };
     if (!e.shiftKey && tools[k]) return setTool(tools[k]);
-    if (!ed.sel) return;
+    const S = ed.S;
+    if (!ed.sel || !S) return;
     if (ed.multi.length) {
       if (k === "delete" || k === "backspace") { e.preventDefault(); return removeSelected(); }
       if (k === "escape") return select(null);
-      const nudge = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
+      /** @type {Record<string, [number, number]>} */
+      const nudgeMap = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
+      const nudge = nudgeMap[k];
       if (nudge) {
         e.preventDefault();
         const step = e.shiftKey ? 10 : 1;
-        const ops = topmostSelected().filter((id) => ed.S.nodes[id].styles.position === "absolute").map((id) => {
-          const st = ed.S.nodes[id].styles;
+        const ops = topmostSelected().filter((id) => S.nodes[id].styles.position === "absolute").map((id) => {
+          const st = S.nodes[id].styles;
           return { op: "update", id, patch: { styles: { left: num(st.left) + nudge[0] * step, top: num(st.top) + nudge[1] * step } } };
         });
         if (ops.length) batchEdit(ops);
@@ -72,10 +80,11 @@ export function setup() {
       return;
     }
     if (!e.shiftKey && k === "p") return openPreview(ed.sel);
-    const n = ed.S.nodes[ed.sel];
+    const n = S.nodes[ed.sel];
     if (k === "delete" || k === "backspace") { e.preventDefault(); return removeSelected(); }
-    if (k === "escape" || (k === "enter" && e.shiftKey)) return select(n.parentId === ed.S.rootId ? null : n.parentId);
+    if (k === "escape" || (k === "enter" && e.shiftKey)) return select(n.parentId === S.rootId ? null : n.parentId);
     if (k === "enter") { e.preventDefault(); if (isTextNode(ed.sel)) return startEdit(ed.sel); if (n.children[0]) select(n.children[0]); return; }
+    /** @type {Record<string, [number, number]>} */
     const arrows = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
     if (arrows[k] && n.styles.position === "absolute") {
       e.preventDefault();

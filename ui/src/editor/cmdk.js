@@ -11,6 +11,13 @@ import { openDashboard } from "./dashboard.js";
 import { openExportMenu, setUiHidden } from "./chrome.js";
 import { openCommentThread, openNewComment } from "./comments.js";
 
+/**
+ * @typedef {{
+ *   group: string, icon?: string, pinNum?: string | number, label: string, dim?: string, kbd: string,
+ *   isKbd?: boolean, isAgentReply?: boolean, mcp?: boolean, search?: string, run: () => unknown,
+ * }} CmdkEntry
+ */
+
 // The palette's UI (search, highlighting, keyboard, list) is ui/src/components/CommandPalette.svelte. This script
 // builds the entries (buildCmdkEntries, called through window.weft) because they depend on the editor's state.
 export const cmdkEl = $("#cmdk");
@@ -44,32 +51,35 @@ export function openCmdk(open = cmdkEl.hidden) {
 }
 
 export function buildCmdkEntries() {
-  if (!ed.S) return [];
+  const S = ed.S;
+  if (!S) return [];
+  /** @type {CmdkEntry[]} */
   const entries = [];
-  if (ed.sel && ed.S.nodes[ed.sel]) {
-    const selName = ed.S.nodes[ed.sel].name;
-    entries.push({ group: "Quick actions", icon: CMDK_ICONS.code, label: "Copy HTML + CSS", dim: `· ${selName}`, kbd: "Ctrl C", isKbd: true, search: `copy html css ${selName}`.toLowerCase(), run: () => copyExport("html", ed.sel) });
-    entries.push({ group: "Quick actions", icon: CMDK_ICONS.code, label: "Copy JSX", dim: `· ${selName}`, kbd: "", search: `copy jsx ${selName}`.toLowerCase(), run: () => copyExport("jsx", ed.sel) });
-    entries.push({ group: "Quick actions", icon: CMDK_ICONS.comment, label: "Comment on", dim: selName, kbd: "C", isKbd: true, search: `comment on ${selName}`.toLowerCase(), run: () => openNewComment(ed.sel) });
+  if (ed.sel && S.nodes[ed.sel]) {
+    const selId = ed.sel;
+    const selName = S.nodes[selId].name;
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.code, label: "Copy HTML + CSS", dim: `· ${selName}`, kbd: "Ctrl C", isKbd: true, search: `copy html css ${selName}`.toLowerCase(), run: () => copyExport("html", selId) });
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.code, label: "Copy JSX", dim: `· ${selName}`, kbd: "", search: `copy jsx ${selName}`.toLowerCase(), run: () => copyExport("jsx", selId) });
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.comment, label: "Comment on", dim: selName, kbd: "C", isKbd: true, search: `comment on ${selName}`.toLowerCase(), run: () => openNewComment(selId) });
   }
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.grid, label: `${snapInput.checked ? "Disable" : "Enable"} 8px snap grid`, kbd: "Shift G", isKbd: true, run: () => { setSnap(!snapInput.checked); toast(snapInput.checked ? "Snap 8px on" : "Snap 8px off"); } });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.zoom, label: "Zoom to fit all artboards", kbd: "Shift 1", isKbd: true, run: () => zoomCmd("fit") });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.zoom, label: "Zoom to 100%", kbd: "Shift 0", isKbd: true, run: () => zoomCmd("100") });
-  if (ed.sel && ed.S.nodes[ed.sel]) entries.push({ group: "Quick actions", icon: CMDK_ICONS.zoom, label: "Zoom to selection", kbd: "Shift 2", isKbd: true, run: () => zoomCmd("selection") });
+  if (ed.sel && S.nodes[ed.sel]) entries.push({ group: "Quick actions", icon: CMDK_ICONS.zoom, label: "Zoom to selection", kbd: "Shift 2", isKbd: true, run: () => zoomCmd("selection") });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.panel, label: app.classList.contains("ui-hidden") ? "Show studio UI" : "Hide studio UI", kbd: "Ctrl \\", isKbd: true, run: () => setUiHidden() });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.dash, label: "All projects dashboard", kbd: "Ctrl Shift P", isKbd: true, run: () => openDashboard(true) });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.plus, label: "New artboard", kbd: "", run: () => $("#add-artboard").click() });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.plus, label: "New page", kbd: "", run: () => api("POST", "/api/pages", {}) });
-  const previewId = ed.sel && ed.S.nodes[ed.sel] && !ed.S.pages.includes(ed.sel) ? screenOf(ed.sel) : ed.S.nodes[ed.S.rootId].children[0];
-  if (previewId) entries.push({ group: "Quick actions", icon: CMDK_ICONS.export, label: `Preview “${ed.S.nodes[previewId].name}” in a new tab`, kbd: ed.sel ? "P" : "", isKbd: Boolean(ed.sel), run: () => openPreview(previewId) });
-  entries.push({ group: "Quick actions", icon: CMDK_ICONS.export, label: "Export project (.zip)", kbd: "", run: () => downloadZip(ed.S.id, "html") });
+  const previewId = ed.sel && S.nodes[ed.sel] && !S.pages.includes(ed.sel) ? screenOf(ed.sel) : S.nodes[S.rootId].children[0];
+  if (previewId) entries.push({ group: "Quick actions", icon: CMDK_ICONS.export, label: `Preview “${S.nodes[previewId].name}” in a new tab`, kbd: ed.sel ? "P" : "", isKbd: Boolean(ed.sel), run: () => openPreview(previewId) });
+  entries.push({ group: "Quick actions", icon: CMDK_ICONS.export, label: "Export project (.zip)", kbd: "", run: () => downloadZip(S.id, "html") });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.undo, label: "Undo", kbd: "Ctrl Z", isKbd: true, run: () => api("POST", "/api/undo") });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.redo, label: "Redo", kbd: "Ctrl Shift Z", isKbd: true, run: () => api("POST", "/api/redo") });
 
   const pinMap = commentPinMap();
-  const openComments = pageCommentsList().filter((x) => x.status !== "resolved" && !x.deletedInStep && ed.S.nodes[x.nodeId]);
+  const openComments = pageCommentsList().filter((x) => x.status !== "resolved" && !x.deletedInStep && S.nodes[x.nodeId]);
   openComments.forEach((c) => {
-    const nm = ed.S.nodes[c.nodeId]?.name || c.layerName || "Deleted layer";
+    const nm = S.nodes[c.nodeId]?.name || c.layerName || "Deleted layer";
     const txt = c.messages?.[0]?.text || "";
     const statusLabel = c.status === "replied" ? "Claude replied" : c.status === "read" ? "Read" : "Open";
     entries.push({
@@ -84,27 +94,29 @@ export function buildCmdkEntries() {
     });
   });
 
+  /** @type {Record<string, string>} */
   const toolIcons = { select: CMDK_ICONS.select, hand: CMDK_ICONS.hand, frame: ICONS.frame, rect: CMDK_ICONS.rect, text: ICONS.text, comment: CMDK_ICONS.comment };
   for (const [label, t, kbd] of [["Tool: Select", "select", "V"], ["Tool: Hand", "hand", "H"], ["Tool: Frame", "frame", "F"], ["Tool: Rectangle", "rect", "R"], ["Tool: Text", "text", "T"], ["Tool: Comment", "comment", "C"]]) {
     entries.push({ group: "Tools", icon: toolIcons[t], label, kbd: ed.tool === t ? `Active · ${kbd}` : kbd, isKbd: ed.tool !== t, run: () => setTool(t) });
   }
 
-  for (const pid of ed.S.pages) {
-    const p = ed.S.nodes[pid];
+  for (const pid of S.pages) {
+    const p = S.nodes[pid];
     if (!p) continue;
     entries.push({
-      group: "Pages", icon: CMDK_ICONS.page, label: p.name, kbd: pid === ed.S.rootId ? "Current page" : "Switch page",
-      run: () => { if (pid !== ed.S.rootId) api("POST", `/api/pages/${encodeURIComponent(pid)}/open`); },
+      group: "Pages", icon: CMDK_ICONS.page, label: p.name, kbd: pid === S.rootId ? "Current page" : "Switch page",
+      run: () => { if (ed.S && pid !== ed.S.rootId) api("POST", `/api/pages/${encodeURIComponent(pid)}/open`); },
     });
   }
 
   // Collect all layers & artboards on current page, then filter & slice for results
   const agentIds = new Set(ed.agentNodes.map((a) => a.id));
-  const curPageNum = String(Math.max(0, ed.S.pages.indexOf(ed.S.rootId)) + 1).padStart(2, "0");
+  const curPageNum = String(Math.max(0, S.pages.indexOf(S.rootId)) + 1).padStart(2, "0");
+  /** @param {string} id @param {string} abName */
   const visit = (id, abName) => {
-    const n = ed.S.nodes[id];
+    const n = S.nodes[id];
     if (!n) return;
-    const isAb = n.parentId === ed.S.rootId;
+    const isAb = n.parentId === S.rootId;
     const trail = isAb ? `${curPageNum} · Artboard` : `${curPageNum} · ${abName} · ${n.tag}`;
     entries.push({
       group: "Layers & artboards",
@@ -117,12 +129,12 @@ export function buildCmdkEntries() {
     });
     for (const c of n.children || []) visit(c, isAb ? n.name : abName);
   };
-  for (const ab of ed.S.nodes[ed.S.rootId].children) visit(ab, ed.S.nodes[ab]?.name || "");
+  for (const ab of S.nodes[S.rootId].children) visit(ab, S.nodes[ab]?.name || "");
 
   for (const pr of ed.projects) {
     entries.push({
-      group: "Projects", icon: CMDK_ICONS.dash, label: pr.name, kbd: pr.id === ed.S.id ? "Open" : "Open project",
-      run: () => { if (pr.id !== ed.S.id) api("POST", `/api/projects/${encodeURIComponent(pr.id)}/open`); },
+      group: "Projects", icon: CMDK_ICONS.dash, label: pr.name, kbd: pr.id === S.id ? "Open" : "Open project",
+      run: () => { if (ed.S && pr.id !== ed.S.id) api("POST", `/api/projects/${encodeURIComponent(pr.id)}/open`); },
     });
   }
   return entries;

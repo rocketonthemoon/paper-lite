@@ -18,7 +18,7 @@ import { exportAction, exportMenuModel, openExportMenu } from "./chrome.js";
 import { closeCommentThread, commentPins, commentRows, commentThread, focusAgentNode, openCommentThread, renderCommentPins, renderCommentThread, renderCommentsPanel, submitComment, updateCommentsBadge } from "./comments.js";
 
 // The undo history and checkpoints as the server sends them (GET /api/history and the "history" event).
-/** @type {{ entries: Record<string, any>[], cursor: number, limit: number, checkpoints: Record<string, any>[], remote?: Record<string, any>, [field: string]: any }} */
+/** @type {import("../../../server/types.js").HistoryState} */
 let hist = { entries: [], cursor: -1, limit: 60, checkpoints: [] };
 const historyEl = $("#history-panel");
 function renderHistory() {
@@ -26,8 +26,9 @@ function renderHistory() {
   window.weft.events.dispatchEvent(new Event("history"));
 }
 
+/** @param {string} tab */
 export function setRightTab(tab) {
-  if (!$(`#right-tabs [data-tab="${tab}"]`)) tab = "design";
+  if (!$("#right-tabs").querySelector(`[data-tab="${CSS.escape(tab)}"]`)) tab = "design";
   ed.rightTab = tab;
   localStorage.setItem("weft:right-tab", tab);
   for (const b of /** @type {HTMLCollectionOf<HTMLElement>} */ ($("#right-tabs").children)) {
@@ -49,7 +50,9 @@ export function connect() {
   es.addEventListener("open", () => { live.classList.add("live"); $("#live-text").textContent = "Live · synced"; if (ed.S) shareSelection(); });
   es.addEventListener("error", () => { live.classList.remove("live"); $("#live-text").textContent = "Reconnecting…"; });
   // Events that change S are applied one at a time, so a resync (below) can't interleave with a patch.
+  /** @type {Promise<unknown>} */
   let syncChain = Promise.resolve();
+  /** @param {() => unknown} fn */
   const serially = (fn) => { syncChain = syncChain.then(fn).catch((err) => console.error("[weft] sync", err)); };
   es.addEventListener("state", (ev) => serially(() => { const { source, state } = JSON.parse(ev.data); applyState(source, state); }));
   // Edits arrive as patches of changed nodes on top of a known version. If this tab missed one (or is on another
@@ -68,6 +71,7 @@ export function connect() {
     }
     applyState(p.source, { ...ed.S, version: p.version, name: p.name, pages: p.pages, rootId: p.rootId, rootCss: p.rootCss || ed.S.rootCss, components: p.components || ed.S.components });
   }));
+  /** @param {string} source @param {import("./state.js").Doc} state */
   function applyState(source, state) {
     const prevProject = ed.S?.id, prevKey = viewKey();
     ed.S = state;
@@ -133,7 +137,7 @@ export function connect() {
       const now = Date.now();
       if (now - ed.followTimer > 600) {
         ed.followTimer = now;
-        const els = ed.agentNodes.map((a) => elOf(a.id)).filter(Boolean);
+        const els = ed.agentNodes.flatMap((a) => { const el = elOf(a.id); return el ? [el] : []; });
         if (els.length) requestAnimationFrame(() => fitTo(worldBounds(els), 2));
       }
     }
@@ -156,6 +160,7 @@ export function connect() {
     }
   });
   es.addEventListener("focus", (ev) => {
+    /** @type {{ ids?: string[], zoom?: boolean }} */
     const { ids, zoom } = JSON.parse(ev.data);
     if (!ed.S) return;
     if (!ids || !ids.length) { ed.pendingSel = null; ed.sel = null; render(); return; }
@@ -163,7 +168,10 @@ export function connect() {
     if (!id || !ed.S.nodes[id]) return;
     ed.pendingSel = id;
     render();
-    if (zoom) requestAnimationFrame(() => fitTo(worldBounds(ids.map(elOf).filter(Boolean)), 2));
+    if (zoom) {
+      const els = ids.flatMap((nid) => { const el = elOf(nid); return el ? [el] : []; });
+      requestAnimationFrame(() => fitTo(worldBounds(els), 2));
+    }
     toast("Agent selected a layer");
   });
 }
@@ -187,39 +195,39 @@ export function weftBridge() {
     projectMenu: () => projectMenuModel(),
     closeProjectMenu: () => openProjectMenu(false),
     openDashboard: () => openDashboard(true),
-    downloadZip: (id) => downloadZip(id),
+    downloadZip: (/** @type {string | undefined} */ id) => downloadZip(id),
     // Dashboard (dashboard/*.svelte)
     dashboard: () => dashModel(),
-    loadThumb: (el, p) => loadThumb(el, p),
+    loadThumb: (/** @type {HTMLElement} */ el, /** @type {import("./state.js").ProjectRow} */ p) => loadThumb(el, p),
     clearDashSearch: () => clearDashSearch(),
-    ago: (iso) => ago(iso),
-    plural: (n, word) => plural(n, word),
+    ago: (/** @type {string} */ iso) => ago(iso),
+    plural: (/** @type {number} */ n, /** @type {string} */ word) => plural(n, word),
     // Pages (PagesList.svelte)
     pages: () => pagesModel(),
     // Layers tree (LayersPanel.svelte)
     layerRows: () => layerRows(),
-    select: (id) => select(id),
-    toggleSelect: (id) => toggleSelected(id),
-    toggleExpanded: (id) => toggleExpanded(id),
-    hoverLayer: (id) => hoverLayer(id),
-    renameLayer: (id, name) => renameLayer(id, name),
-    canNestIn: (dragId, targetId) => canNestIn(dragId, targetId),
-    dropLayer: (id, targetId, zone) => dropLayer(id, targetId, zone),
+    select: (/** @type {string | null} */ id) => select(id),
+    toggleSelect: (/** @type {string} */ id) => toggleSelected(id),
+    toggleExpanded: (/** @type {string} */ id) => toggleExpanded(id),
+    hoverLayer: (/** @type {string | null} */ id) => hoverLayer(id),
+    renameLayer: (/** @type {string} */ id, /** @type {string} */ name) => renameLayer(id, name),
+    canNestIn: (/** @type {string | null} */ dragId, /** @type {string} */ targetId) => canNestIn(dragId, targetId),
+    dropLayer: (/** @type {string} */ id, /** @type {string} */ targetId, /** @type {string | null} */ zone) => dropLayer(id, targetId, zone),
     // Comments tab (CommentsPanel.svelte)
     commentRows: () => commentRows(),
-    openCommentThread: (id) => openCommentThread(id),
+    openCommentThread: (/** @type {string} */ id) => openCommentThread(id),
     get showResolvedPins() { return ed.showResolvedPins; },
     set showResolvedPins(on) { ed.showResolvedPins = Boolean(on); renderCommentPins(); },
     // Pins and thread popover on the canvas (comments/*.svelte)
     commentPins: () => commentPins(),
     commentThread: () => commentThread(),
-    submitComment: (text, agentsCanSee) => submitComment(text, agentsCanSee),
+    submitComment: (/** @type {string} */ text, /** @type {boolean} */ agentsCanSee) => submitComment(text, agentsCanSee),
     closeCommentThread: () => closeCommentThread(),
     // Canvas overlay and breadcrumb (canvas/*.svelte), measured by updateOverlay()
     // Export menu (ExportMenu.svelte) and font suggestions (FontList.svelte)
     exportMenu: () => exportMenuModel(),
     closeExportMenu: () => openExportMenu(false),
-    exportAction: (act, zipFmt) => exportAction(act, zipFmt),
+    exportAction: (/** @type {string} */ act, /** @type {string | undefined} */ zipFmt) => exportAction(act, zipFmt),
     fontFamilies: () => [...new Set([...ed.fontLib.map((f) => f.family), ...GENERIC_FONTS])],
     // Toast (Toast.svelte), CSS variable suggestions (RootVars.svelte)
     toastModel: () => ed.toastNow,
@@ -230,35 +238,37 @@ export function weftBridge() {
     closeDashModal: () => closeDashModal(),
     dashMenuModel: () => ({ onlyProject: ed.projects.length < 2 }),
     overlay: /** @type {import("./render.js").Overlay} */ ({ labels: [], ctx: null, agents: { boxes: [], cursors: [] }, crumbs: { page: "Page 1", artboard: "" } }),
-    ctxAction: (act) => ctxAction(act),
-    setViewportOverride: (id, w) => setViewportOverride(id, w),
+    ctxAction: (/** @type {string} */ act) => ctxAction(act),
+    setViewportOverride: (/** @type {string | null | undefined} */ id, /** @type {number | string | null} */ w) => setViewportOverride(id, w),
     // Inspector and its header (inspector/Inspector.svelte, RightHead.svelte): field events and data-action buttons
-    inspectorInput: (e) => inspectorInput(e),
-    inspectorChange: (e) => inspectorChange(e),
-    inspectorKeydown: (e) => inspectorKeydown(e),
+    inspectorInput: (/** @type {Event} */ e) => inspectorInput(e),
+    inspectorChange: (/** @type {Event} */ e) => inspectorChange(e),
+    inspectorKeydown: (/** @type {KeyboardEvent} */ e) => inspectorKeydown(e),
     inspectorFocusout: () => inspectorFocusout(),
-    inspectorAction: (button) => inspectorAction(button),
-    openProject: (id) => openProjectFromDash(id),
-    openDashMenu: (pid, btn) => openDashMenu(pid, btn),
-    dashMenuAction: (act) => dashMenuAction(act),
-    revertSession: (id) => revertSession(id),
-    focusAgentNode: (id) => focusAgentNode(id),
-    labelPointerDown: (e, id) => labelPointerDown(e, id),
-    renameRow: (id) => renameRow(id),
+    inspectorAction: (/** @type {HTMLElement} */ button) => inspectorAction(button),
+    openProject: (/** @type {string} */ id) => openProjectFromDash(id),
+    openDashMenu: (/** @type {string} */ pid, /** @type {HTMLElement} */ btn) => openDashMenu(pid, btn),
+    dashMenuAction: (/** @type {string} */ act) => dashMenuAction(act),
+    revertSession: (/** @type {string} */ id) => revertSession(id),
+    focusAgentNode: (/** @type {string} */ id) => focusAgentNode(id),
+    labelPointerDown: (/** @type {PointerEvent} */ e, /** @type {string} */ id) => labelPointerDown(e, id),
+    renameRow: (/** @type {string} */ id) => renameRow(id),
   };
 }
 
 export function setup() {
   window.weft = weftBridge();
-  $("#right-tabs").addEventListener("click", (e) => { const b = closestTo(e, "[data-tab]"); if (b) setRightTab(b.dataset.tab); });
+  $("#right-tabs").addEventListener("click", (e) => { const b = closestTo(e, "[data-tab]"); if (b?.dataset.tab) setRightTab(b.dataset.tab); });
 
   $("#empty-onboarding")?.addEventListener("click", (e) => {
+    const S = ed.S;
+    if (!S) return;
     const preset = closestTo(e, "[data-onb-preset]")?.dataset.onbPreset;
     if (preset === "desktop") {
-      return createNode({ parentId: ed.S.rootId, tag: "section", name: "Desktop · 1440×900", styles: { left: 0, top: 0, width: 1440, height: 900, backgroundColor: "#ffffff" } });
+      return createNode({ parentId: S.rootId, tag: "section", name: "Desktop · 1440×900", styles: { left: 0, top: 0, width: 1440, height: 900, backgroundColor: "#ffffff" } });
     }
     if (preset === "mobile") {
-      return createNode({ parentId: ed.S.rootId, tag: "section", name: "Mobile · 390×844", styles: { left: 0, top: 0, width: 390, height: 844, backgroundColor: "#ffffff" } });
+      return createNode({ parentId: S.rootId, tag: "section", name: "Mobile · 390×844", styles: { left: 0, top: 0, width: 390, height: 844, backgroundColor: "#ffffff" } });
     }
     if (closestTo(e, "#onb-copy-mcp")) {
       return copyText(`claude mcp add --transport http weft ${location.origin}/mcp`, "Copied MCP command");

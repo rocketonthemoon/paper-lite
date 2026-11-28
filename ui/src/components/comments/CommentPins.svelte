@@ -4,6 +4,7 @@
   import { flushSync } from "svelte";
   import { weft } from "../../lib/bridge.svelte.js";
 
+  /** @type {ReturnType<typeof weft["commentPins"]>} */
   let pins = $state.raw([]);
   weft.events.addEventListener("comment-pins", () => { pins = weft.commentPins(); flushSync(); });
 </script>

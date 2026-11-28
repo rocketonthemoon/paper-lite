@@ -1,6 +1,6 @@
 // Canvas document model: validation of tags / styles / attributes, comments and normalisation of project documents.
 import { randomBytes } from "node:crypto";
-import "../shared/root-css.js";
+import { WeftRootCss } from "../shared/root-css.js";
 
 /**
  * @typedef {import("./types.js").Layer} Layer
@@ -11,6 +11,7 @@ import "../shared/root-css.js";
  * @typedef {import("./types.js").ComponentTree} ComponentTree
  * @typedef {import("./types.js").ComponentOverrides} ComponentOverrides
  * @typedef {import("./types.js").Comment} Comment
+ * @typedef {import("./types.js").IconNode} IconNode
  * @typedef {import("./types.js").Icon} Icon
  * @typedef {import("./types.js").Component} Component
  * @typedef {{ url?: boolean, text?: boolean, re?: RegExp, tags?: string[], values?: string[] }} AttrRule
@@ -60,7 +61,7 @@ export const SLOT_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const COMMENT_STATUSES = new Set(["open", "read", "replied", "resolved"]);
 
 export class HttpError extends Error {
-  /** Extra fields merged into the JSON error response. @type {Record<string, any> | undefined} */
+  /** Extra fields merged into the JSON error response. @type {Record<string, unknown> | undefined} */
   details;
   /** @param {number} status @param {string} message */
   constructor(status, message) {
@@ -146,25 +147,16 @@ export function mergeAttrs(base, patch, tag) {
 // @media and nesting. Parsing/serialising lives in shared/root-css.js (served to the editor at /root-css.js) so the editor uses the exact same rules.
 // Stored as { vars: { "--name": value }, rules: [{ selector, media?, styles }] } in author order.
 // ---------------------------------------------------------------------------
-/** @type {any} the shared root CSS parser (shared/root-css.js) */
-const RC = /** @type {any} */ (globalThis).WeftRootCss;
-/** @type {RegExp} */
-export const VAR_NAME_RE = RC.VAR_NAME_RE;
-/** @type {RegExp} */
-export const CLASS_NAME_RE = RC.CLASS_NAME_RE;
-/** @type {(css: unknown) => { vars: Record<string, string>, rules: RootCssRule[] }} */
-export const parseRootCss = RC.parse;
-/** @type {(root: Partial<RootCss> | null | undefined) => string} */
-export const rootCssText = RC.toText;
-/** @type {(rules: RootCssRule[], opts?: { selector?: (s: string) => string, media?: (q: string) => string }) => string} */
-export const rootCssFlat = RC.flatCss;
-/** @type {(rule: RootCssRule) => boolean} */
-export const isBaseRule = RC.isBase;
-/** @type {(selector: unknown) => string[]} */
-export const rootClassesIn = RC.classesIn;
-/** Every class the root CSS defines anywhere (base, state, nested or media rules). */
-/** @param {RootCss} root @returns {string[]} */
-export const definedRootClasses = (root) => RC.definedClasses(root);
+export const {
+  VAR_NAME_RE,
+  CLASS_NAME_RE,
+  parse: parseRootCss,
+  toText: rootCssText,
+  flatCss: rootCssFlat,
+  isBase: isBaseRule,
+  classesIn: rootClassesIn,
+  definedClasses: definedRootClasses,
+} = WeftRootCss;
 const MAX_VARS = 400, MAX_RULES = 800, MAX_LAYER_CLASSES = 12;
 
 /** @returns {RootCss} */
@@ -203,7 +195,7 @@ function mergeRuleStyles(base, patch, where) {
 /** @template T @param {() => T} fn @returns {T} */
 const asHttp = (fn) => {
   try { return fn(); } catch (err) {
-    throw err instanceof HttpError ? err : new HttpError(/** @type {any} */ (err)?.status || 400, errorMessage(err));
+    throw err instanceof HttpError ? err : new HttpError(/** @type {{ status?: number }} */ (err)?.status || 400, errorMessage(err));
   }
 };
 
@@ -211,8 +203,8 @@ const asHttp = (fn) => {
 /** @param {any} rule @returns {RootCssRule} */
 function cleanRule(rule) {
   return asHttp(() => {
-    const media = rule.media == null || rule.media === "" ? undefined : RC.checkMedia(rule.media);
-    const selector = rule.selector === ":root" ? ":root" : RC.checkSelector(String(rule.selector ?? ""));
+    const media = rule.media == null || rule.media === "" ? undefined : WeftRootCss.checkMedia(rule.media);
+    const selector = rule.selector === ":root" ? ":root" : WeftRootCss.checkSelector(String(rule.selector ?? ""));
     if (selector === ":root" && !media) throw new HttpError(400, "Top-level :root variables go in vars");
     const styles = mergeRuleStyles({}, rule.styles, selector);
     if (selector === ":root" && Object.keys(styles).some((k) => !k.startsWith("--"))) throw new HttpError(400, ":root only holds variables");
@@ -268,7 +260,7 @@ export function mergeRootCss(base, { css, vars, classes, rules } = {}, { replace
   out.rules ||= [];
   if (css !== undefined && css !== null) {
     /** @type {{ vars: Record<string, unknown>, rules: unknown[] }} */
-    const parsed = asHttp(() => RC.parse(css));
+    const parsed = asHttp(() => WeftRootCss.parse(css));
     for (const [rawK, v] of Object.entries(parsed.vars)) {
       const k = cleanCssMapKey(rawK);
       out.vars[k] = cleanVarValue(k, v);
@@ -325,7 +317,7 @@ export function mergeRootCss(base, { css, vars, classes, rules } = {}, { replace
 export function rootBaseClasses(root) {
   /** @type {Record<string, Record<string, string>>} */
   const out = {};
-  for (const r of root?.rules || []) if (RC.isBase(r)) Object.assign((out[r.selector.slice(1)] ||= {}), r.styles);
+  for (const r of root?.rules || []) if (WeftRootCss.isBase(r)) Object.assign((out[r.selector.slice(1)] ||= {}), r.styles);
   return out;
 }
 
@@ -353,7 +345,7 @@ export const varsIn = (value) => [...String(value ?? "").matchAll(/var\(\s*(--[\
 /** @param {RootCssRule} rule @param {Record<string, number>} usage */
 function ruleUsedByNodes(rule, usage) {
   if (rule.selector === ":root") return true;
-  return RC.splitTop(rule.selector, ",").some((/** @type {string} */ part) => {
+  return WeftRootCss.splitTop(rule.selector, ",").some((/** @type {string} */ part) => {
     /** @type {string[]} */
     const cls = rootClassesIn(part);
     return cls.length === 0 || cls.every((c) => usage[c] > 0);
@@ -597,17 +589,17 @@ export function normalizeProject(raw, { id, name, warnings = null } = {}) {
   };
 }
 
-/** @param {any} spec @param {string} label @returns {{ tag: string, attrs?: StyleMap, styles?: StyleMap, children: any[] }} */
+/** @param {{ tag?: unknown, attrs?: Record<string, unknown>, styles?: Record<string, unknown>, children?: unknown[] } | null | undefined} spec @param {string} label @returns {IconNode} */
 export function sanitizeSvgSpecNode(spec, label) {
   const tag = String(spec?.tag || "").toLowerCase();
   if (!SVG_TAGS.has(tag)) throw new HttpError(400, `${label}: icon markup can only contain SVG elements (got <${tag}>)`);
-  const attrs = mergeAttrs({}, spec.attrs || {}, tag);
-  const styles = mergeStyles({}, spec.styles || {});
+  const attrs = mergeAttrs({}, spec?.attrs || {}, tag);
+  const styles = mergeStyles({}, spec?.styles || {});
   return {
     tag,
     ...(Object.keys(attrs).length ? { attrs } : {}),
     ...(Object.keys(styles).length ? { styles } : {}),
-    children: (spec.children || []).map((/** @type {any} */ c) => sanitizeSvgSpecNode(c, label)),
+    children: (spec?.children || []).map((c) => sanitizeSvgSpecNode(/** @type {{ tag?: unknown, attrs?: Record<string, unknown>, styles?: Record<string, unknown>, children?: unknown[] } | null | undefined} */ (c), label)),
   };
 }
 

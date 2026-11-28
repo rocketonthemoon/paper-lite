@@ -5,7 +5,9 @@
   import { flushSync, tick } from "svelte";
   import { weft } from "../lib/bridge.svelte.js";
 
-  /** @type {ReturnType<typeof import("../lib/bridge.svelte.js").weft["layerRows"]>["rows"]} */
+  /** @typedef {ReturnType<typeof weft["layerRows"]>["rows"][number]} LayerRow */
+
+  /** @type {LayerRow[]} */
   let rows = $state.raw([]);
   let filtered = $state(false);
   const list = /** @type {HTMLElement} */ (document.getElementById("layers")); // the component renders its rows straight into #layers
@@ -25,13 +27,16 @@
   let renaming = $state(null);
   let draft = $state("");
   weft.events.addEventListener("layer-rename", (e) => startRename(/** @type {CustomEvent} */ (e).detail));
+  /** @param {string} id */
   function startRename(id) {
     const row = rows.find((r) => r.id === id);
     if (!row) return;
     draft = row.name;
     renaming = id;
   }
+  /** @param {HTMLInputElement} el */
   const focusSelect = (el) => { el.focus(); el.select(); };
+  /** @param {boolean} save */
   function finishRename(save) {
     const id = renaming;
     if (id == null) return;
@@ -42,6 +47,7 @@
     rows = rows.map((r) => (r.id === id ? { ...r, name } : r)); // show it now; the server's update follows
     weft.renameLayer(id, name);
   }
+  /** @param {KeyboardEvent} e */
   function renameKeys(e) {
     e.stopPropagation();
     if (e.key === "Enter") finishRename(true);
@@ -49,22 +55,26 @@
   }
 
   // ---- clicks and hover
+  /** @param {MouseEvent} e @param {LayerRow} r */
   function onRowClick(e, r) {
-    if (e.target.closest("[data-twist]")) return weft.toggleExpanded(r.id);
+    if (/** @type {HTMLElement} */ (e.target).closest("[data-twist]")) return weft.toggleExpanded(r.id);
     if (e.shiftKey || e.ctrlKey || e.metaKey) return weft.toggleSelect(r.id); // add or remove it from the selection
     weft.select(r.id);
   }
+  /** @param {MouseEvent} e @param {LayerRow} r */
   async function onRowDblclick(e, r) {
-    if (e.target.closest("[data-twist]") || renaming === r.id) return;
+    if (/** @type {HTMLElement} */ (e.target).closest("[data-twist]") || renaming === r.id) return;
     weft.select(r.id);
     await tick();
     startRename(r.id);
   }
 
   // ---- drag to reorder / reparent
+  /** @type {string | null} */
   let dragId = null;
   /** @type {{ id: string, zone: string } | null} */
   let drop = $state(null); // the row under the pointer
+  /** @param {DragEvent} e @param {Element} rowEl @param {string} targetId */
   function zoneFor(e, rowEl, targetId) {
     const box = rowEl.getBoundingClientRect();
     const f = (e.clientY - box.top) / box.height;
@@ -72,19 +82,22 @@
     if (f > 0.7) return "after";
     return weft.canNestIn(dragId, targetId) ? "inside" : f < 0.5 ? "before" : "after";
   }
+  /** @param {DragEvent} e @param {LayerRow} r */
   function onDragStart(e, r) {
     dragId = r.id;
-    e.dataTransfer.effectAllowed = "move";
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
   }
+  /** @param {DragEvent} e @param {LayerRow} r */
   function onDragOver(e, r) {
     if (!dragId) return;
     e.preventDefault();
-    drop = { id: r.id, zone: zoneFor(e, e.currentTarget, r.id) };
+    drop = { id: r.id, zone: zoneFor(e, /** @type {Element} */ (e.currentTarget), r.id) };
   }
+  /** @param {DragEvent} e @param {LayerRow} r */
   function onDrop(e, r) {
     e.preventDefault();
     const id = dragId;
-    const zone = id ? zoneFor(e, e.currentTarget, r.id) : null;
+    const zone = id ? zoneFor(e, /** @type {Element} */ (e.currentTarget), r.id) : null;
     dragId = null;
     drop = null;
     if (id && id !== r.id) weft.dropLayer(id, r.id, zone);

@@ -4,7 +4,9 @@ import { htmlToSpecs } from "./html-import.js";
 
 /**
  * @typedef {import("./types.js").Icon} Icon
+ * @typedef {import("./types.js").IconNode} IconNode
  * @typedef {import("./types.js").LayerSpec} LayerSpec
+ * @typedef {import("./types.js").StyleMap} StyleMap
  */
 
 export const MAX_ICONS = 200;
@@ -43,16 +45,16 @@ export function parseSvgIcon(rawName, svgMarkup) {
   };
 }
 
-/** @param {any} node @param {string} defaultName @returns {LayerSpec & { styles: Record<string, any>, attrs: Record<string, any> }} */
+/** @param {Icon | IconNode} node @param {string} defaultName @returns {LayerSpec & { styles: StyleMap, attrs: StyleMap }} */
 function toLayerSpec(node, defaultName) {
-  const tag = node.tag || "svg";
+  const tag = "tag" in node ? node.tag : "svg";
   return {
     tag,
     name: cleanName(defaultName, tag === "svg" ? "SVG" : tag),
     text: "",
     styles: structuredClone(node.styles || {}),
     attrs: structuredClone(node.attrs || {}),
-    children: (node.children || []).map((/** @type {any} */ c) => toLayerSpec(c, c.tag[0].toUpperCase() + c.tag.slice(1))),
+    children: (node.children || []).map((c) => toLayerSpec(c, c.tag[0].toUpperCase() + c.tag.slice(1))),
   };
 }
 

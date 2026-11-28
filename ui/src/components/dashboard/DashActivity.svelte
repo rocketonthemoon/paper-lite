@@ -6,6 +6,7 @@
 
   let filter = $state("all");
   const shown = $derived(dash.m.sessions.filter((s) => (filter === "agent" ? s.source === "mcp" : filter === "you" ? s.source !== "mcp" : true)));
+  /** @param {Record<string, number> | undefined} tc */
   const tools = (tc) => Object.entries(tc || {}).map(([k, v]) => `${k} ×${v}`).join(" · ");
 </script>
 

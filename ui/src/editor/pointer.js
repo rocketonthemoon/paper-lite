@@ -13,28 +13,36 @@ function releasePointer() {
   ed.pointerHeld = false;
   if (ed.pendingRender && !ed.busy && !ed.editingId) render();
 }
+/** @param {string} deepest */
 function pickHover(deepest) { const p = pathTo(deepest); const i = p.indexOf(ed.sel ?? ""); return i >= 0 ? p[Math.min(i + 1, p.length - 1)] : pickTarget(deepest); }
 
 // Drag a rectangle to select the layers it touches. From empty canvas it selects artboards; from an artboard's own
 // background (an artboard that isn't selected; a selected one is dragged instead) it selects that artboard's layers.
 // With Shift the covered layers are added to the selection. A press without a drag is a click on `clickTarget`.
+/** @param {PointerEvent} e @param {string | null} scopeId @param {string | null} clickTarget */
 function startMarquee(e, scopeId, clickTarget) {
   const s = stage.getBoundingClientRect();
   const a = { x: e.clientX - s.left, y: e.clientY - s.top };
   const additive = e.shiftKey;
   const base = additive ? selectedIds() : [];
   const box = $("#marquee");
-  let rect = null, frame = 0;
+  /** @type {{ x: number, y: number, w: number, h: number } | null} */
+  let rect = null;
+  let frame = 0;
   stage.setPointerCapture(e.pointerId);
   const covered = () => {
-    const ids = (scopeId ? ed.S.nodes[scopeId]?.children : ed.S.nodes[ed.S.rootId].children) || [];
+    const S = ed.S;
+    if (!rect || !S) return [];
+    const r = rect;
+    const ids = (scopeId ? S.nodes[scopeId]?.children : S.nodes[S.rootId].children) || [];
     return ids.filter((id) => {
       const el = elOf(id);
       if (!el) return false;
       const b = rectOnStage(el);
-      return b.x < rect.x + rect.w && b.x + b.w > rect.x && b.y < rect.y + rect.h && b.y + b.h > rect.y;
+      return b.x < r.x + r.w && b.x + b.w > r.x && b.y < r.y + r.h && b.y + b.h > r.y;
     });
   };
+  /** @param {PointerEvent} m */
   const move = (m) => {
     const bx = m.clientX - s.left, by = m.clientY - s.top;
     if (!rect && Math.abs(bx - a.x) < 4 && Math.abs(by - a.y) < 4) return; // still a click
@@ -58,6 +66,7 @@ function startMarquee(e, scopeId, clickTarget) {
 
 // Pressing an artboard label (../components/canvas/ArtboardLabels.svelte) selects the artboard, or pans with the
 // Hand tool, Space or the middle button. Dragging it is interact.js (./drag.js); double-click renames (renameRow).
+/** @param {PointerEvent} e @param {string} id */
 export function labelPointerDown(e, id) {
   if (ed.spaceDown || ed.tool === "hand" || e.button === 1) return startPan(e);
   if (e.shiftKey || e.ctrlKey || e.metaKey) return toggleSelected(id);
@@ -84,18 +93,18 @@ export function setup() {
     if (ed.tool === "comment") {
       e.preventDefault();
       const hitC = closestTo(e, "#world [data-node-id]");
-      if (hitC) { const tid = pickTarget(hitC.dataset.nodeId); setTool("select"); openNewComment(tid); }
+      if (hitC?.dataset.nodeId) { const tid = pickTarget(hitC.dataset.nodeId); setTool("select"); openNewComment(tid); }
       return;
     }
     if ((ed.activeThreadId || ed.draftCommentNodeId) && !commentThreadEl.contains(tgt(e))) closeCommentThread();
     if (ed.tool !== "select") { e.preventDefault(); return startCreate(e); }
     const hit = closestTo(e, "#world [data-node-id]");
-    const target = hit ? pickTarget(hit.dataset.nodeId) : null;
+    const target = hit?.dataset.nodeId ? pickTarget(hit.dataset.nodeId) : null;
     if (target && (e.shiftKey || e.ctrlKey || e.metaKey)) { e.preventDefault(); return toggleSelected(target); }
     // Pressing a layer that's part of a multi-selection keeps it, so dragging moves all of them.
     if (target && ed.multi.includes(target)) return;
     const artboardBackground = hit && e.target === hit && isArtboard(hit.dataset.nodeId) && !hit.classList.contains("is-selected");
-    if (!hit || artboardBackground) { e.preventDefault(); return startMarquee(e, hit ? hit.dataset.nodeId : null, target); }
+    if (!hit || artboardBackground) { e.preventDefault(); return startMarquee(e, hit ? hit.dataset.nodeId ?? null : null, target); }
     select(target);
   });
 
@@ -103,7 +112,7 @@ export function setup() {
     if (closestTo(e, "#stage-hud, #ctx-bar, #stage-pill")) return;
     if (ed.tool !== "select" || ed.editingId) return;
     const hit = closestTo(e, "#world [data-node-id]");
-    if (!hit) return;
+    if (!hit?.dataset.nodeId) return;
     const path = pathTo(hit.dataset.nodeId);
     const deepest = path[path.length - 1];
     const i = path.indexOf(ed.sel ?? "");
@@ -118,7 +127,7 @@ export function setup() {
     const placingEl = $("#comment-placing");
     if (ed.tool === "comment" && !ed.busy) {
       const hit = closestTo(e, "#world [data-node-id]");
-      const id = hit ? pickTarget(hit.dataset.nodeId) : null;
+      const id = hit?.dataset.nodeId ? pickTarget(hit.dataset.nodeId) : null;
       if (id !== ed.hoverId) { ed.hoverId = id; updateOverlay(); }
       if (id && ed.S?.nodes[id]) {
         const sr = stage.getBoundingClientRect();
@@ -132,7 +141,7 @@ export function setup() {
     if (placingEl) placingEl.style.display = "none";
     if (ed.busy || ed.tool !== "select") return;
     const hit = closestTo(e, "#world [data-node-id]");
-    const id = hit ? pickHover(hit.dataset.nodeId) : null;
+    const id = hit?.dataset.nodeId ? pickHover(hit.dataset.nodeId) : null;
     if (id !== ed.hoverId) { ed.hoverId = id; updateOverlay(); }
   });
   stage.addEventListener("pointerleave", () => { ed.hoverId = null; const p = $("#comment-placing"); if (p) p.style.display = "none"; updateOverlay(); });

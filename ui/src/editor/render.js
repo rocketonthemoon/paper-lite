@@ -1,6 +1,7 @@
 // Canvas rendering: the root CSS and per-artboard stylesheets, the keyed DOM sync of the design tree (only
 // changed nodes are rebuilt), the view transform and grid, and the measurements the overlay components draw
 // (labels, context bar, agents; ../components/canvas) plus the layer rows for the Layers panel.
+import { WeftRootCss } from "../../../shared/root-css.js";
 import { ed } from "./state.js";
 import { $, nodeOf, GRID, SVG_NS, SVG_TAGS, VOID_TAGS, app, commentsPanelEl, elOf, expanded, isArtboard, isDarkColor, isTextNode, markSelected, px, selectedIds, stage, viewKey, world } from "./core.js";
 import { renderInspector } from "./inspector.js";
@@ -9,42 +10,56 @@ import { renderPages } from "./pages.js";
 import { renderCommentPins, renderCommentsPanel, updateCommentsBadge } from "./comments.js";
 /**
  * What the canvas overlay components draw (canvas/*.svelte), measured by updateOverlay().
+ * @typedef {import("../../../server/types.js").Layer} Layer
+ * @typedef {import("../../../server/types.js").Comment} Comment
  * @typedef {{ id: string, name: string, dim: string, vp: number | null, sel: boolean, x: number, y: number, maxW: number }} OverlayLabel
  * @typedef {{ name: string, preview: boolean, canFlex: boolean, isFlex: boolean }} OverlayCtx
  * @typedef {{ x: number, y: number, w: number, h: number, color: string }} OverlayBox
  * @typedef {{ nodeId: string, look: boolean, color: string, name: string, sub: string, x: number, y: number, flipX: boolean, flipY: boolean }} OverlayCursor
  * @typedef {{ labels: OverlayLabel[], ctx: OverlayCtx | null, agents: { boxes: OverlayBox[], cursors: OverlayCursor[] },
  *   crumbs: { page: string, artboard: string } }} Overlay
+ * @typedef {{ id: string, name: string, depth: number, twist: string, draggable: boolean, artboard: boolean, sel: boolean,
+ *   agent: boolean, icon: string, dim: string | null, comments: { count: number, replied: boolean } | null }} LayerRow
  */
 
 // Root CSS: one project-wide stylesheet (variables, classes, states, @media, nesting), parsed and serialised by
-// /root-css.js exactly like on the server. The canvas renders it as a real stylesheet scoped to the world, with each
+// shared/root-css.js exactly like on the server. The canvas renders it as a real stylesheet scoped to the world, with each
 // layer's own styles as a rule between the base classes and the state / media / nested rules, the same cascade as
 // the exported components.css. Layer classes are prefixed (wc-card) so they can't pick up the editor's own CSS.
 export const rootOf = () => ed.S?.rootCss || { vars: {}, rules: [] };
 export const definedClassList = () => WeftRootCss.definedClasses(rootOf());
+/** @param {string} name @returns {Record<string, string>} */
 export const baseStylesOf = (name) => Object.assign({}, ...rootOf().rules.filter((r) => !r.media && r.selector === `.${name}`).map((r) => r.styles));
+/** @param {string} name */
 export const rulesUsing = (name) => rootOf().rules.filter((r) => WeftRootCss.classesIn(r.selector).includes(name) && !(WeftRootCss.isBase(r) && r.selector === `.${name}`));
 // The inspector sits outside the canvas, so swatches resolve var(--x) themselves.
+/** @param {unknown} v @param {number} [depth] @returns {string} */
 export const resolveVars = (v, depth = 0) => (depth > 8 ? String(v ?? "") : String(v ?? "").replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^)]*))?\)/g,
-  (m, name, fb) => (name in rootOf().vars ? resolveVars(rootOf().vars[name], depth + 1) : fb?.trim() || m)));
+  (/** @type {string} */ m, /** @type {string} */ name, /** @type {string | undefined} */ fb) => (name in rootOf().vars ? resolveVars(rootOf().vars[name], depth + 1) : fb?.trim() || m)));
+/** @param {string} k */
 export const kebabCss = (k) => WeftRootCss.kebab(k);
+/** @param {string} name */
 export const classUsage = (name) => Object.values(ed.S?.nodes || {}).filter((n) => n.classes?.includes(name)).length;
 
+/** @param {string} key */
 function scopedSheet(key) {
   let el = document.getElementById(key);
   if (!el) { el = document.createElement("style"); el.id = key; document.head.append(el); }
   return el;
 }
 // Layers under the given roots, as [id, own styles] for the canvas stylesheet.
+/** @param {Record<string, Layer>} nodes @param {string[]} rootIds @returns {[string, Record<string, string>][]} */
 export function layerStyleList(nodes, rootIds) {
+  /** @type {[string, Record<string, string>][]} */
   const out = [];
+  /** @param {string} id */
   const walk = (id) => { const n = nodes[id]; if (!n) return; out.push([id, n.styles]); (n.children || []).forEach(walk); };
   rootIds.forEach(walk);
   return out;
 }
 
 // Styles come from the canvas stylesheet (see renderCanvasCss); elements only carry their id and classes.
+/** @param {Record<string, Layer>} nodes @param {string} id @returns {HTMLElement | SVGElement} */
 export function buildNodeEl(nodes, id) {
   const n = nodes[id];
   if (!n) return document.createElement("div");
@@ -54,9 +69,9 @@ export function buildNodeEl(nodes, id) {
   for (const c of n.classes || []) el.classList.add(`${WeftRootCss.CANVAS_PREFIX}${c}`);
   if (svg) { for (const [k, v] of Object.entries(n.attrs || {})) el.setAttribute(k, v); (n.children || []).forEach((c) => el.append(buildNodeEl(nodes, c))); return el; }
   for (const [k, v] of Object.entries(n.attrs || {})) el.setAttribute(k, v);
-  if (n.tag === "button") el.type = "button";
-  if (n.tag === "a" || n.tag === "button" || n.attrs?.tabindex !== undefined) el.tabIndex = -1; // canvas layers never take focus; exports keep tabindex
-  if (n.tag === "img") el.draggable = false;
+  if (n.tag === "button") /** @type {HTMLButtonElement} */ (el).type = "button";
+  if (n.tag === "a" || n.tag === "button" || n.attrs?.tabindex !== undefined) /** @type {HTMLElement} */ (el).tabIndex = -1; // canvas layers never take focus; exports keep tabindex
+  if (n.tag === "img") /** @type {HTMLImageElement} */ (el).draggable = false;
   if (VOID_TAGS.has(n.tag)) return el;
   if (n.text) el.append(n.text);
   for (const c of n.children || []) el.append(buildNodeEl(nodes, c));
@@ -67,9 +82,12 @@ export function buildNodeEl(nodes, id) {
 // the server replace just the changed node objects in S.nodes, so "changed" is an identity check: builtFrom maps
 // each canvas element to the node object it was built from. Code that changes a canvas element directly (text
 // editing, drag/resize previews) calls markStale so the next render rebuilds it from the node.
+/** @type {WeakMap<Element, Layer>} */
 const builtFrom = new WeakMap();
+/** @param {Element | null | undefined} el */
 export const markStale = (el) => { if (el) builtFrom.delete(el); };
 
+/** @param {string | null | undefined} id @param {number | string | null} width */
 export function setViewportOverride(id, width) {
   if (!id) return;
   if (width && Number.isFinite(Number(width)) && Number(width) > 0) ed.viewportOverrides[id] = Math.round(Number(width));
@@ -78,6 +96,7 @@ export function setViewportOverride(id, width) {
 }
 
 // One element for node n: id, classes, attributes and text, without children.
+/** @param {Layer} n @returns {Element} */
 function nodeShell(n) {
   const svg = SVG_TAGS.has(n.tag);
   const el = svg ? document.createElementNS(SVG_NS, n.tag) : document.createElement(n.tag);
@@ -86,14 +105,15 @@ function nodeShell(n) {
   for (const c of n.classes || []) el.classList.add(`${WeftRootCss.CANVAS_PREFIX}${c}`);
   for (const [k, v] of Object.entries(n.attrs || {})) el.setAttribute(k, v);
   if (svg) return el;
-  if (n.tag === "button") el.type = "button";
-  if (n.tag === "a" || n.tag === "button" || n.attrs?.tabindex !== undefined) el.tabIndex = -1; // canvas layers never take focus; exports keep tabindex
-  if (n.tag === "img") el.draggable = false;
+  if (n.tag === "button") /** @type {HTMLButtonElement} */ (el).type = "button";
+  if (n.tag === "a" || n.tag === "button" || n.attrs?.tabindex !== undefined) /** @type {HTMLElement} */ (el).tabIndex = -1; // canvas layers never take focus; exports keep tabindex
+  if (n.tag === "img") /** @type {HTMLImageElement} */ (el).draggable = false;
   if (!VOID_TAGS.has(n.tag) && n.text) el.append(n.text);
   return el;
 }
 
 // Bring `el` (or a new element) up to date with node `id`, reusing child elements whose nodes didn't change.
+/** @param {Record<string, Layer>} nodes @param {string} id @param {Element | undefined} el @returns {Element} */
 function syncNodeEl(nodes, id, el) {
   const n = nodes[id];
   if (!n) return document.createElement("div");
@@ -108,6 +128,7 @@ function syncNodeEl(nodes, id, el) {
 }
 
 // Make `parent`'s element children exactly `childIds`, taking elements to reuse from `from` (the old element).
+/** @param {Record<string, Layer>} nodes @param {string[]} childIds @param {Element} parent @param {Element | undefined} from */
 function syncChildEls(nodes, childIds, parent, from) {
   const cur = parent.children;
   // Usual case: same children in the same order. Sync each in place without building a lookup.
@@ -122,8 +143,9 @@ function syncChildEls(nodes, childIds, parent, from) {
       return;
     }
   }
+  /** @type {Map<string, Element>} */
   const prev = new Map();
-  if (from) for (const c of from.children) if (c.dataset?.nodeId) prev.set(c.dataset.nodeId, c);
+  if (from) for (const c of /** @type {HTMLCollectionOf<HTMLElement>} */ (from.children)) if (c.dataset?.nodeId) prev.set(c.dataset.nodeId, c);
   const kids = childIds.map((cid) => syncNodeEl(nodes, cid, prev.get(cid)));
   if (kids.length === cur.length && kids.every((k, i) => k === cur[i])) return;
   const texts = [...parent.childNodes].filter((x) => x.nodeType === Node.TEXT_NODE);
@@ -137,17 +159,19 @@ function syncChildEls(nodes, childIds, parent, from) {
 // mentions, instead of every element on the canvas.
 const NODE_CLASS = "wn-";
 function renderCanvasCss() {
+  const S = ed.S;
+  if (!S) return;
   const { head, tail } = WeftRootCss.canvasCssParts(rootOf(), "#world");
   const headEl = scopedSheet("canvas-css");
   if (headEl.textContent !== head) headEl.textContent = head;
   const tailEl = scopedSheet("canvas-css-tail");
   if (headEl.nextElementSibling !== tailEl && !(/** @type {HTMLElement | null} */ (headEl.nextElementSibling))?.dataset.artboardCss) headEl.after(tailEl);
   const keep = new Set();
-  for (const ab of ed.S.nodes[ed.S.rootId].children) {
+  for (const ab of S.nodes[S.rootId].children) {
     const key = `canvas-css-ab-${ab}`;
     let el = document.getElementById(key);
     if (!el) { el = document.createElement("style"); el.id = key; el.dataset.artboardCss = "1"; tailEl.before(el); }
-    const css = WeftRootCss.layerCss(layerStyleList(ed.S.nodes, [ab]), "#world", (id) => `.${NODE_CLASS}${id}`);
+    const css = WeftRootCss.layerCss(layerStyleList(S.nodes, [ab]), "#world", (id) => `.${NODE_CLASS}${id}`);
     if (el.textContent !== css) el.textContent = css;
     keep.add(el);
   }
@@ -156,11 +180,12 @@ function renderCanvasCss() {
 }
 
 export function render() {
-  if (!ed.S) return;
+  const S = ed.S;
+  if (!S) return;
   if (ed.editingId || ed.busy || ed.pointerHeld) { ed.pendingRender = true; return; }
   ed.pendingRender = false;
-  if (ed.pendingSel && ed.S.nodes[ed.pendingSel]) { ed.sel = ed.pendingSel; ed.pendingSel = null; ed.multi = []; shareSelection(); }
-  if (ed.pendingMulti && ed.pendingMulti.every((id) => ed.S.nodes[id])) {
+  if (ed.pendingSel && S.nodes[ed.pendingSel]) { ed.sel = ed.pendingSel; ed.pendingSel = null; ed.multi = []; shareSelection(); }
+  if (ed.pendingMulti && ed.pendingMulti.every((id) => S.nodes[id])) {
     ed.multi = ed.pendingMulti.length > 1 ? ed.pendingMulti : [];
     ed.sel = ed.pendingMulti[ed.pendingMulti.length - 1] ?? null;
     ed.pendingMulti = null;
@@ -168,20 +193,20 @@ export function render() {
   }
   // Layers deleted (here or by an agent) leave the selection.
   if (ed.multi.length) {
-    ed.multi = ed.multi.filter((id) => ed.S.nodes[id]);
+    ed.multi = ed.multi.filter((id) => S.nodes[id]);
     if (ed.multi.length < 2) { ed.sel = ed.multi[0] ?? null; ed.multi = []; }
     else if (!(ed.sel && ed.multi.includes(ed.sel))) ed.sel = ed.multi[ed.multi.length - 1];
   }
-  if (ed.sel && !ed.S.nodes[ed.sel]) ed.sel = null;
-  if (ed.hoverId && !ed.S.nodes[ed.hoverId]) ed.hoverId = null;
-  stage.style.background = ed.S.nodes[ed.S.rootId].styles.backgroundColor || "";
+  if (ed.sel && !S.nodes[ed.sel]) ed.sel = null;
+  if (ed.hoverId && !S.nodes[ed.hoverId]) ed.hoverId = null;
+  stage.style.background = S.nodes[S.rootId].styles.backgroundColor || "";
   updateGrid();
-  $("#stage-page-name").textContent = ed.S.nodes[ed.S.rootId].name || "Page 1";
+  $("#stage-page-name").textContent = S.nodes[S.rootId].name || "Page 1";
   renderPages();
   renderCanvasCss();
   window.weft.events.dispatchEvent(new Event("root-vars")); // RootVars.svelte
-  syncChildEls(ed.S.nodes, ed.S.nodes[ed.S.rootId].children, world, world);
-  for (const abId of ed.S.nodes[ed.S.rootId].children) {
+  syncChildEls(S.nodes, S.nodes[S.rootId].children, world, world);
+  for (const abId of S.nodes[S.rootId].children) {
     const el = elOf(abId);
     if (!el) continue;
     const vw = ed.viewportOverrides[abId];
@@ -190,10 +215,10 @@ export function render() {
   }
   const onb = $("#empty-onboarding");
   if (onb) {
-    const isEmpty = ed.S.nodes[ed.S.rootId].children.length === 0;
+    const isEmpty = S.nodes[S.rootId].children.length === 0;
     onb.hidden = !isEmpty;
     if (isEmpty) {
-      const pgName = ed.S.nodes[ed.S.rootId].name || "Page 1";
+      const pgName = S.nodes[S.rootId].name || "Page 1";
       $("#onb-desc").textContent = `Create a screen preset below, press F to draw a frame, or let Claude Code write HTML directly to ${pgName}.`;
       $("#onb-mcp-cmd").textContent = `claude mcp add --transport http weft ${location.origin}/mcp`;
     }
@@ -231,6 +256,7 @@ function updateGrid() {
   st.setProperty("--grid-ab-minor", showMinor ? "rgba(0, 0, 255, 0.07)" : "transparent");
 }
 
+/** @param {Element} el */
 export function rectOnStage(el) {
   const s = stage.getBoundingClientRect(), r = el.getBoundingClientRect();
   return { x: r.left - s.left, y: r.top - s.top, w: r.width, h: r.height };
@@ -238,34 +264,45 @@ export function rectOnStage(el) {
 
 // Layout size in canvas px. SVG shapes (svg, circle, path, …) have no offsetWidth/offsetHeight, so fall back to
 // their rendered box divided by the zoom.
+/** @param {Element} el */
 export function layoutSize(el) {
-  if (el.offsetWidth !== undefined) return { w: el.offsetWidth, h: el.offsetHeight };
+  const hel = /** @type {HTMLElement} */ (el);
+  if (hel.offsetWidth !== undefined) return { w: hel.offsetWidth, h: hel.offsetHeight };
   const r = el.getBoundingClientRect(), z = ed.view.z || 1;
   return { w: r.width / z, h: r.height / z };
 }
 
+/** @param {HTMLElement} box @param {{ x: number, y: number, w: number, h: number } | null} r */
 export function placeBox(box, r) {
   if (!r) { box.style.display = "none"; return; }
   Object.assign(box.style, { display: "block", left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
 }
 
+/** @param {string} nid */
 function nodePageId(nid) {
-  let n = ed.S?.nodes?.[nid];
-  while (n?.parentId && ed.S.nodes[n.parentId]) n = ed.S.nodes[n.parentId];
-  return n && ed.S.pages?.includes(n.id) ? n.id : null;
+  const S = ed.S;
+  if (!S) return null;
+  let n = S.nodes?.[nid];
+  while (n?.parentId && S.nodes[n.parentId]) n = S.nodes[n.parentId];
+  return n && S.pages?.includes(n.id) ? n.id : null;
 }
+/** @param {Comment} c */
 export function commentPageId(c) {
   return nodePageId(c.nodeId) || c.pageId || ed.S?.rootId || null;
 }
 export function pageCommentsList() {
-  if (!ed.S) return [];
-  return ed.comments.filter((c) => commentPageId(c) === ed.S.rootId);
+  const S = ed.S;
+  if (!S) return [];
+  return ed.comments.filter((c) => commentPageId(c) === S.rootId);
 }
 export function commentPinMap() {
+  const S = ed.S;
+  if (!S) return new Map();
+  /** @type {Map<string, number>} */
   const map = new Map();
   let numIdx = 0;
   for (const c of pageCommentsList()) {
-    if (c.status !== "resolved" && ed.S.nodes[c.nodeId]) {
+    if (c.status !== "resolved" && S.nodes[c.nodeId]) {
       numIdx += 1;
       map.set(c.id, numIdx);
     }
@@ -277,21 +314,24 @@ export function commentPinMap() {
 // ui/src/components/canvas/*.svelte. This measures where everything sits (it owns the canvas DOM and view), hands that
 // over as window.weft.overlay, and still places the selection and hover boxes and the context bar itself.
 export function updateOverlay() {
-  if (!ed.S || !window.weft) return;
+  const S = ed.S;
+  if (!S || !window.weft) return;
   const selected = new Set(selectedIds());
+  /** @param {string | undefined} v */
   const hug = (v) => (!v || v === "auto" || v === "fit-content" ? "Hug" : px(v));
-  const labels = ed.S.nodes[ed.S.rootId].children.flatMap((id) => {
+  const labels = S.nodes[S.rootId].children.flatMap((id) => {
     const el = elOf(id);
     if (!el) return [];
-    const r = rectOnStage(el), st = ed.S.nodes[id].styles;
+    const r = rectOnStage(el), st = S.nodes[id].styles;
     const vp = ed.viewportOverrides[id] || null;
     const wLabel = vp ? `${vp}px` : hug(st.width);
     const dim = r.w > 180 || vp ? `${wLabel} × ${hug(st.height)} · ${Math.round(ed.view.z * 100)}%` : "";
-    return [{ id, name: ed.S.nodes[id].name, dim, vp, sel: selected.has(id), x: r.x, y: r.y - 20, maxW: Math.max(40, r.w) }];
+    return [{ id, name: S.nodes[id].name, dim, vp, sel: selected.has(id), x: r.x, y: r.y - 20, maxW: Math.max(40, r.w) }];
   });
   const selEl = ed.sel && elOf(ed.sel);
   // Several layers: the selection box goes around all of them (no resize handles), and each gets its own outline.
-  const multiRects = ed.multi.length ? ed.multi.map((id) => elOf(id)).filter(Boolean).map(rectOnStage) : [];
+  const multiRects = ed.multi.length ? ed.multi.flatMap((id) => { const el = elOf(id); return el ? [rectOnStage(el)] : []; }) : [];
+  /** @param {{ x: number, y: number, w: number, h: number }[]} rs */
   const unionOf = (rs) => {
     const x0 = Math.min(...rs.map((r) => r.x)), y0 = Math.min(...rs.map((r) => r.y));
     return { x: x0, y: y0, w: Math.max(...rs.map((r) => r.x + r.w)) - x0, h: Math.max(...rs.map((r) => r.y + r.h)) - y0 };
@@ -313,7 +353,7 @@ export function updateOverlay() {
     return [{ x: r.x - 9, y: r.y - 9, w: r.w + 18, h: r.h + 18, color }]; // the color of the agent working there
   });
   const cursors = ed.agentCursors.flatMap((c) => {
-    const els = (c.nodeIds || []).map(elOf).filter(Boolean);
+    const els = (c.nodeIds || []).flatMap((id) => { const el = elOf(id); return el ? [el] : []; });
     if (!els.length) return [];
     const rs = els.map(rectOnStage);
     const cx = Math.max(12, Math.min(stage.clientWidth - 24, Math.max(...rs.map((r) => r.x + r.w)) - 6));
@@ -331,10 +371,10 @@ export function updateOverlay() {
       if (Math.abs(a.x - b.x) < 200 && Math.abs(a.y - b.y) < 54) b.y = a.y + (b.flipY ? -54 : 54);
     }
   }
-  const root = ed.S.nodes[ed.S.rootId];
+  const root = S.nodes[S.rootId];
   let ab = nodeOf(ed.sel);
-  while (ab && ab.parentId !== ed.S.rootId) ab = nodeOf(ab.parentId);
-  const abNode = ab || ed.S.nodes[root.children[0]];
+  while (ab && ab.parentId !== S.rootId) ab = nodeOf(ab.parentId);
+  const abNode = ab || S.nodes[root.children[0]];
   const crumbs = { page: root.name || "Page 1", artboard: abNode ? abNode.name : (root.children.length ? "" : "Empty canvas") };
   window.weft.overlay = { labels, ctx, agents: { boxes, cursors }, crumbs };
   window.weft.events.dispatchEvent(new Event("overlay"));
@@ -346,7 +386,7 @@ export function updateOverlay() {
   const outlines = $("#multi-boxes");
   while (outlines.children.length > multiRects.length) outlines.lastChild?.remove();
   while (outlines.children.length < multiRects.length) outlines.append(Object.assign(document.createElement("span"), { className: "multi-box" }));
-  multiRects.forEach((r, i) => placeBox(outlines.children[i], r));
+  multiRects.forEach((r, i) => placeBox(/** @type {HTMLElement} */ (outlines.children[i]), r));
   // Contextual quick-action bar above the selection (kept clear of the artboard label, pill and HUD), placed after
   // its contents are rendered so its size is known.
   const ctxBar = $("#ctx-bar");
@@ -373,8 +413,9 @@ export const ICONS = {
   vec: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1.5 14 4v4.5c0 3.3-2.6 5.4-6 6.5-3.4-1.1-6-3.2-6-6.5V4z"/></svg>`,
   img: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M2 12l4-4 3 3 2-2 3 3"/></svg>`,
 };
+/** @param {Layer} n */
 export function iconFor(n) {
-  if (n.parentId === ed.S.rootId) return ICONS.frame;
+  if (n.parentId === ed.S?.rootId) return ICONS.frame;
   if (n.tag === "img") return ICONS.img;
   if (SVG_TAGS.has(n.tag)) return ICONS.vec;
   if (isTextNode(n.id)) return ICONS.text;
@@ -384,12 +425,15 @@ export function iconFor(n) {
 // The tree is ui/src/components/LayersPanel.svelte. This builds its rows (it needs the editor's state: selection,
 // expanded artboards, agents, comments) and hands them over through window.weft.
 export function layerRows() {
+  const S = ed.S;
   const selected = new Set(selectedIds());
-  if (!ed.S) return { rows: [], filtered: false };
-  for (let p = ed.sel && ed.S.nodes[ed.sel]?.parentId; p && p !== ed.S.rootId; p = ed.S.nodes[p]?.parentId) expanded.add(p);
+  if (!S) return { rows: /** @type {LayerRow[]} */ ([]), filtered: false };
+  for (let p = ed.sel && S.nodes[ed.sel]?.parentId; p && p !== S.rootId; p = S.nodes[p]?.parentId) expanded.add(p);
   const agentIds = new Set(ed.agentNodes.map((a) => a.id));
   const q = ed.layerFilter.trim().toLowerCase();
+  /** @type {LayerRow[]} */
   const rows = [];
+  /** @param {string} id @param {Layer} n @param {number} depth @param {string} twist */
   const row = (id, n, depth, twist) => {
     const open = ed.comments.filter((c) => c.nodeId === id && c.status !== "resolved");
     rows.push({
@@ -398,32 +442,35 @@ export function layerRows() {
       depth,
       twist, // "open" | "closed" | "none"
       draggable: !q,
-      artboard: n.parentId === ed.S.rootId,
+      artboard: n.parentId === S.rootId,
       sel: selected.has(id),
       agent: agentIds.has(id),
       icon: iconFor(n),
-      dim: n.parentId === ed.S.rootId ? `${px(n.styles.width || "auto")}×${px(n.styles.height || "auto")}` : null,
+      dim: n.parentId === S.rootId ? `${px(n.styles.width || "auto")}×${px(n.styles.height || "auto")}` : null,
       comments: open.length ? { count: open.length, replied: open.some((c) => c.status === "replied") } : null,
     });
   };
   if (q) {
+    /** @param {Layer} n */
     const match = (n) => n.name.toLowerCase().includes(q) || n.tag.toLowerCase().includes(q) || (n.text && n.text.toLowerCase().includes(q));
+    /** @param {string} id */
     const visit = (id) => {
-      const n = ed.S.nodes[id];
+      const n = S.nodes[id];
       if (!n) return;
       if (match(n)) row(id, n, 0, "none");
       n.children.forEach(visit);
     };
-    ed.S.nodes[ed.S.rootId].children.forEach(visit);
+    S.nodes[S.rootId].children.forEach(visit);
   } else {
+    /** @param {string} id @param {number} depth */
     const walk = (id, depth) => {
-      const n = ed.S.nodes[id];
+      const n = S.nodes[id];
       const has = n.children.length > 0;
       const open = expanded.has(id);
       row(id, n, depth, has ? (open ? "open" : "closed") : "none");
       if (has && open) n.children.forEach((c) => walk(c, depth + 1));
     };
-    ed.S.nodes[ed.S.rootId].children.forEach((c) => walk(c, 0));
+    S.nodes[S.rootId].children.forEach((c) => walk(c, 0));
   }
   return { rows, filtered: Boolean(q) };
 }

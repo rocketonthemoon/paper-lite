@@ -19,9 +19,8 @@ const AUTHOR = { name: "weft", email: "weft@localhost" };
 const TRAILER_RE = /^Weft-([A-Za-z]+):\s?(.*)$/gm;
 
 /**
- * A checkpoint as listed: a commit on `main` with weft's trailers.
- * @typedef {{ id: string, name: string, auto: boolean, kind: string, at: string, historyId: string | null,
- *   layerCount: number, commit?: string | null }} Checkpoint
+ * @typedef {import("./types.js").Checkpoint} Checkpoint
+ * @typedef {import("./types.js").RemoteStatus} RemoteStatus
  * @typedef {{ url: string, username?: string, token?: string, autoPush?: boolean, lastPushAt?: string | null,
  *   lastPullAt?: string | null, lastError?: string | null }} RemoteConfig
  */
@@ -101,7 +100,7 @@ export function validateRemoteUrl(url) {
 // Turn isomorphic-git's errors into messages a person can act on.
 /** @param {unknown} error @param {string} action */
 function remoteError(error, action) {
-  const err = /** @type {any} */ (error);
+  const err = /** @type {{ code?: string, statusCode?: number, data?: { statusCode?: number, response?: string }, message?: string }} */ (error);
   const code = err?.code || "";
   const status = err?.data?.statusCode;
   if (code === "HttpError" && (status === 401 || status === 403)) return new GitError(401, `The git host refused the token while trying to ${action}. Check the token and that it can read and write this repository.`);
@@ -286,6 +285,7 @@ export class CheckpointRepo {
   }
 
   // What the browser and agents may see: never the token.
+  /** @returns {Promise<RemoteStatus>} */
   async publicRemote() {
     const cfg = await this.readRemote();
     if (!cfg) return { connected: false };
@@ -302,7 +302,7 @@ export class CheckpointRepo {
   }
 
   // Save the remote. An omitted token keeps the saved one (so the UI can change settings without re-pasting it).
-  /** @param {{ url?: string, token?: string, username?: string, autoPush?: boolean }} remote */
+  /** @param {{ url?: string, token?: string, username?: string, autoPush?: boolean }} remote @returns {Promise<RemoteStatus>} */
   async setRemote({ url, token, username, autoPush }) {
     /** @type {Partial<RemoteConfig>} */
     const prev = (await this.readRemote()) || {};
@@ -321,6 +321,7 @@ export class CheckpointRepo {
     return this.publicRemote();
   }
 
+  /** @returns {Promise<RemoteStatus>} */
   async clearRemote() {
     await fsp.rm(this.remoteFile, { force: true });
     return { connected: false };
@@ -381,7 +382,7 @@ export class CheckpointRepo {
       try {
         fetched = await git.fetch({ ...opts, ref: BRANCH, singleBranch: true, tags: false });
       } catch (err) {
-        if (/** @type {any} */ (err)?.code === "NotFoundError") { // the remote has branches, but no `main` yet
+        if (/** @type {{ code?: string }} */ (err)?.code === "NotFoundError") { // the remote has branches, but no `main` yet
           await this.noteRemote({ lastPullAt: new Date().toISOString(), lastError: null });
           return { pulled: false, mode: "empty-remote", added: 0 };
         }
