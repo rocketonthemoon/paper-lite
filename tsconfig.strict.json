@@ -8,6 +8,6 @@
     "server/mcp-stdio.js", "server/audit.js", "server/icons.js", "server/html-import.js",
     "server/fonts.js", "server/renderer.js", "server/checkpoint-store.js", "server/design-tokens.js", "server/components.js",
     "server/mcp-tools.js", "server/export.js", "server/comments.js", "server/presence.js",
-    "server/design-system.js"
+    "server/design-system.js", "server/preview.js"
   ]
 }
