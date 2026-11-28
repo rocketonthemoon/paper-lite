@@ -167,10 +167,11 @@ export function connect() {
 }
 
 // Listeners and initial state; ./index.js runs each module's setup() once, in startup order.
-export function setup() {
-  // Bridge to the Svelte components in ui/src (loaded after this script): helpers they call and live data they
-  // render. renderHistory() hands the latest history to the Svelte History panel (ui/src/components/HistoryPanel).
-  window.weft = {
+// Bridge to the Svelte components in ui/src (loaded after this script): helpers they call and live data they
+// render. renderHistory() hands the latest history to the Svelte History panel (ui/src/components/HistoryPanel).
+// Its return type is window.weft's type (ui/src/globals.d.ts).
+export function weftBridge() {
+  return {
     api, toast, clock, stamp, fullStamp, history: hist, events: new EventTarget(),
     // Command palette (CommandPalette.svelte)
     cmdkEntries: () => buildCmdkEntries(),
@@ -243,6 +244,10 @@ export function setup() {
     labelPointerDown: (e, id) => labelPointerDown(e, id),
     renameRow: (id) => renameRow(id),
   };
+}
+
+export function setup() {
+  window.weft = weftBridge();
   $("#right-tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) setRightTab(b.dataset.tab); });
 
   $("#empty-onboarding")?.addEventListener("click", (e) => {

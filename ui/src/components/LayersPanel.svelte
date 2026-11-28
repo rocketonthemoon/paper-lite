@@ -22,7 +22,7 @@
   // ---- rename (double-click a row, or an artboard label on the canvas)
   let renaming = $state(null);
   let draft = $state("");
-  weft.events.addEventListener("layer-rename", (e) => startRename(e.detail));
+  weft.events.addEventListener("layer-rename", (e) => startRename(/** @type {CustomEvent} */ (e).detail));
   function startRename(id) {
     const row = rows.find((r) => r.id === id);
     if (!row) return;

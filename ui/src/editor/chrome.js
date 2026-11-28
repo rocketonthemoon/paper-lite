@@ -74,7 +74,7 @@ export function setup() {
     if (b.dataset.tool) setTool(b.dataset.tool);
   });
   $("#export-btn").addEventListener("click", () => openExportMenu());
-  document.addEventListener("pointerdown", (e) => { if (!exportMenu.hidden && !e.target.closest("#export-menu, #export-btn")) openExportMenu(false); });
+  document.addEventListener("pointerdown", (e) => { if (!exportMenu.hidden && !/** @type {Element} */ (e.target).closest("#export-menu, #export-btn")) openExportMenu(false); });
   $("#layer-filter").addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       e.stopPropagation(); e.preventDefault();
@@ -100,7 +100,7 @@ export function setup() {
   $("#show-ui").addEventListener("click", () => setUiHidden(false));
   $("#zoom-btn").addEventListener("click", () => setZoomMenuOpen($("#zoom-menu").hidden));
   $("#zoom-menu").addEventListener("click", (e) => { const b = e.target.closest("[data-zoom]"); if (!b) return; setZoomMenuOpen(false); zoomCmd(b.dataset.zoom); });
-  document.addEventListener("pointerdown", (e) => { if (!$("#zoom-menu").hidden && !e.target.closest("#zoom-menu, #zoom-btn")) setZoomMenuOpen(false); });
+  document.addEventListener("pointerdown", (e) => { if (!$("#zoom-menu").hidden && !/** @type {Element} */ (e.target).closest("#zoom-menu, #zoom-btn")) setZoomMenuOpen(false); });
   $("#hud-fit").addEventListener("click", () => zoomCmd("fit"));
   $("#hud-hide-ui").addEventListener("click", () => setUiHidden());
   $("#hide-ui").addEventListener("click", () => setUiHidden(true));

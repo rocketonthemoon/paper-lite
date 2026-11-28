@@ -34,7 +34,7 @@ const CMDK_ICONS = {
 
 export function openCmdk(open = cmdkEl.hidden) {
   // Release focus on close so canvas shortcuts (V, F, Delete…) work right away.
-  if (!open && cmdkEl.contains(document.activeElement)) document.activeElement.blur();
+  if (!open && cmdkEl.contains(document.activeElement)) /** @type {HTMLElement} */ (document.activeElement).blur();
   cmdkEl.hidden = !open;
   if (open) {
     openExportMenu(false);

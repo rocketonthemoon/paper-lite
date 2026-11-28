@@ -56,16 +56,21 @@ export const isDarkColor = (c) => {
   const lum = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
   return lum < 0.45;
 };
+let toastTimer;
 export function toast(msg, { agent = false, action = null, onAction = null, ms = 1600 } = {}) {
   const t = $("#toast");
   ed.toastNow = { msg: String(msg), agent, action, onAction };
   window.weft?.events.dispatchEvent(new Event("toast")); // before window.weft exists, main.js replays it
   t.classList.add("show");
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => t.classList.remove("show"), action ? Math.max(ms, 5000) : ms);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), action ? Math.max(ms, 5000) : ms);
 }
 
 // `onError(status, data)`: handle an error response yourself (return true) instead of the default toast.
+/**
+ * @param {string} method @param {string} url @param {unknown} [body]
+ * @param {{ onError?: (status: number, data: any) => boolean | undefined | void }} [opts]
+ */
 export async function api(method, url, body, { onError } = {}) {
   try {
     const res = await fetch(url, {

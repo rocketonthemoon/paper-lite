@@ -18,5 +18,5 @@ export function projectMenuModel() {
 // Listeners and initial state; ./index.js runs each module's setup() once, in startup order.
 export function setup() {
   $("#project-btn").addEventListener("click", () => openProjectMenu());
-  document.addEventListener("pointerdown", (e) => { if (!projectMenu.hidden && !e.target.closest("#project-menu, #project-btn")) openProjectMenu(false); });
+  document.addEventListener("pointerdown", (e) => { if (!projectMenu.hidden && !/** @type {Element} */ (e.target).closest("#project-menu, #project-btn")) openProjectMenu(false); });
 }

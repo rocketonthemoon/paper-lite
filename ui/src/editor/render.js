@@ -132,7 +132,7 @@ function renderCanvasCss() {
   const headEl = scopedSheet("canvas-css");
   if (headEl.textContent !== head) headEl.textContent = head;
   const tailEl = scopedSheet("canvas-css-tail");
-  if (headEl.nextElementSibling !== tailEl && !headEl.nextElementSibling?.dataset.artboardCss) headEl.after(tailEl);
+  if (headEl.nextElementSibling !== tailEl && !(/** @type {HTMLElement | null} */ (headEl.nextElementSibling))?.dataset.artboardCss) headEl.after(tailEl);
   const keep = new Set();
   for (const ab of ed.S.nodes[ed.S.rootId].children) {
     const key = `canvas-css-ab-${ab}`;

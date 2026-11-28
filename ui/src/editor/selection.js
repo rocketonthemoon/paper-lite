@@ -56,9 +56,10 @@ export function previewSelection(ids) {
   updateOverlay();
 }
 
+let shareTimer;
 export function shareSelection() {
-  clearTimeout(shareSelection.t);
-  shareSelection.t = setTimeout(() => api("POST", "/api/selection", { ids: selectedIds() }), 120);
+  clearTimeout(shareTimer);
+  shareTimer = setTimeout(() => api("POST", "/api/selection", { ids: selectedIds() }), 120);
 }
 
 // Several edits as one undo step (see POST /api/nodes/batch).
@@ -165,7 +166,7 @@ export async function createNode(body, { edit = false } = {}) {
 export function setTool(t) {
   ed.tool = t;
   ed.toolEpoch += 1;
-  document.querySelectorAll(".tool").forEach((b) => b.classList.toggle("on", b.dataset.tool === t));
+  /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll(".tool")).forEach((b) => b.classList.toggle("on", b.dataset.tool === t));
   stage.className = `tool-${t}`;
   updateOverlay();
 }

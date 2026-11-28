@@ -9,7 +9,7 @@ export const dashEl = $("#dashboard"), dashContent = $("#dash-content"), dashMen
 let dashQuery = "", dashSort = "updated", dashView = localStorage.getItem("paper-lite:dash-view") || "grid";
 const dashPreviews = new Map();
 
-const applyDashViewSeg = () => document.querySelectorAll("[data-dash-view]").forEach((b) => b.classList.toggle("on", b.dataset.dashView === dashView));
+const applyDashViewSeg = () => /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("[data-dash-view]")).forEach((b) => b.classList.toggle("on", b.dataset.dashView === dashView));
 
 function closeDashMenu() {
   dashMenu.hidden = true;
@@ -230,7 +230,7 @@ export function setup() {
   });
   $("#dash-search-clear").addEventListener("click", () => { clearDashSearch(); $("#dash-search").focus(); });
   $("#dash-sort").addEventListener("change", (e) => { dashSort = e.target.value; renderDashboard(); });
-  document.querySelectorAll("[data-dash-view]").forEach((b) => b.addEventListener("click", () => {
+  /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("[data-dash-view]")).forEach((b) => b.addEventListener("click", () => {
     dashView = b.dataset.dashView;
     localStorage.setItem("paper-lite:dash-view", dashView);
     applyDashViewSeg();
@@ -251,6 +251,6 @@ export function setup() {
     copyText(`claude mcp add --transport http weft ${location.origin}/mcp`, "Copied MCP command");
   });
   dashModal.addEventListener("pointerdown", (e) => { if (e.target === dashModal) closeDashModal(); });
-  document.addEventListener("pointerdown", (e) => { if (!dashMenu.hidden && !e.target.closest("#dash-menu, [data-dash-menu]")) closeDashMenu(); });
+  document.addEventListener("pointerdown", (e) => { if (!dashMenu.hidden && !/** @type {Element} */ (e.target).closest("#dash-menu, [data-dash-menu]")) closeDashMenu(); });
   window.addEventListener("hashchange", () => openDashboard(location.hash === "#dashboard"));
 }

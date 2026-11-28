@@ -16,7 +16,7 @@
   weft.events.addEventListener("inspector", (e) => {
     const scroll = host.scrollTop;
     m = weft.inspectorModel();
-    if (e.detail?.force) forced += 1;
+    if ((/** @type {CustomEvent} */ (e)).detail?.force) forced += 1;
     flushSync();
     host.scrollTop = scroll;
   });
