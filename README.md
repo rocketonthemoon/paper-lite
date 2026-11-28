@@ -2,6 +2,23 @@
 
 A self-hosted HTML/CSS design canvas with a built-in MCP server. AI agents build designs out of real HTML and CSS while you watch, comment, review history, and edit live in the browser.
 
+![The weft editor: layers and pages on the left, the live canvas with a section selected, and the Design inspector bound to the project's root CSS](docs/images/weft-studio.png)
+
+## Why weft
+
+Most design tools store vectors that your coding agent has to guess how to rebuild. In weft the design file is the code:
+
+| | Canvas design tools | weft |
+| --- | --- | --- |
+| File format | Proprietary vectors and frames | Real HTML elements styled by one root CSS |
+| Agent access | Screenshots, plugins or read-only exports | 62 MCP tools to write, inspect, audit and export |
+| Handoff | Redlines, then someone rebuilds it in code | React JSX, HTML, or a ZIP with `tokens.css` and `icons.svg` |
+| Design tokens | Styles kept in sync by hand | CSS variables, exported as W3C `tokens.json` |
+| History | Cloud version history | Checkpoints as git commits, pushable to any remote |
+| Where it lives | Someone else's servers | Your machine: plain JSON files, Apache 2.0 |
+
+![The weft dashboard: project cards with an "Agent editing" badge, and the Agent activity feed with a Revert session button per agent run](docs/images/weft-dashboard.png)
+
 ## Features
 
 - **Real HTML layers.** Artboards are plain DOM elements (`div`, `section`, `button`, `svg`, …) styled by the shared root CSS plus their own camelCase styles, not a proprietary vector format.
