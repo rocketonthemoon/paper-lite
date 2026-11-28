@@ -2,11 +2,17 @@
 import { HttpError, ICON_NAME_RE, cleanClassList, cleanName, mergeAttrs, sanitizeSvgSpecNode } from "./model.js";
 import { htmlToSpecs } from "./html-import.js";
 
+/**
+ * @typedef {import("./types.js").Icon} Icon
+ * @typedef {import("./types.js").LayerSpec} LayerSpec
+ */
+
 export const MAX_ICONS = 200;
 
 /**
  * Parse and strictly sanitise a raw `<svg>...</svg>` string into a reusable icon asset.
  */
+/** @param {unknown} rawName @param {unknown} svgMarkup @returns {Icon} */
 export function parseSvgIcon(rawName, svgMarkup) {
   const name = String(rawName ?? "").trim();
   if (!ICON_NAME_RE.test(name)) {
@@ -37,6 +43,7 @@ export function parseSvgIcon(rawName, svgMarkup) {
   };
 }
 
+/** @param {any} node @param {string} defaultName @returns {LayerSpec & { styles: Record<string, any>, attrs: Record<string, any> }} */
 function toLayerSpec(node, defaultName) {
   const tag = node.tag || "svg";
   return {
@@ -45,13 +52,14 @@ function toLayerSpec(node, defaultName) {
     text: "",
     styles: structuredClone(node.styles || {}),
     attrs: structuredClone(node.attrs || {}),
-    children: (node.children || []).map((c) => toLayerSpec(c, c.tag[0].toUpperCase() + c.tag.slice(1))),
+    children: (node.children || []).map((/** @type {any} */ c) => toLayerSpec(c, c.tag[0].toUpperCase() + c.tag.slice(1))),
   };
 }
 
 /**
  * Expand an `<icon name="..." />` instance spec using its registered `iconAsset`.
  */
+/** @param {Icon} iconAsset @param {LayerSpec | Record<string, never>} [instanceSpec] @returns {LayerSpec} */
 export function expandIconAsset(iconAsset, instanceSpec = {}) {
   const expanded = toLayerSpec(iconAsset, instanceSpec.name || iconAsset.name);
   if (instanceSpec.styles && Object.keys(instanceSpec.styles).length) {
@@ -78,9 +86,12 @@ export function expandIconAsset(iconAsset, instanceSpec = {}) {
  * Recursively expand `{ tag: "icon", iconName }` specs across a parsed `htmlToSpecs` tree.
  * Unknown icons are skipped with a warning (consistent with write_html leniency).
  */
+/** @param {LayerSpec[]} specs @param {Record<string, Icon> | null | undefined} iconsMap @param {string[]} [warnings] @returns {LayerSpec[]} */
 export function expandIconSpecs(specs, iconsMap, warnings = []) {
   const map = iconsMap || {};
+  /** @param {LayerSpec[] | undefined} list @returns {LayerSpec[]} */
   const walkList = (list) => {
+    /** @type {LayerSpec[]} */
     const out = [];
     for (const sp of list || []) {
       if (sp.tag === "icon") {

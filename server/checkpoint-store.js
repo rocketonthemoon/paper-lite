@@ -18,7 +18,16 @@ const REF = `refs/heads/${BRANCH}`;
 const AUTHOR = { name: "weft", email: "weft@localhost" };
 const TRAILER_RE = /^Weft-([A-Za-z]+):\s?(.*)$/gm;
 
+/**
+ * A checkpoint as listed: a commit on `main` with weft's trailers.
+ * @typedef {{ id: string, name: string, auto: boolean, kind: string, at: string, historyId: string | null,
+ *   layerCount: number, commit?: string }} Checkpoint
+ * @typedef {{ url: string, username?: string, token?: string, autoPush?: boolean, lastPushAt?: string | null,
+ *   lastPullAt?: string | null, lastError?: string | null }} RemoteConfig
+ */
+
 export class GitError extends Error {
+  /** @param {number} status @param {string} message */
   constructor(status, message) {
     super(message);
     this.status = status;
@@ -26,12 +35,14 @@ export class GitError extends Error {
 }
 
 // Write `text` to `file` via a temp file, owner-readable only (it may hold a token).
+/** @param {string} file @param {string} text */
 async function writePrivate(file, text) {
   const tmp = `${file}.${process.pid}.tmp`;
   await fsp.writeFile(tmp, text, { encoding: "utf8", mode: 0o600 });
   await fsp.rename(tmp, file);
 }
 
+/** @param {Checkpoint} cp */
 function commitMessage(cp) {
   return [
     cp.name,
@@ -47,7 +58,9 @@ function commitMessage(cp) {
 }
 
 // Commit → checkpoint entry, or null for commits weft didn't make (merges, a README from the git host, …).
+/** @param {import("isomorphic-git").ReadCommitResult} entry @returns {Checkpoint | null} */
 function parseCommit({ oid, commit }) {
+  /** @type {Record<string, string>} */
   const t = {};
   for (const [, k, v] of commit.message.matchAll(TRAILER_RE)) t[k.toLowerCase()] = v.trim();
   if (!t.checkpoint) return null;
@@ -65,6 +78,7 @@ function parseCommit({ oid, commit }) {
 }
 
 // Default HTTPS username per host when a token is used as the password.
+/** @param {string} url */
 export function defaultUsername(url) {
   let host = "";
   try { host = new URL(url).hostname.toLowerCase(); } catch {}
@@ -74,6 +88,7 @@ export function defaultUsername(url) {
   return "git";
 }
 
+/** @param {unknown} url */
 export function validateRemoteUrl(url) {
   let u;
   try { u = new URL(String(url || "").trim()); } catch { throw new GitError(400, "Enter the repository's HTTPS URL, e.g. https://github.com/you/design.git"); }
@@ -84,7 +99,9 @@ export function validateRemoteUrl(url) {
 }
 
 // Turn isomorphic-git's errors into messages a person can act on.
-function remoteError(err, action) {
+/** @param {unknown} error @param {string} action */
+function remoteError(error, action) {
+  const err = /** @type {any} */ (error);
   const code = err?.code || "";
   const status = err?.data?.statusCode;
   if (code === "HttpError" && (status === 401 || status === 403)) return new GitError(401, `The git host refused the token while trying to ${action}. Check the token and that it can read and write this repository.`);
@@ -96,14 +113,18 @@ function remoteError(err, action) {
 }
 
 export class CheckpointRepo {
+  /** @param {string} gitdir @param {string} remoteFile */
   constructor(gitdir, remoteFile) {
     this.gitdir = gitdir;
     this.remoteFile = remoteFile;
+    /** @type {Promise<unknown>} */
     this.queue = Promise.resolve();
-    this.blobCache = new Map(); // file text -> blob oid, so unchanged layers aren't re-hashed
+    /** @type {Map<string, string>} file text -> blob oid, so unchanged layers aren't re-hashed */
+    this.blobCache = new Map();
   }
 
   // Run git work one job at a time per repo.
+  /** @template T @param {() => Promise<T>} job @returns {Promise<T>} */
   run(job) {
     const next = this.queue.then(job, job);
     this.queue = next.catch(() => {});
@@ -119,6 +140,7 @@ export class CheckpointRepo {
     try { return await git.resolveRef({ fs, gitdir: this.gitdir, ref: REF }); } catch { return null; }
   }
 
+  /** @param {string} text */
   async blob(text) {
     return (await this.blobs([text]))[0];
   }
@@ -128,13 +150,17 @@ export class CheckpointRepo {
   // a 6,000-layer checkpoint took ~10 s of mostly blocking work (now well under a second). Texts already stored
   // (the cache, or an object file that exists) are skipped. Each object goes to a temp file first and is renamed
   // into place, so a crash can't leave a truncated object behind.
+  /** @param {string[]} texts @returns {Promise<string[]>} */
   async blobs(texts) {
+    /** @type {string[]} */
     const oids = new Array(texts.length);
+    /** @type {number[]} */
     const todo = [];
     texts.forEach((text, i) => {
       const hit = this.blobCache.get(text);
       if (hit) oids[i] = hit; else todo.push(i);
     });
+    /** @type {Map<string, Promise<unknown>>} object folder -> its mkdir */
     const dirs = new Map(); // object folder -> its mkdir, shared by every write into it (awaited, not just started)
     for (let k = 0; k < todo.length; k += 128) {
       await Promise.all(todo.slice(k, k + 128).map(async (i) => {
@@ -159,6 +185,7 @@ export class CheckpointRepo {
   }
 
   // Commit `snapshot` ({ id, name, version, pages, rootId, nodes, rootCss }) as checkpoint `cp`. Returns the oid.
+  /** @param {Checkpoint} cp @param {Record<string, any> & { nodes: Record<string, unknown> }} snapshot @returns {Promise<string>} */
   commit(cp, snapshot) {
     return this.run(async () => {
       await this.ensure();
@@ -195,7 +222,9 @@ export class CheckpointRepo {
   list() {
     return this.run(async () => {
       if (!(await this.head())) return [];
+      /** @type {Set<string>} */
       const seen = new Set();
+      /** @type {Checkpoint[]} */
       const out = [];
       for (const entry of await git.log({ fs, gitdir: this.gitdir, ref: REF })) {
         if (seen.has(entry.oid)) continue;
@@ -209,6 +238,7 @@ export class CheckpointRepo {
   }
 
   // The document stored in a checkpoint commit.
+  /** @param {string} commitOid @returns {Promise<Record<string, any>>} */
   read(commitOid) {
     return this.run(async () => {
       // One cache for the whole read: without it isomorphic-git redoes its object lookup for every one of the
@@ -220,17 +250,19 @@ export class CheckpointRepo {
       if (!docEntry || !nodesEntry) throw new GitError(422, "This checkpoint commit is not a weft snapshot");
       // Loose objects (everything weft writes) are read directly with Node's zlib; objects that came in a packfile
       // (e.g. after a pull) go through isomorphic-git.
+      /** @param {string} oid */
       const readText = async (oid) => {
         try {
           const raw = inflateSync(await fsp.readFile(path.join(this.gitdir, "objects", oid.slice(0, 2), oid.slice(2))));
           return raw.subarray(raw.indexOf(0) + 1).toString("utf8");
         } catch (err) {
-          if (err.code !== "ENOENT") throw err;
+          if (/** @type {NodeJS.ErrnoException} */ (err).code !== "ENOENT") throw err;
           return Buffer.from((await git.readBlob({ fs, gitdir: this.gitdir, oid, cache })).blob).toString("utf8");
         }
       };
       const doc = JSON.parse(await readText(docEntry.oid));
       delete doc.format;
+      /** @type {Record<string, unknown>} */
       const nodes = {};
       const entries = (await git.readTree({ fs, gitdir: this.gitdir, oid: nodesEntry.oid, cache })).tree;
       for (let i = 0; i < entries.length; i += 256) {
@@ -243,6 +275,7 @@ export class CheckpointRepo {
   }
 
   // ----------------------------------------------------------------------------- remote
+  /** @returns {Promise<RemoteConfig | null>} */
   async readRemote() {
     try {
       const cfg = JSON.parse(await fsp.readFile(this.remoteFile, "utf8"));
@@ -269,7 +302,9 @@ export class CheckpointRepo {
   }
 
   // Save the remote. An omitted token keeps the saved one (so the UI can change settings without re-pasting it).
+  /** @param {{ url?: string, token?: string, username?: string, autoPush?: boolean }} remote */
   async setRemote({ url, token, username, autoPush }) {
+    /** @type {Partial<RemoteConfig>} */
     const prev = (await this.readRemote()) || {};
     const cleanUrl = url === undefined ? prev.url : validateRemoteUrl(url);
     if (!cleanUrl) throw new GitError(400, "A repository URL is required");
@@ -291,6 +326,7 @@ export class CheckpointRepo {
     return { connected: false };
   }
 
+  /** @param {Partial<RemoteConfig>} patch */
   async noteRemote(patch) {
     const cfg = await this.readRemote();
     if (cfg) await writePrivate(this.remoteFile, JSON.stringify({ ...cfg, ...patch }, null, 2));
@@ -322,7 +358,7 @@ export class CheckpointRepo {
       if (!head) return { pushed: false, reason: "No checkpoints to push yet" };
       try {
         const res = await git.push({ ...opts, ref: BRANCH, remoteRef: BRANCH });
-        if (res.ok === false || (res.error && res.error !== "")) throw Object.assign(new Error(res.error || "push failed"), { code: "PushRejectedError" });
+        if (res.ok === false || (res.error && /** @type {unknown} */ (res.error) !== "")) throw Object.assign(new Error(res.error || "push failed"), { code: "PushRejectedError" });
       } catch (err) {
         const e = remoteError(err, "push");
         await this.noteRemote({ lastError: e.message });
@@ -340,11 +376,12 @@ export class CheckpointRepo {
   pull() {
     return this.run(async () => {
       const { opts } = await this.remoteOpts();
+      /** @type {import("isomorphic-git").FetchResult} */
       let fetched;
       try {
         fetched = await git.fetch({ ...opts, ref: BRANCH, singleBranch: true, tags: false });
       } catch (err) {
-        if (err?.code === "NotFoundError") { // the remote has branches, but no `main` yet
+        if (/** @type {any} */ (err)?.code === "NotFoundError") { // the remote has branches, but no `main` yet
           await this.noteRemote({ lastPullAt: new Date().toISOString(), lastError: null });
           return { pulled: false, mode: "empty-remote", added: 0 };
         }
@@ -355,6 +392,7 @@ export class CheckpointRepo {
       const remote = fetched.fetchHead;
       const local = await this.head();
       const at = new Date().toISOString();
+      /** @param {string} mode */
       const done = async (mode) => {
         await this.noteRemote({ lastPullAt: at, lastError: null });
         return { pulled: mode !== "up-to-date", mode, commit: await this.head() };

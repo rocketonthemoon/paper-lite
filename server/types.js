@@ -60,6 +60,12 @@
  */
 
 /**
+ * A layer described before it exists in a document (from write_html, a component or an icon): nested, no ids.
+ * @typedef {{ tag: string, name?: string, text?: string, styles?: Record<string, any>, attrs?: Record<string, any>,
+ *   classes?: string[], iconName?: string, children?: LayerSpec[], [field: string]: any }} LayerSpec
+ */
+
+/**
  * A project document.
  * @typedef {{
  *   version: number,

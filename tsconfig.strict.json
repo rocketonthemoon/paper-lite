@@ -3,5 +3,9 @@
   "extends": "./tsconfig.json",
   "compilerOptions": { "strict": true },
   "include": [],
-  "files": ["server/types.js", "server/selective-revert.js", "server/model.js", "shared/root-css.js"]
+  "files": [
+    "server/types.js", "server/selective-revert.js", "server/model.js", "shared/root-css.js",
+    "server/mcp-stdio.js", "server/audit.js", "server/icons.js", "server/html-import.js",
+    "server/fonts.js", "server/renderer.js", "server/checkpoint-store.js"
+  ]
 }
