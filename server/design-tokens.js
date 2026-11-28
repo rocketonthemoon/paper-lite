@@ -2,10 +2,20 @@
 import { HttpError, VAR_NAME_RE, varsIn } from "./model.js";
 import { CSS_PROPERTIES } from "../shared/css-properties.js";
 
+/**
+ * @typedef {import("./types.js").Doc} Doc
+ * @typedef {"color" | "spacing" | "radius" | "fontSize" | "fontFamily"} Category
+ * A DTCG token tree: groups of groups, with tokens ({ $value, $type }) at the leaves.
+ * @typedef {{ [key: string]: TokenTree | any }} TokenTree
+ */
+
 // Closest real CSS property to a misspelt one ("colour" → "color"), or null.
+/** @param {string} key @returns {string | null} */
 function closestProperty(key) {
   const k = key.toLowerCase();
-  let best = null, bestD = 3;
+  /** @type {string | null} */
+  let best = null;
+  let bestD = 3;
   for (const name of CSS_PROPERTIES) {
     const n = name.toLowerCase();
     if (Math.abs(n.length - k.length) >= bestD) continue;
@@ -44,10 +54,12 @@ const COLOR_PROPS = new Set([
   "outlineColor", "fill", "stroke",
 ]);
 
+/** @param {unknown} v */
 function cleanValueStr(v) {
   return String(v ?? "").trim();
 }
 
+/** @param {unknown} val @returns {string | null} */
 export function normalizeCssColor(val) {
   const s = cleanValueStr(val).toLowerCase();
   if (!s) return null;
@@ -74,6 +86,7 @@ export function normalizeCssColor(val) {
   return null;
 }
 
+/** @param {unknown} val @returns {string | null} */
 export function normalizeDimensionPx(val) {
   const s = cleanValueStr(val).toLowerCase();
   const px = /^(-?\d+(?:\.\d+)?)px$/.exec(s);
@@ -83,6 +96,7 @@ export function normalizeDimensionPx(val) {
   return null;
 }
 
+/** @param {string} name @param {unknown} value */
 function inferTokenType(name, value) {
   const v = cleanValueStr(value);
   if (COLOR_VAL_RE.test(v) || COLOR_VAR_RE.test(name)) return "color";
@@ -96,6 +110,7 @@ function inferTokenType(name, value) {
   return "string";
 }
 
+/** @param {string} varName */
 function tokenPathForVar(varName) {
   return varName.replace(/^--/, "").split("-").filter(Boolean);
 }
@@ -104,11 +119,13 @@ function tokenPathForVar(varName) {
  * Convert `doc.rootCss.vars` into a W3C Design Tokens (DTCG) JSON object.
  * Handles group/leaf name collisions deterministically via `$root`, and converts `var(--a-b)` aliases into `{a.b}`.
  */
+/** @param {Pick<Doc, "rootCss"> | null | undefined} doc @returns {TokenTree} */
 export function exportDesignTokens(doc) {
   const vars = doc?.rootCss?.vars || {};
   const entries = Object.entries(vars);
   if (!entries.length) return {};
 
+  /** @type {Map<string, string[]>} */
   const paths = new Map();
   for (const [k] of entries) {
     const segs = tokenPathForVar(k);
@@ -117,23 +134,27 @@ export function exportDesignTokens(doc) {
 
   // Detect any var whose path is a strict prefix of another var's path (needs `$root` leaf slot).
   const allJoined = [...paths.values()].map((s) => s.join("."));
+  /** @type {Set<string>} */
   const rootSlotVars = new Set();
   for (const [k, segs] of paths) {
     const joined = segs.join(".");
     if (allJoined.some((other) => other.startsWith(`${joined}.`))) rootSlotVars.add(k);
   }
 
+  /** @param {string} raw */
   const formatAlias = (raw) => {
     const m = /^var\(\s*(--[\w-]+)\s*\)$/.exec(cleanValueStr(raw));
-    if (!m || !paths.has(m[1])) return raw;
-    const refSegs = paths.get(m[1]);
+    const refSegs = m ? paths.get(m[1]) : undefined;
+    if (!m || !refSegs) return raw;
     return `{${rootSlotVars.has(m[1]) ? `${refSegs.join(".")}.$root` : refSegs.join(".")}}`;
   };
 
+  /** @type {TokenTree} */
   const tree = {};
   for (const [varName, rawVal] of entries) {
     const segs = paths.get(varName);
     if (!segs || !segs.length) continue;
+    /** @type {TokenTree} */
     let cur = tree;
     for (let i = 0; i < segs.length - 1; i++) {
       const seg = segs[i];
@@ -152,17 +173,18 @@ export function exportDesignTokens(doc) {
   return tree;
 }
 
+/** @param {any} raw @param {string | undefined} type @param {string[]} warnings @param {string} pathStr @returns {string | null} */
 function formatW3cValue(raw, type, warnings, pathStr) {
   if (typeof raw === "number") return String(raw);
   if (typeof raw === "string") {
     const trimmed = raw.trim();
     const alias = /^\{([^{}]+)\}$/.exec(trimmed);
     if (alias) {
-      const parts = alias[1].split(".").filter((p) => p && p !== "$root");
+      const parts = alias[1].split(".").filter((/** @type {string} */ p) => p && p !== "$root");
       if (parts.length) return `var(--${parts.join("-")})`;
     }
     // Replace inline {foo.bar} aliases inside strings too
-    return trimmed.replace(/\{([a-zA-Z0-9_.-]+)\}/g, (_, ref) => {
+    return trimmed.replace(/\{([a-zA-Z0-9_.-]+)\}/g, (/** @type {string} */ _, /** @type {string} */ ref) => {
       const parts = ref.split(".").filter((p) => p && p !== "$root");
       return parts.length ? `var(--${parts.join("-")})` : `{${ref}}`;
     });
@@ -183,7 +205,7 @@ function formatW3cValue(raw, type, warnings, pathStr) {
     if ("value" in raw && "unit" in raw) return `${raw.value}${raw.unit}`;
     if (typeof raw.hex === "string") return raw.hex;
     if (Array.isArray(raw.components)) {
-      const [r, g, b] = raw.components.map((c) => Math.round(Math.max(0, Math.min(1, Number(c))) * 255));
+      const [r, g, b] = raw.components.map((/** @type {unknown} */ c) => Math.round(Math.max(0, Math.min(1, Number(c))) * 255));
       if (raw.alpha !== undefined && Number(raw.alpha) < 1) return `rgba(${r}, ${g}, ${b}, ${raw.alpha})`;
       return `#${[r, g, b].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
     }
@@ -203,6 +225,7 @@ function formatW3cValue(raw, type, warnings, pathStr) {
 /**
  * Parse a W3C Design Tokens (DTCG) object or JSON string into flat `--var: value` pairs.
  */
+/** @param {unknown} input @returns {{ vars: Record<string, string>, tokenCount: number, warnings: string[] }} */
 export function importDesignTokens(input) {
   let root;
   if (typeof input === "string") {
@@ -214,10 +237,13 @@ export function importDesignTokens(input) {
     throw new HttpError(400, "Design tokens must be a JSON object");
   }
 
+  /** @type {Record<string, string>} */
   const vars = {};
+  /** @type {string[]} */
   const warnings = [];
   let tokenCount = 0;
 
+  /** @param {string[]} segs @param {string} val */
   const setVar = (segs, val) => {
     const clean = segs.map((s) => String(s).replace(/[^a-zA-Z0-9_-]/g, "-").replace(/^-+|-+$/g, "")).filter(Boolean);
     if (!clean.length) return;
@@ -228,6 +254,7 @@ export function importDesignTokens(input) {
     tokenCount += 1;
   };
 
+  /** @param {any} node @param {string[]} prefix @param {string | undefined} inheritedType @returns {void} */
   const walk = (node, prefix, inheritedType) => {
     if (!node || typeof node !== "object" || Array.isArray(node)) return;
     const type = typeof node.$type === "string" ? node.$type : (typeof node.type === "string" ? node.type : inheritedType);
@@ -262,6 +289,7 @@ export function importDesignTokens(input) {
   return { vars, tokenCount, warnings };
 }
 
+/** @param {string} varName @param {unknown} rawValue @returns {Category | null} */
 function classifyVar(varName, rawValue) {
   if (COLOR_VAR_RE.test(varName) || COLOR_VAL_RE.test(cleanValueStr(rawValue))) return "color";
   if (SPACE_VAR_RE.test(varName)) return "spacing";
@@ -271,6 +299,7 @@ function classifyVar(varName, rawValue) {
   return null;
 }
 
+/** @param {string} prop @returns {Category | null} */
 function propCategory(prop) {
   if (COLOR_PROPS.has(prop)) return "color";
   if (SPACE_PROPS.has(prop)) return "spacing";
@@ -280,6 +309,7 @@ function propCategory(prop) {
   return null;
 }
 
+/** @type {Record<Category, string>} */
 const CATEGORY_LABEL = {
   color: "color",
   spacing: "spacing",
@@ -298,15 +328,24 @@ const CATEGORY_LABEL = {
  *   of the same category (so `fontSize: 18px` never suggests `--radius-lg`). Uncategorized variables match anything.
  */
 // `props`: only check these style keys (the ones a call just set), so hints never point at styles it didn't touch.
+/**
+ * @param {string[]} nodeIds @param {Pick<Doc, "rootCss" | "nodes" | "pages">} doc
+ * @param {{ lint?: boolean, limit?: number, props?: Iterable<string> | null }} [opts] @returns {string[]}
+ */
 export function analyzeDesignLint(nodeIds, doc, { lint = true, limit = 20, props = null } = {}) {
   const only = props ? new Set(props) : null;
   const root = doc?.rootCss || { vars: {}, rules: [] };
   const vars = root.vars || {};
+  /** @type {Map<string, string[]>} */
   const byValue = new Map();
+  /** @type {Map<string, string[]>} */
   const byNormColor = new Map();
+  /** @type {Map<string, string[]>} */
   const byNormPx = new Map();
+  /** @type {Record<Category, string[]>} */
   const byCategory = { color: [], spacing: [], radius: [], fontSize: [], fontFamily: [] };
 
+  /** @type {Record<string, Category | null>} */
   const varCat = {};
   for (const [k, rawV] of Object.entries(vars)) {
     const lower = String(rawV).toLowerCase();
@@ -320,6 +359,7 @@ export function analyzeDesignLint(nodeIds, doc, { lint = true, limit = 20, props
     if (cat) byCategory[cat].push(k);
   }
   // Keep only the variables whose category fits this property/value; null when none are left.
+  /** @param {string[] | null | undefined} names @param {string} prop @param {string} value @returns {string[] | null} */
   const inCategory = (names, prop, value) => {
     if (!names) return null;
     const isColor = !!normalizeCssColor(value);
@@ -335,8 +375,11 @@ export function analyzeDesignLint(nodeIds, doc, { lint = true, limit = 20, props
 
   // Hint text → the layers it applies to. Every hint names its layer(s) as "Name (id)", so an agent can act on it even
   // when several layers share a name; the same advice for many layers is merged into one line.
+  /** @type {Map<string, string[]>} */
   const hints = new Map();
+  /** @type {import("./types.js").Layer} */
   let n;
+  /** @param {string} msg */
   const add = (msg) => {
     const who = `${n.name} (${n.id})`;
     const list = hints.get(msg);
@@ -347,9 +390,9 @@ export function analyzeDesignLint(nodeIds, doc, { lint = true, limit = 20, props
     if (!n) continue;
     for (const [k, rawVal] of Object.entries(n.styles || {})) {
       if (only && !only.has(k)) continue;
-      if (doc.pages.includes(n.parentId) && (k === "left" || k === "top" || k === "position")) continue;
+      if (doc.pages.includes(n.parentId ?? "") && (k === "left" || k === "top" || k === "position")) continue;
       // The white fill every new artboard gets by default isn't the author's choice; don't nag about it.
-      if (doc.pages.includes(n.parentId) && k === "backgroundColor" && String(rawVal).toLowerCase() === "#ffffff") continue;
+      if (doc.pages.includes(n.parentId ?? "") && k === "backgroundColor" && String(rawVal).toLowerCase() === "#ffffff") continue;
       const v = String(rawVal);
 
       // 0. Not a CSS property at all: the browser ignores it, so the style silently does nothing.
@@ -391,12 +434,14 @@ export function analyzeDesignLint(nodeIds, doc, { lint = true, limit = 20, props
       // 4. Shorthand multi-part value token matches (e.g. "12px 16px" or "1px solid #0000ff")
       const parts = v.trim().split(/\s+/);
       if (parts.length > 1) {
+        /** @type {string[]} */
         const hits = [];
         for (const p of parts) {
           if (ZERO_OR_KEYWORD_RE.test(p)) continue;
+          const pc = normalizeCssColor(p), pp = normalizeDimensionPx(p);
           const m = inCategory(byValue.get(p.toLowerCase()), k, p)
-            || (normalizeCssColor(p) && inCategory(byNormColor.get(normalizeCssColor(p)), k, p))
-            || (normalizeDimensionPx(p) && inCategory(byNormPx.get(normalizeDimensionPx(p)), k, p));
+            || (pc && inCategory(byNormColor.get(pc), k, p))
+            || (pp && inCategory(byNormPx.get(pp), k, p));
           if (m) hits.push(`${p} → var(${m[0]})`);
         }
         if (hits.length) {

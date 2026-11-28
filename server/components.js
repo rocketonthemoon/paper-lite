@@ -5,12 +5,41 @@
 // HTML/JSX exports and single-step undo all work automatically.
 import {
   HttpError, COMPONENT_NAME_RE, SLOT_NAME_RE, SVG_TAGS, VOID_TAGS,
-  cleanClassList, cleanName, cleanText, didYouMean, cleanTag, definedRootClasses, lenientMerge, mergeAttrs, mergeStyles,
-  newId, normalizeComponentTree,
+  cleanClassList, cleanName, cleanText, didYouMean, cleanTag, definedRootClasses, errorMessage, lenientMerge, mergeAttrs,
+  mergeStyles, newId, normalizeComponentTree,
 } from "./model.js";
 import { htmlToSpecs } from "./html-import.js";
 import { expandIconSpecs } from "./icons.js";
 
+/**
+ * @typedef {import("./types.js").Doc} Doc
+ * @typedef {import("./types.js").Layer} Layer
+ * @typedef {import("./types.js").ComponentTree} ComponentTree
+ * @typedef {import("./types.js").Component} Component
+ * @typedef {import("./types.js").ComponentOverrides} ComponentOverrides
+ * @typedef {import("./types.js").LayerSpec} LayerSpec
+ * An instance override for one slot: plain text, or fields to set on that part.
+ * @typedef {{ text?: string, name?: string, tag?: string, styles?: Record<string, any>, attrs?: Record<string, any>,
+ *   classes?: string[] | string }} SlotOverride
+ * @typedef {Record<string, SlotOverride | string | null | undefined>} Overrides
+ * @typedef {{ key: string, slot?: string, tag: string, name: string }} SlotInfo
+ * @typedef {{ updatedInstances: number, createdNodes: number, removedNodes: number }} PropagateStats
+ * What the engine needs from the server (see createComponentEngine in index.js).
+ * @typedef {{
+ *   getState: () => Doc,
+ *   getNode: (id: string) => Layer,
+ *   isPage: (id: string | null | undefined) => boolean,
+ *   safePageOf: (id: string) => string | null,
+ *   nestError: (parent: { id: string, tag: string } | Layer | undefined, childTag: string, opts?: { artboard?: boolean }) => string | null | undefined,
+ *   insertChild: (parent: Layer, id: string, index?: number) => void,
+ *   nextArtboardPosition: (pageId: string) => { x: number, y: number },
+ *   definedClasses: (classes: string[]) => string[],
+ *   mutate: <T>(source: string, fn: (s: Doc) => T, opts?: Record<string, any>) => T,
+ *   specTag: (spec: LayerSpec) => string,
+ * }} ComponentDeps
+ */
+
+/** @param {unknown} raw */
 export function validateComponentId(raw) {
   const id = String(raw ?? "").trim();
   if (!COMPONENT_NAME_RE.test(id)) {
@@ -19,6 +48,7 @@ export function validateComponentId(raw) {
   return id;
 }
 
+/** @param {ComponentTree | null | undefined} tree @param {SlotInfo[]} [out] @returns {SlotInfo[]} */
 export function collectComponentSlots(tree, out = []) {
   if (!tree) return out;
   out.push({ key: tree.key, ...(tree.slot ? { slot: tree.slot } : {}), tag: tree.tag, name: tree.name });
@@ -26,6 +56,7 @@ export function collectComponentSlots(tree, out = []) {
   return out;
 }
 
+/** @param {ComponentTree | null | undefined} tree @param {Set<string>} [set] @returns {Set<string>} */
 function collectTreeKeys(tree, set = new Set()) {
   if (!tree) return set;
   if (tree.key) set.add(tree.key);
@@ -33,6 +64,7 @@ function collectTreeKeys(tree, set = new Set()) {
   return set;
 }
 
+/** @param {ComponentTree | null | undefined} tree @param {string | undefined} slotOrKey @returns {ComponentTree | null} */
 function findTreeNode(tree, slotOrKey) {
   if (!tree) return null;
   const target = String(slotOrKey || "root");
@@ -44,17 +76,22 @@ function findTreeNode(tree, slotOrKey) {
   return null;
 }
 
+/** @param {LayerSpec} spec @returns {Overrides} */
 export function extractComponentOverridesFromSpec(spec) {
+  /** @type {Record<string, SlotOverride>} */
   const overrides = {};
+  /** @type {SlotOverride} */
   const rootOv = {};
   if (spec.text && String(spec.text).trim()) rootOv.text = spec.text;
   if (spec.styles && Object.keys(spec.styles).length) rootOv.styles = spec.styles;
   if (spec.attrs && Object.keys(spec.attrs).length) rootOv.attrs = spec.attrs;
   if (spec.classes && spec.classes.length) rootOv.classes = spec.classes;
   if (Object.keys(rootOv).length) overrides.root = rootOv;
+  /** @param {LayerSpec[] | undefined} children @returns {void} */
   const walk = (children) => {
     for (const c of children || []) {
       if (c.slot) {
+        /** @type {SlotOverride} */
         const cov = {};
         if (c.text !== undefined && c.text !== "") cov.text = c.text;
         if (c.styles && Object.keys(c.styles).length) cov.styles = c.styles;
@@ -69,7 +106,12 @@ export function extractComponentOverridesFromSpec(spec) {
   return overrides;
 }
 
+/**
+ * @param {Layer} node @param {Record<string, any>} patch @param {{ styles?: Record<string, any> }} next
+ * @returns {ComponentOverrides | undefined}
+ */
 export function trackNodeOverrides(node, patch, next) {
+  /** @type {ComponentOverrides} */
   const ov = {
     ...(node.componentOverrides || {}),
     ...(node.componentOverrides?.styles ? { styles: [...node.componentOverrides.styles] } : {}),
@@ -93,22 +135,27 @@ export function trackNodeOverrides(node, patch, next) {
   return Object.keys(ov).length ? ov : undefined;
 }
 
+/** @param {ComponentDeps} deps */
 export function createComponentEngine({
   getState, getNode, isPage, safePageOf, nestError, insertChild, nextArtboardPosition, definedClasses, mutate, specTag,
 }) {
   // Parse component HTML like write_html does, including <icon name="..." /> expansion from the project registry.
+  /** @param {string} html @param {string[]} warnings @returns {LayerSpec[]} */
   function parseComponentHtml(html, warnings) {
     const parsed = htmlToSpecs(html);
     warnings.push(...parsed.warnings);
     return expandIconSpecs(parsed.specs, getState().icons, warnings);
   }
 
+  /** @param {string} nodeId @param {Doc} [doc] @returns {ComponentTree} */
   function nodeToComponentTree(nodeId, doc = getState()) {
     const usedKeys = new Set(["root"]);
     const counter = { n: 0 };
+    /** @param {string} nid @param {boolean} isRoot @returns {ComponentTree} */
     const build = (nid, isRoot) => {
       const n = doc.nodes[nid];
       if (!n) throw new HttpError(404, `Node "${nid}" not found`);
+      /** @type {string} */
       let key;
       const slot = !isRoot && typeof n.slot === "string" && SLOT_NAME_RE.test(n.slot) && !usedKeys.has(n.slot) ? n.slot : undefined;
       if (isRoot) key = "root";
@@ -119,7 +166,7 @@ export function createComponentEngine({
       }
       usedKeys.add(key);
       const styles = { ...(n.styles || {}) };
-      if (isRoot && doc.pages.includes(n.parentId)) {
+      if (isRoot && doc.pages.includes(n.parentId ?? "")) {
         delete styles.left;
         delete styles.top;
         if (styles.position === "absolute") delete styles.position;
@@ -140,17 +187,25 @@ export function createComponentEngine({
     return build(nodeId, true);
   }
 
+  /**
+   * @param {LayerSpec} spec
+   * @param {{ prevTree?: ComponentTree | null, usedKeys?: Set<string>, counter?: { n: number }, warnings?: string[], isRoot?: boolean }} [opts]
+   * @returns {ComponentTree}
+   */
   function specToComponentTree(spec, { prevTree = null, usedKeys = new Set(), counter = { n: 0 }, warnings = [], isRoot = true } = {}) {
     const s = getState();
     const label = cleanName(spec.name, spec.tag);
+    /** @type {string} */
     let tag;
     try {
       tag = cleanTag(spec.tag);
     } catch (err) {
-      warnings.push(`${label}: ${err.message}; using div`);
+      warnings.push(`${label}: ${errorMessage(err)}; using div`);
       tag = "div";
     }
+    const layerTag = tag;
     const slot = spec.slot && SLOT_NAME_RE.test(spec.slot) ? spec.slot : undefined;
+    /** @type {string} */
     let key;
     if (isRoot) key = "root";
     else if (slot && !usedKeys.has(slot)) key = slot;
@@ -160,10 +215,11 @@ export function createComponentEngine({
     }
     usedKeys.add(key);
     const styles = lenientMerge(mergeStyles, spec.styles, warnings, label);
-    const attrs = lenientMerge((b, p) => mergeAttrs(b, p, tag), spec.attrs, warnings, label);
+    const attrs = lenientMerge((b, p) => mergeAttrs(b, p, layerTag), spec.attrs, warnings, label);
+    /** @type {string[]} */
     let classes = [];
     for (const c of spec.classes || []) {
-      try { classes = cleanClassList([...classes, c]); } catch (err) { warnings.push(`${label}: ${err.message}`); }
+      try { classes = cleanClassList([...classes, c]); } catch (err) { warnings.push(`${label}: ${errorMessage(err)}`); }
     }
     const defined = new Set(definedRootClasses(s.rootCss));
     const missing = classes.filter((c) => !defined.has(c));
@@ -173,6 +229,7 @@ export function createComponentEngine({
     const text = String(spec.text ?? "");
     if (noText && text.trim()) warnings.push(`${label}: <${tag}> can't hold text; dropped`);
     const prevChildren = prevTree?.children || [];
+    /** @type {ComponentTree[]} */
     const children = [];
     if (!VOID_TAGS.has(tag)) {
       (spec.children || []).forEach((child, idx) => {
@@ -198,8 +255,10 @@ export function createComponentEngine({
     };
   }
 
+  /** @param {string} nodeId @param {Component} comp */
   function linkNodeSubtreeToComponent(nodeId, comp) {
     const s = getState();
+    /** @param {string} nid @param {ComponentTree | undefined} spec @param {string} rootId @returns {void} */
     const walk = (nid, spec, rootId) => {
       const n = s.nodes[nid];
       if (!n || !spec) return;
@@ -214,6 +273,7 @@ export function createComponentEngine({
     walk(nodeId, comp.tree, nodeId);
   }
 
+  /** @param {ComponentTree} spec @param {Overrides | null | undefined} overrides @returns {SlotOverride | null} */
   function resolveSpecOverride(spec, overrides) {
     if (!overrides || typeof overrides !== "object") return null;
     const raw = (spec.slot && overrides[spec.slot]) || overrides[spec.key] || overrides[spec.name];
@@ -222,6 +282,11 @@ export function createComponentEngine({
     return typeof raw === "object" ? raw : null;
   }
 
+  /**
+   * @param {ComponentTree} spec @param {string} compId @param {string} instanceRootId @param {string} parentId
+   * @param {number | undefined} index @param {Overrides | null} overrides @param {string | null} rootNameOverride
+   * @param {boolean} isRoot @param {string[]} warnings @returns {number} layers created
+   */
   function createInstanceNodeFromSpec(spec, compId, instanceRootId, parentId, index, overrides, rootNameOverride, isRoot, warnings) {
     const s = getState();
     const ovInput = resolveSpecOverride(spec, overrides);
@@ -229,12 +294,14 @@ export function createComponentEngine({
       ? cleanName(rootNameOverride, spec.name)
       : (ovInput?.name !== undefined ? cleanName(ovInput.name, spec.name) : spec.name);
     let tag = spec.tag;
+    /** @type {ComponentOverrides} */
     const ov = {};
     if (isRoot && rootNameOverride && label !== spec.name) ov.name = true;
     if (ovInput?.name !== undefined) ov.name = true;
     if (ovInput?.tag !== undefined) {
-      try { tag = cleanTag(ovInput.tag); ov.tag = true; } catch (err) { warnings.push(`${label}: ${err.message}`); }
+      try { tag = cleanTag(ovInput.tag); ov.tag = true; } catch (err) { warnings.push(`${label}: ${errorMessage(err)}`); }
     }
+    /** @type {Record<string, string>} */
     let styles = { ...(spec.styles || {}) };
     if (isRoot && isPage(parentId)) {
       const pos = nextArtboardPosition(parentId);
@@ -247,7 +314,8 @@ export function createComponentEngine({
     }
     const attrs = { ...(spec.attrs || {}) };
     if (ovInput?.attrs) {
-      const merged = lenientMerge((b, p) => mergeAttrs(b, p, tag), ovInput.attrs, warnings, label);
+      const attrTag = tag;
+      const merged = lenientMerge((b, p) => mergeAttrs(b, p, attrTag), ovInput.attrs, warnings, label);
       for (const [k, v] of Object.entries(ovInput.attrs)) {
         if (v === null || v === "") delete attrs[k];
       }
@@ -261,7 +329,7 @@ export function createComponentEngine({
         classes = cleanClassList(ovInput.classes).filter((c) => defined.has(c));
         ov.classes = true;
       } catch (err) {
-        warnings.push(`${label}: ${err.message}`);
+        warnings.push(`${label}: ${errorMessage(err)}`);
       }
     }
     const noText = SVG_TAGS.has(tag) || VOID_TAGS.has(tag);
@@ -298,12 +366,17 @@ export function createComponentEngine({
     return createdCount;
   }
 
+  /**
+   * @param {Component} comp @param {string} parentId @param {number | undefined} index @param {Overrides} [overrides]
+   * @param {string | null} [rootNameOverride] @param {string[]} [warnings]
+   */
   function instantiateIntoState(comp, parentId, index, overrides = {}, rootNameOverride = null, warnings = []) {
     const rootId = newId();
     const count = createInstanceNodeFromSpec(comp.tree, comp.id, rootId, parentId, index, overrides, rootNameOverride, true, warnings);
     return { rootId, count };
   }
 
+  /** @param {Component} comp @param {string[]} [warnings] @returns {PropagateStats} */
   function propagateComponent(comp, warnings = []) {
     const s = getState();
     const roots = Object.values(s.nodes).filter((n) => n.componentId === comp.id && (!n.componentRootId || n.componentRootId === n.id));
@@ -314,17 +387,21 @@ export function createComponentEngine({
 
     for (const rootNode of roots) {
       updatedInstances += 1;
+      /** @type {Map<string, Layer>} */
       const byKey = new Map();
       for (const n of Object.values(s.nodes)) {
         if (n.componentRootId === rootNode.id && n.componentKey) byKey.set(n.componentKey, n);
       }
+      /** @type {Set<string>} */
       const visited = new Set();
 
+      /** @param {ComponentTree} spec @param {string} parentId @param {boolean} isRoot @returns {string | undefined} */
       const syncSpec = (spec, parentId, isRoot) => {
         const existing = isRoot ? rootNode : byKey.get(spec.key);
         if (!existing) {
           createdNodes += createInstanceNodeFromSpec(spec, comp.id, rootNode.id, parentId, undefined, null, null, false, warnings);
           const createdId = s.nodes[parentId].children[s.nodes[parentId].children.length - 1];
+          /** @param {string} nid @returns {void} */
           const markVisited = (nid) => {
             visited.add(nid);
             for (const c of s.nodes[nid]?.children || []) markVisited(c);
@@ -337,7 +414,7 @@ export function createComponentEngine({
         // Someone moved this part elsewhere inside the instance: it goes back where the component puts it, so take
         // it out of the parent that lists it now (otherwise two parents would claim it).
         if (!isRoot && existing.parentId !== parentId) {
-          const prev = s.nodes[existing.parentId];
+          const prev = existing.parentId ? s.nodes[existing.parentId] : undefined;
           if (prev) prev.children = prev.children.filter((c) => c !== existing.id);
         }
         existing.parentId = parentId;
@@ -357,6 +434,7 @@ export function createComponentEngine({
         if (!ov.text) existing.text = noText ? "" : String(spec.text ?? "");
         else if (noText) existing.text = "";
 
+        /** @type {Record<string, string>} */
         const nextStyles = { ...(spec.styles || {}) };
         if (isRoot && isPage(parentId)) {
           for (const k of ["left", "top", "position"]) {
@@ -369,6 +447,7 @@ export function createComponentEngine({
         }
         existing.styles = nextStyles;
 
+        /** @type {Record<string, string>} */
         const nextAttrs = { ...(spec.attrs || {}) };
         for (const k of ov.attrs || []) {
           if (k in existing.attrs) nextAttrs[k] = existing.attrs[k];
@@ -383,6 +462,7 @@ export function createComponentEngine({
         }
 
         const customChildren = existing.children.filter((cid) => s.nodes[cid] && s.nodes[cid].componentRootId !== rootNode.id);
+        /** @type {string[]} */
         const nextChildren = [];
         if (!VOID_TAGS.has(existing.tag)) {
           for (const cSpec of spec.children || []) {
@@ -397,7 +477,7 @@ export function createComponentEngine({
         return existing.id;
       };
 
-      syncSpec(comp.tree, rootNode.parentId, true);
+      syncSpec(comp.tree, /** @type {string} */ (rootNode.parentId), true);
 
       const pid = safePageOf(rootNode.id);
       // Layers of this instance the new tree no longer has. Anything inside them that isn't part of the instance
@@ -407,8 +487,8 @@ export function createComponentEngine({
         for (const cid of [...s.nodes[nid].children]) {
           if (stray.has(cid) || !s.nodes[cid]) continue;
           let up = s.nodes[nid].parentId;
-          while (stray.has(up)) up = s.nodes[up].parentId;
-          if (!s.nodes[up]) continue;
+          while (up && stray.has(up)) up = s.nodes[up].parentId;
+          if (!up || !s.nodes[up]) continue;
           s.nodes[cid].parentId = up;
           s.nodes[up].children.push(cid);
         }
@@ -422,7 +502,7 @@ export function createComponentEngine({
             }
           }
           // Take it out of whatever parent lists it now, so no child list points at a removed layer.
-          const parent = s.nodes[n.parentId];
+          const parent = n.parentId ? s.nodes[n.parentId] : undefined;
           if (parent) parent.children = parent.children.filter((c) => c !== nid);
           delete s.nodes[nid];
           removedNodes += 1;
@@ -432,7 +512,9 @@ export function createComponentEngine({
     return { updatedInstances, createdNodes, removedNodes };
   }
 
+  /** @param {Doc} [doc] */
   function listComponents(doc = getState()) {
+    /** @type {Record<string, number>} */
     const counts = {};
     for (const n of Object.values(doc.nodes)) {
       if (n.componentId && !n.componentRootId) counts[n.componentId] = (counts[n.componentId] || 0) + 1;
@@ -447,6 +529,10 @@ export function createComponentEngine({
     }));
   }
 
+  /**
+   * @param {{ name: string, nodeId?: string, html?: string, linkSource?: boolean, overwrite?: boolean }} args
+   * @param {string} [source]
+   */
   function createComponent({ name, nodeId, html, linkSource = true, overwrite = false }, source = "mcp") {
     const s0 = getState();
     const compId = validateComponentId(name);
@@ -454,18 +540,22 @@ export function createComponentEngine({
     if (s0.components?.[compId] && !overwrite) {
       throw new HttpError(409, `Component "${compId}" already exists (pass overwrite: true to replace it)`);
     }
+    /** @type {string[]} */
     const warnings = [];
+    /** @type {ComponentTree} */
     let tree;
     if (nodeId) {
       const src = getNode(nodeId);
       if (isPage(src.id)) throw new HttpError(400, "Pages cannot be converted into components");
       tree = nodeToComponentTree(src.id);
     } else {
-      const specs = parseComponentHtml(html, warnings);
+      const specs = parseComponentHtml(/** @type {string} */ (html), warnings);
       if (specs.length !== 1) throw new HttpError(400, "Component HTML must have a single root element");
       tree = specToComponentTree(specs[0], { prevTree: s0.components?.[compId]?.tree || null, warnings });
     }
+    /** @type {Component} */
     const comp = { id: compId, name: cleanName(name, compId), tree: normalizeComponentTree(tree, { warnings }) };
+    /** @type {PropagateStats} */
     let stats = { updatedInstances: 0, createdNodes: 0, removedNodes: 0 };
     mutate(source, (s) => {
       s.components ||= {};
@@ -484,12 +574,17 @@ export function createComponentEngine({
     };
   }
 
+  /**
+   * @param {{ component: string, parentId?: string, index?: number, name?: string, overrides?: Overrides }} args
+   * @param {string} [source]
+   */
   function instantiateComponent({ component, parentId, index, name, overrides }, source = "mcp") {
     const s0 = getState();
     const comp = s0.components?.[component];
     if (!comp) throw new HttpError(404, `Component "${component}" not found${didYouMean("component", component, Object.values(getState().components || {}))}`);
     const parent = getNode((typeof parentId === "string" ? parentId.trim() : "") || s0.rootId);
     assertCanNest(parent, comp.tree.tag);
+    /** @type {string[]} */
     const warnings = [];
     // An override whose key names no slot, key or layer would otherwise be dropped without a word.
     const unknown = Object.keys(overrides || {}).filter((k) => !findTreeNode(comp.tree, k));
@@ -511,16 +606,24 @@ export function createComponentEngine({
     };
   }
 
+  /** @param {{ id: string, tag: string } | Layer} parent @param {string} childTag @param {{ artboard?: boolean }} [opts] */
   function assertCanNest(parent, childTag, opts) {
     const why = nestError(parent, childTag, opts);
     if (why) throw new HttpError(400, why);
   }
 
+  /**
+   * @param {{ component: string, html?: string, slot?: string, patch?: Record<string, any>,
+   *   appendHtml?: { html?: string, parentSlot?: string, index?: number }, removeSlot?: string }} args
+   * @param {string} [source]
+   */
   function updateComponent({ component, html, slot = "root", patch, appendHtml, removeSlot }, source = "mcp") {
     const prevComp = getState().components?.[component];
     if (!prevComp) throw new HttpError(404, `Component "${component}" not found${didYouMean("component", component, Object.values(getState().components || {}))}`);
     if (html === undefined && !patch && !appendHtml?.html && !removeSlot) throw new HttpError(400, "Nothing to update: pass html, patch, appendHtml or removeSlot");
+    /** @type {string[]} */
     const warnings = [];
+    /** @type {ComponentTree} */
     let nextTree;
     if (html !== undefined) {
       const specs = parseComponentHtml(html, warnings);
@@ -531,6 +634,7 @@ export function createComponentEngine({
       if (removeSlot) {
         if (removeSlot === "root" || removeSlot === nextTree.key) throw new HttpError(400, "Cannot remove the component root");
         let removed = false;
+        /** @param {ComponentTree} node @returns {void} */
         const prune = (node) => {
           const before = node.children.length;
           node.children = node.children.filter((c) => {
@@ -550,7 +654,7 @@ export function createComponentEngine({
         if (!specs.length) throw new HttpError(400, warnings.find((w) => w.startsWith("<icon")) || "No elements found in appendHtml.html");
         const usedKeys = collectTreeKeys(nextTree);
         const counter = { n: usedKeys.size };
-        const idx = Number.isInteger(appendHtml.index) ? Math.max(0, Math.min(appendHtml.index, target.children.length)) : target.children.length;
+        const idx = typeof appendHtml.index === "number" && Number.isInteger(appendHtml.index) ? Math.max(0, Math.min(appendHtml.index, target.children.length)) : target.children.length;
         const inserted = specs.map((sp) => {
           assertCanNest({ id: "comp", tag: target.tag }, specTag(sp));
           return specToComponentTree(sp, { usedKeys, counter, warnings, isRoot: false });
@@ -581,7 +685,7 @@ export function createComponentEngine({
       }
     }
     const updatedComp = { ...prevComp, tree: normalizeComponentTree(nextTree, { warnings }) };
-    /** @type {Record<string, any>} */
+    /** @type {PropagateStats | undefined} */
     let stats;
     mutate(source, (s) => {
       s.components ||= {};
@@ -597,6 +701,7 @@ export function createComponentEngine({
     };
   }
 
+  /** @param {{ component: string, detach?: boolean }} args @param {string} [source] */
   function deleteComponent({ component, detach = true }, source = "mcp") {
     const comp = getState().components?.[component];
     if (!comp) throw new HttpError(404, `Component "${component}" not found${didYouMean("component", component, Object.values(getState().components || {}))}`);
