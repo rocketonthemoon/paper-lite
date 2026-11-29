@@ -11,7 +11,7 @@ Most design tools store vectors that your coding agent has to guess how to rebui
 | | Canvas design tools | weft |
 | --- | --- | --- |
 | File format | Proprietary vectors and frames | Real HTML elements styled by one root CSS |
-| Agent access | Screenshots, plugins or read-only exports | 62 MCP tools to write, inspect, audit and export |
+| Agent access | Screenshots, plugins or read-only exports | 65 MCP tools to write, inspect, audit and export |
 | Handoff | Redlines, then someone rebuilds it in code | React JSX, HTML, or a ZIP with `tokens.css` and `icons.svg` |
 | Design tokens | Styles kept in sync by hand | CSS variables, exported as W3C `tokens.json` |
 | History | Cloud version history | Checkpoints as git commits, pushable to any remote |
@@ -81,7 +81,7 @@ If your client only supports stdio, start the server first, then use the relay:
 }
 ```
 
-## MCP tools (62)
+## MCP tools (65)
 
 | Category | Tools |
 | --- | --- |
@@ -92,6 +92,7 @@ If your client only supports stdio, start the server first, then use the relay:
 | Components | `list_components`, `create_component`, `instantiate_component`, `update_component`, `delete_component` |
 | Root CSS & design tokens | `get_root_css`, `update_root_css`, `import_root_css`, `export_design_tokens`, `import_design_tokens` |
 | Icons | `register_icons`, `list_icons`, `delete_icon` |
+| Assets | `list_assets`, `upload_asset`, `remove_asset` |
 | Comments & collaboration | `get_comments`, `reply_to_comment`, `resolve_comment`, `finish_working_on_nodes`, `set_session_title` |
 | Checkpoints & history | `save_checkpoint`, `list_checkpoints`, `restore_checkpoint`, `undo`, `redo` |
 | Git remote | `git_status`, `git_push`, `git_pull` |
@@ -105,7 +106,7 @@ than ignored.
 | File | Role |
 | --- | --- |
 | [`server/index.ts`](server/index.ts) | Express 5 server: REST API, SSE (`/events`), JSON persistence, history/checkpoints/comments/activity, export, and `/mcp` |
-| [`server/mcp-tools.ts`](server/mcp-tools.ts) | Zod schemas and handlers for all 62 MCP tools |
+| [`server/mcp-tools.ts`](server/mcp-tools.ts) | Zod schemas and handlers for all 65 MCP tools |
 | [`server/mcp-stdio.ts`](server/mcp-stdio.ts) | stdio ↔ HTTP relay for stdio-only clients |
 | [`server/model.ts`](server/model.ts) | Project/node/comment normalization, CSS and attribute validation |
 | [`server/html-import.ts`](server/html-import.ts) | `parse5`-based HTML → node converter used by `write_html` |
@@ -120,9 +121,8 @@ than ignored.
 | [`ui/`](ui/) | Browser canvas UI source (Vite + Svelte 5; `npm run build` writes `public/`). [`ui/index.html`](ui/index.html) is the page (markup and CSS); [`ui/src/editor/`](ui/src/editor/) is the canvas engine and editor state, and panels and menus are Svelte components in [`ui/src/components/`](ui/src/components/) |
 | [`shared/root-css.ts`](shared/root-css.ts) | Root CSS parser/serialiser used by both the server and the editor (served at `/root-css.ts`) |
 | [`shared/css-properties.ts`](shared/css-properties.ts) | Every CSS property Chrome knows, for "isn't a CSS property" hints (`npm run gen:css-properties`) |
-| [`scripts/`](scripts/) | UI build check before `npm start`, the undo fuzzer (`npm run fuzz:undo`), and the CSS property list generator |
+| [`scripts/`](scripts/) | UI build check before `npm start` (`ensure-ui-build.ts`, run automatically via `prestart`), the undo fuzzer (`npm run fuzz:undo`), and the CSS property list generator (`npm run gen:css-properties`) |
 | [`test/`](test/) | `node:test` suites (`npm test`) and the linter (`npm run lint`) |
-| [`scripts/`](scripts/) | `ensure-ui-build.ts`: rebuilds `public/` before `npm start` when `ui/` changed |
 | [`docs/todo.txt`](docs/todo.txt) | Original redesign backlog (historical notes) |
 
 ## HTTP endpoints
