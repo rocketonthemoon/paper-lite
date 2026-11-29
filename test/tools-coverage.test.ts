@@ -1326,7 +1326,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
   });
 
   await t.test("server logged no unexpected errors", () => {
-    assert.doesNotMatch(srv.logs(), /\[weft\] (?!MCP error)|TypeError|ReferenceError|UnhandledPromise/);
+    assert.doesNotMatch(srv.logs(), /\[weft\][^\n]*[Ee]rror|TypeError|ReferenceError|UnhandledPromise|SyntaxError/);
   });
 });
 
