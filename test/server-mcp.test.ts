@@ -107,17 +107,25 @@ test("server + MCP integration & edge cases", { timeout: 120_000 }, async (t) =>
     assert.equal(res.status, 403);
   });
 
-  await t.test("bootstraps clean #eef2f6 workspace and blocks deleting the last project", async () => {
+  await t.test("bootstraps clean #eef2f6 workspace; deleting the last project reseeds an Untitled placeholder", async () => {
     const projects = await (await fetch(`${srv.baseUrl}/api/projects`)).json();
     assert.equal(projects.length, 1);
     assert.equal(projects[0].bg, "#eef2f6");
     assert.equal(projects[0].active, true);
+    assert.equal(projects[0].placeholder, true, "the startup workspace is one placeholder");
 
     const preview = await (await fetch(`${srv.baseUrl}/api/projects/${projects[0].id}/preview`)).json();
     assert.equal(preview.bg, "#eef2f6");
 
-    const del = await fetch(`${srv.baseUrl}/api/projects/${projects[0].id}`, { method: "DELETE" });
-    assert.equal(del.status, 400);
+    const idBefore = projects[0].id;
+    const del = await fetch(`${srv.baseUrl}/api/projects/${idBefore}`, { method: "DELETE" });
+    assert.equal(del.status, 200, "deleting the last project is allowed");
+
+    const projectsAfter = await (await fetch(`${srv.baseUrl}/api/projects`)).json();
+    assert.equal(projectsAfter.length, 1, "a fresh placeholder is reseeded so the editor stays usable");
+    assert.equal(projectsAfter[0].placeholder, true);
+    assert.notEqual(projectsAfter[0].id, idBefore, "the reseeded project has a new id");
+    assert.equal(projectsAfter[0].active, true, "the reseeded project is opened");
   });
 
   await t.test("the untouched startup project is a placeholder: the first new project replaces it, an edited one stays", async () => {

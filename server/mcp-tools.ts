@@ -788,7 +788,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   }, async ({ projectId, name }) => text(await ctx.projects.duplicate(projectId, name)));
 
   server.registerTool("delete_project", {
-    description: "Permanently delete a project file (cannot be undone). The last remaining project cannot be deleted.",
+    description: "Permanently delete a project file (cannot be undone). If it is the only project, a fresh Untitled placeholder is created and opened so the editor stays usable.",
     inputSchema: { projectId: z.string() }, annotations: { ...WRITE, destructiveHint: true },
   }, async ({ projectId }) => text(await ctx.projects.remove(projectId, "mcp")));
 

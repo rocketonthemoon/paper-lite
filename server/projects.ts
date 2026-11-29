@@ -434,12 +434,14 @@ function uniqueProjectName(base: string) {
 
 export async function deleteProject(id: string, source: string = "api") {
   metaOf(id);
-  if (workspace.projects.length === 1) throw new HttpError(400, "Cannot delete the only project");
+  // The editor always needs an open project. When deleting the only remaining card we
+  // empty the workspace and reseed a fresh Untitled placeholder (same fallback loadWorkspace
+  // uses on first boot), so the dashboard never lands on a dead state.
+  const isLast = workspace.projects.length === 1 && workspace.projects[0].id === id;
   // Switch away first so there is never a moment without an open project (requests and timers read `state`).
   if (deps.getState().id === id) {
-    // There is another project: the only one can't be deleted (checked above).
-    const next = (projectList().find((p) => p.id !== id) as ProjectMeta);
-    await openProject(next.id, source);
+    const next = projectList().find((p) => p.id !== id);
+    if (next) await openProject(next.id, source);
   }
   workspace.projects = workspace.projects.filter((p) => p.id !== id);
   previewCache.delete(id);
@@ -457,7 +459,16 @@ export async function deleteProject(id: string, source: string = "api") {
   });
   repos.delete(id);
   await saveWorkspace();
-  deps.sendEvent("projects", { projects: projectList() });
+  if (isLast) {
+    // Don't leave the saved workspace pointing at a project we just deleted; createProject fixes
+    // activeProjectId inside openProject, but if we crash between this point and there, the on-disk
+    // workspace.json would point at a missing id and only the boot fallback would recover.
+    workspace.activeProjectId = null;
+    // Reseed an Untitled placeholder and open it; createProject broadcasts the new project list.
+    await createProject("Untitled", { open: true, source, placeholder: true });
+  } else {
+    deps.sendEvent("projects", { projects: projectList() });
+  }
   deps.sendActivity();
   return { deleted: id };
 }
