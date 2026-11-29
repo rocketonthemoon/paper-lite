@@ -343,15 +343,21 @@ export const WeftRootCss = (function () {
    * Returns a new array, leaves the input alone.
    */
   function sortWidthMedia(rules: Rule[]): Rule[] {
-    // Group consecutive rules that share a @media query; the group is the atomic unit of sorting.
-    type Group = { media: string | undefined, rules: Rule[], key: number };
+    // Group rules by anchor (their base class selector) so the sort reorders only within
+    // an anchor group and never breaks the cross-anchor layout toText relies on. The
+    // original implementation grouped by @media and sorted across the whole list, which
+    // moved a nested `.tile { @media (...) { ... } }` away from its parent .tile block
+    // when other base rules for unrelated classes appeared in between.
+    type Group = { anchor: string | null, rules: Rule[], key: number };
     const groups: Group[] = [];
     for (const r of rules) {
+      const a = anchorOf(r.selector);
       const last = groups[groups.length - 1];
-      if (last && last.media === r.media) last.rules.push(r);
-      else groups.push({ media: r.media, rules: [r], key: groups.length });
+      if (last && last.anchor === a) last.rules.push(r);
+      else groups.push({ anchor: a, rules: [r], key: groups.length });
     }
-    // Order so the cascade matches what an agent writing the CSS by hand expects:
+    // Within an anchor group, order so the cascade matches what an agent writing the CSS
+    // by hand expects:
     //   1. base rules (no @media) come first — they always apply;
     //   2. width-only @media rules go widest-first for max-width (so the narrower one
     //      overrides on smaller screens) and narrowest-first for min-width;
@@ -365,7 +371,9 @@ export const WeftRootCss = (function () {
       if (mn !== null) return 1e6 + mn; // narrowest min-width first
       return 2e6; // non-width @media after width groups
     };
-    groups.sort((a, b) => rank(a.media) - rank(b.media) || a.key - b.key);
+    for (const g of groups) {
+      g.rules.sort((a, b) => rank(a.media) - rank(b.media) || 0);
+    }
     const out: Rule[] = [];
     for (const g of groups) out.push(...g.rules);
     return out;
