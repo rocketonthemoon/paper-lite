@@ -141,6 +141,7 @@ export function getRootCss(opts: { include?: string[], classes?: string[], forma
 // apply at the same viewport when the larger cutoff is met; the wider one (larger min-width) wins.
 function widthMediaConflicts(rules: RootCssRule[]): string[] {
   const out: string[] = [];
+  const reported = new Set<string>();
   const seen: { selector: string, prop: string, kind: "max" | "min", px: number, value: string }[] = [];
   for (const r of rules) {
     if (!r.media) continue;
@@ -156,12 +157,17 @@ function widthMediaConflicts(rules: RootCssRule[]): string[] {
         // Same value in both rules is benign: the cascade "loses" one rule but the result on screen is identical,
         // so flagging it just trains agents to ignore the warning.
         if (e.value === value) continue;
-        // The cascade picks the rule that comes *later* in source order. With our sort that means:
-        //   max-width: the narrower rule (smaller px) wins; the wider one (larger px) is unreachable;
-        //   min-width: the wider rule (larger px) wins; the narrower one (smaller px) is unreachable.
+        // The cascade picks the rule that comes *later* in source order.
+        //   max-width: the later rule wins; the earlier one (whichever px value it has) is unreachable.
+        //   min-width: same — later wins; earlier is unreachable.
         const winner = kind === "max" ? Math.min(e.px, px) : Math.max(e.px, px);
         const loser = kind === "max" ? Math.max(e.px, px) : Math.min(e.px, px);
         if (Math.abs(winner - loser) < 1) continue; // effectively the same breakpoint
+        // One conflict per selector+prop — a chain of three identical-property @media rules shouldn't print
+        // two warnings for the same pair.
+        const pairKey = `${r.selector}\0${prop}`;
+        if (reported.has(pairKey)) continue;
+        reported.add(pairKey);
         const head = `.${r.selector.split(",")[0].trim().replace(/^\./, "")} { ${prop} }`;
         out.push(
           kind === "max"
@@ -264,16 +270,12 @@ export async function updateRootCss({ vars, classes, css, rules, replace = false
   }
   if (missingVars.size) warnings.push(`Undefined variables referenced in root CSS: ${[...missingVars].join(", ")}`);
   // Only warn about width-only @media conflicts that are genuinely new — repeated calls would otherwise list every
-  // existing conflict for the project, even ones fixed long ago, and include pairs whose two rules resolve to the
-  // same value (which is benign: the cascade "hides" one rule but produces no visible bug).
+  // existing conflict for the project, even ones fixed long ago. widthMediaConflicts itself dedupes (one warning per
+  // selector+prop) and skips pairs whose two rules resolve to the same value (which is benign — the cascade "hides"
+  // one rule but the screen looks identical).
   const beforeMsgs = new Set(widthMediaConflicts(before.rules));
-  const seenPair = new Set<string>();
   for (const msg of widthMediaConflicts(next.rules)) {
     if (beforeMsgs.has(msg)) continue;
-    // Dedupe within this call too: two adjacent conflicts for the same selector + property would otherwise print twice.
-    const key = msg.split(" has two ")[0];
-    if (seenPair.has(key)) continue;
-    seenPair.add(key);
     warnings.push(msg);
   }
   const cycles = varCycles(next.vars);

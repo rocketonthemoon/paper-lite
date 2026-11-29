@@ -336,7 +336,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("get_screenshot", {
-    description: "PNG screenshot of one or more layers/artboards rendered exactly like the canvas/export (headless Chrome). Pass nodeId for one, nodeIds for batch capture, or omit for the user's selection / first artboard. Pass width or widths ([390, 834, 1440]) to test @media breakpoints at multiple viewports without duplicating layers, and diagnostics: true to also run DOM/layout/font/image health checks.",
+    description: "PNG screenshot of one or more layers/artboards rendered exactly like the canvas/export (headless Chrome). Pass nodeId for one, nodeIds for batch capture, or omit for the user's selection / first artboard. Pass width or widths ([390, 834, 1440]) to test @media breakpoints at multiple viewports without duplicating layers, and diagnostics: true to also run DOM/layout/font/image health checks. nodeId / nodeIds take the hex ids from get_tree_summary or get_node_info — names like \"Headline\" won't match anything in the DOM.",
     inputSchema: {
       nodeId: z.string().optional(),
       nodeIds: z.array(z.string()).min(1).max(12).optional().describe("Batch capture multiple layers/artboards in one call"),
@@ -359,18 +359,13 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     }
     const items = targets.map((id) => {
       const target = ctx.getNode(id);
-      // The renderer's [data-layer="<id>"] / .layer-<id> selector isn't scoped to the loaded artboard — a nodeId
-      // from another artboard can still hit a sibling element with a colliding class, and the screenshot succeeds
-      // for the wrong thing. Reject ids that don't actually live on the artboard we'd load.
+      // getNode throws a 404 (with a did-you-mean hint over every layer in the project) when the id isn't
+      // in state at all. For valid ids, the renderer loads the artboard the id lives under, so its unscoped
+      // [data-layer="<id>"] selector finds the right element and never accidentally hits a sibling on a
+      // different artboard. The "tiny label" symptom came from passing a NAME like "Headline" instead of a
+      // hex node id — there was nothing to match in the DOM, so the renderer threw "Node has no visible box
+      // to capture"; the docs now steer agents to get_tree_summary / get_node_info for the actual id.
       const ab = ctx.artboardOf(id);
-      let n = target;
-      while (n.parentId && !ctx.isPage(n.parentId)) n = S().nodes[n.parentId];
-      if (n.id !== ab) {
-        const target2 = S().nodes[id];
-        const realAb = target2 ? ctx.artboardOf(id) : ab;
-        const realName = S().nodes[realAb]?.name || realAb;
-        throw new Error(`Node "${id}" (${target.name}) isn't on artboard "${S().nodes[ab].name}" (${ab}); it's on "${realName}" (${realAb}). Pass a nodeId from ${S().nodes[ab].name}, or pass artboard-scoped ids from get_tree_summary for ${realName}.`);
-      }
       return { id, target, ab };
     });
     ctx.look(targets, "get_screenshot", items.length === 1 ? items[0].target.name : `${items.length} targets`);

@@ -132,9 +132,8 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
       const cs = getComputedStyle(el);
       if (rect.width >= 1 || rect.height >= 1) {
         const checkBox = cs.display !== "inline" && tag !== "svg";
-        // Text deliberately truncated with `text-overflow: ellipsis` reports scrollWidth > clientWidth
-        // by design — that's the truncation, not a bug. Skip it so a list of truncating rows doesn't
-        // keep `ok: false` forever.
+        // Text deliberately truncated with text-overflow: ellipsis reports scrollWidth > clientWidth by design
+        // (that's the truncation, not a bug). Skip it so a list of truncating rows doesn't keep ok: false forever.
         const truncatedX = (cs.overflowX === "hidden" || cs.overflowX === "clip") && /\bellipsis\b/.test(cs.textOverflow || "");
         const horizOverflow = checkBox && !truncatedX && cs.overflowX !== "auto" && cs.overflowX !== "scroll" && el.scrollWidth > el.clientWidth + 1;
         const clippedX = checkBox && !truncatedX && (cs.overflowX === "hidden" || cs.overflowX === "clip") && el.scrollWidth > el.clientWidth + 2;
