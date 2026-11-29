@@ -141,7 +141,7 @@ export function getRootCss(opts: { include?: string[], classes?: string[], forma
 // apply at the same viewport when the larger cutoff is met; the wider one (larger min-width) wins.
 function widthMediaConflicts(rules: RootCssRule[]): string[] {
   const out: string[] = [];
-  const seen: { selector: string, prop: string, kind: "max" | "min", px: number }[] = [];
+  const seen: { selector: string, prop: string, kind: "max" | "min", px: number, value: string }[] = [];
   for (const r of rules) {
     if (!r.media) continue;
     const max = maxWidthOf(r.media);
@@ -149,24 +149,27 @@ function widthMediaConflicts(rules: RootCssRule[]): string[] {
     if (max === null && min === null) continue;
     const kind = max !== null ? "max" : "min";
     const px = max !== null ? max : (min as number);
-    for (const [prop] of Object.entries(r.styles)) {
+    for (const [prop, value] of Object.entries(r.styles)) {
       if (prop.startsWith("--")) continue;
       for (const e of seen) {
         if (e.kind !== kind || e.selector !== r.selector || e.prop !== prop || e.px === px) continue;
-        // The later rule in source order wins in the cascade. We sort width-only rules so the "outer" rule
-        // (widest max-width, narrowest min-width) wins — that matches what an agent usually wants, so the
-        // narrower rule (or wider min-width rule) is the unreachable one.
-        const outer = kind === "max" ? Math.max(e.px, px) : Math.min(e.px, px);
-        const inner = kind === "max" ? Math.min(e.px, px) : Math.max(e.px, px);
-        if (Math.abs(outer - inner) < 1) continue; // effectively the same breakpoint
+        // Same value in both rules is benign: the cascade "loses" one rule but the result on screen is identical,
+        // so flagging it just trains agents to ignore the warning.
+        if (e.value === value) continue;
+        // The cascade picks the rule that comes *later* in source order. With our sort that means:
+        //   max-width: the narrower rule (smaller px) wins; the wider one (larger px) is unreachable;
+        //   min-width: the wider rule (larger px) wins; the narrower one (smaller px) is unreachable.
+        const winner = kind === "max" ? Math.min(e.px, px) : Math.max(e.px, px);
+        const loser = kind === "max" ? Math.max(e.px, px) : Math.min(e.px, px);
+        if (Math.abs(winner - loser) < 1) continue; // effectively the same breakpoint
         const head = `.${r.selector.split(",")[0].trim().replace(/^\./, "")} { ${prop} }`;
         out.push(
           kind === "max"
-            ? `${head} has two max-width @media rules (≤${outer}px and ≤${inner}px); after sort the ≤${outer}px rule wins, so the ≤${inner}px one never applies. Use a range query for the tablet step: (min-width: ${inner + 1}px) and (max-width: ${outer}px).`
-            : `${head} has two min-width @media rules (≥${inner}px and ≥${outer}px); after sort the ≥${inner}px rule wins, so the ≥${outer}px one never applies.`,
+            ? `${head} has two max-width @media rules (≤${loser}px and ≤${winner}px); the later one in source order wins in the cascade, so the ≤${loser}px rule never applies. Use a range query for the wider step: (min-width: ${loser + 1}px) and (max-width: ${winner}px).`
+            : `${head} has two min-width @media rules (≥${loser}px and ≥${winner}px); the later one in source order wins in the cascade, so the ≥${loser}px rule never applies.`,
         );
       }
-      seen.push({ selector: r.selector, prop, kind, px });
+      seen.push({ selector: r.selector, prop, kind, px, value });
     }
   }
   return out;
@@ -260,9 +263,19 @@ export async function updateRootCss({ vars, classes, css, rules, replace = false
     }
   }
   if (missingVars.size) warnings.push(`Undefined variables referenced in root CSS: ${[...missingVars].join(", ")}`);
-  // Sort already moves width-only @media rules into a sane order, so the conflict still "works" after the sort
-  // — but the agent probably didn't realise the cascade hid their narrower rule, so call it out.
-  for (const msg of widthMediaConflicts(next.rules)) warnings.push(msg);
+  // Only warn about width-only @media conflicts that are genuinely new — repeated calls would otherwise list every
+  // existing conflict for the project, even ones fixed long ago, and include pairs whose two rules resolve to the
+  // same value (which is benign: the cascade "hides" one rule but produces no visible bug).
+  const beforeMsgs = new Set(widthMediaConflicts(before.rules));
+  const seenPair = new Set<string>();
+  for (const msg of widthMediaConflicts(next.rules)) {
+    if (beforeMsgs.has(msg)) continue;
+    // Dedupe within this call too: two adjacent conflicts for the same selector + property would otherwise print twice.
+    const key = msg.split(" has two ")[0];
+    if (seenPair.has(key)) continue;
+    seenPair.add(key);
+    warnings.push(msg);
+  }
   const cycles = varCycles(next.vars);
   if (cycles.length) warnings.push(`Variables that reference each other in a loop are invalid in CSS and resolve to nothing: ${cycles.map((c) => c.join(" → ")).join("; ")}`);
   return {

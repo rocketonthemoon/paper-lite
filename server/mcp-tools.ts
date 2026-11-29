@@ -45,6 +45,8 @@ const GUIDE = `# weft MCP guide
   the layers that use it. write_html and update_styles warn when a raw value duplicates a variable.
 - update_root_css({ css }) merges each rule into the rule with the same selector and @media (or appends it);
   replace: true makes the text the whole root CSS, in order. get_root_css returns the nested text as css.
+- Removing a property: in the vars / classes object params, set its value to null (e.g. classes: { card: { fontSize: null } }).
+  Inside the css text, null is not a value — either delete the declaration or use the structured params.
 - Cross-project design systems: import_root_css imports variables, classes and @media rules from another project;
   export_design_tokens / import_design_tokens convert between :root CSS variables and W3C Design Tokens (tokens.json).
 
@@ -355,7 +357,22 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       if (!id) throw new Error("Canvas is empty");
       targets = [id];
     }
-    const items = targets.map((id) => ({ id, target: ctx.getNode(id), ab: ctx.artboardOf(id) }));
+    const items = targets.map((id) => {
+      const target = ctx.getNode(id);
+      // The renderer's [data-layer="<id>"] / .layer-<id> selector isn't scoped to the loaded artboard — a nodeId
+      // from another artboard can still hit a sibling element with a colliding class, and the screenshot succeeds
+      // for the wrong thing. Reject ids that don't actually live on the artboard we'd load.
+      const ab = ctx.artboardOf(id);
+      let n = target;
+      while (n.parentId && !ctx.isPage(n.parentId)) n = S().nodes[n.parentId];
+      if (n.id !== ab) {
+        const target2 = S().nodes[id];
+        const realAb = target2 ? ctx.artboardOf(id) : ab;
+        const realName = S().nodes[realAb]?.name || realAb;
+        throw new Error(`Node "${id}" (${target.name}) isn't on artboard "${S().nodes[ab].name}" (${ab}); it's on "${realName}" (${realAb}). Pass a nodeId from ${S().nodes[ab].name}, or pass artboard-scoped ids from get_tree_summary for ${realName}.`);
+      }
+      return { id, target, ab };
+    });
     ctx.look(targets, "get_screenshot", items.length === 1 ? items[0].target.name : `${items.length} targets`);
     const widthList = widths?.length ? [...new Set(widths)] : (width !== undefined ? [width] : [null]);
     const content = [];

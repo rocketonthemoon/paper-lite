@@ -205,6 +205,7 @@ export const WeftRootCss = (function () {
       if (k < 1) fail(`Bad declaration "${decl.slice(0, 40)}" (expected property: value;)`);
       const prop = decl.slice(0, k).trim(), value = decl.slice(k + 1).trim();
       if (!/^(--[a-zA-Z][\w-]*|-?[a-zA-Z][a-zA-Z-]*)$/.test(prop)) fail(`Bad property name "${prop.slice(0, 40)}"`);
+      if (/^null$/i.test(value)) fail(`"${prop}: null" isn't a CSS value (null removes a property only in the update_root_css vars / classes object params; delete the declaration from the text instead)`);
       if (!value) fail(`${prop} has no value`);
       run.push([prop, value]);
     }
@@ -337,10 +338,11 @@ export const WeftRootCss = (function () {
   };
 
   /**
-   * Reorder `rules` so width-only @media blocks don't silently override each other on the same selector + property:
-   * max-width rules go widest-first (so a later, narrower one wins) and min-width rules go narrowest-first.
-   * Rules that share a @media stay grouped; the sort only changes the order of groups.
-   * Returns a new array, leaves the input alone.
+   * Reorder `rules` so width-only @media blocks match the browser cascade — the rule
+   * written *later* in source order wins — instead of silently overriding it:
+   * max-width rules go narrowest-first (so the later, narrower one applies on phones)
+   * and min-width rules go widest-first. Rules that share an @media stay grouped; the
+   * sort only changes the order of groups. Returns a new array, leaves the input alone.
    */
   function sortWidthMedia(rules: Rule[]): Rule[] {
     // Group rules by anchor (their base class selector) so the sort reorders only within
@@ -356,19 +358,24 @@ export const WeftRootCss = (function () {
       if (last && last.anchor === a) last.rules.push(r);
       else groups.push({ anchor: a, rules: [r], key: groups.length });
     }
-    // Within an anchor group, order so the cascade matches what an agent writing the CSS
-    // by hand expects:
+    // Within an anchor group, order so the cascade matches a browser: the later rule in
+    // source order wins. A max-width rule written later with a smaller cutoff is the one
+    // the user expects to apply on phones; a min-width rule written later with a larger
+    // cutoff is the one they expect on wide screens. Sorting into cascade order makes
+    // the file on disk do what it says, instead of the previous inverted sort that hid
+    // a normal desktop-first stylesheet's mobile rule.
     //   1. base rules (no @media) come first — they always apply;
-    //   2. width-only @media rules go widest-first for max-width (so the narrower one
-    //      overrides on smaller screens) and narrowest-first for min-width;
-    //   3. non-width @media rules (prefers-color-scheme, etc.) keep source order, after
+    //   2. max-width rules go narrowest-first (smaller px → smaller rank → listed first
+    //      in the output, but last in cascade terms — i.e. the one that actually wins);
+    //   3. min-width rules go widest-first (larger mn → smaller rank);
+    //   4. non-width @media rules (prefers-color-scheme, etc.) keep source order, after
     //      any width groups they were interleaved with.
     const rank = (q: string | undefined): number => {
-      if (!q) return -Infinity; // base rules always first
+      if (!q) return -1e6; // base rules always first
       const mx = maxWidthOf(q);
-      if (mx !== null) return 1e6 - mx; // widest max-width first
+      if (mx !== null) return 1 + mx; // narrower max-width sorts first
       const mn = minWidthOf(q);
-      if (mn !== null) return 1e6 + mn; // narrowest min-width first
+      if (mn !== null) return 1e6 + 1 - mn; // wider min-width sorts first
       return 2e6; // non-width @media after width groups
     };
     for (const g of groups) {
