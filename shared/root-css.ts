@@ -351,13 +351,19 @@ export const WeftRootCss = (function () {
       if (last && last.media === r.media) last.rules.push(r);
       else groups.push({ media: r.media, rules: [r], key: groups.length });
     }
+    // Order so the cascade matches what an agent writing the CSS by hand expects:
+    //   1. base rules (no @media) come first — they always apply;
+    //   2. width-only @media rules go widest-first for max-width (so the narrower one
+    //      overrides on smaller screens) and narrowest-first for min-width;
+    //   3. non-width @media rules (prefers-color-scheme, etc.) keep source order, after
+    //      any width groups they were interleaved with.
     const rank = (q: string | undefined): number => {
-      if (!q) return 0;
+      if (!q) return -Infinity; // base rules always first
       const mx = maxWidthOf(q);
-      if (mx !== null) return -mx; // wider first
+      if (mx !== null) return 1e6 - mx; // widest max-width first
       const mn = minWidthOf(q);
-      if (mn !== null) return mn; // narrower first
-      return 0;
+      if (mn !== null) return 1e6 + mn; // narrowest min-width first
+      return 2e6; // non-width @media after width groups
     };
     groups.sort((a, b) => rank(a.media) - rank(b.media) || a.key - b.key);
     const out: Rule[] = [];

@@ -720,6 +720,6 @@ test("root CSS: width-only @media rules sort widest-first so the cascade matches
   }, { replace: true });
   const themedMedias = themed.rules.map((r) => r.media);
   assert.equal(themedMedias.indexOf("(max-width: 1023px)"), 0, "max-width widest-first");
-  assert.equal(themedMedias.indexOf("prefers-color-scheme: dark"), themedMedias.length - 1, "non-width @media stays in source order");
+  assert.equal(themedMedias.indexOf("(prefers-color-scheme: dark)"), themedMedias.length - 1, "non-width @media stays in source order");
   assert.equal(themedMedias.indexOf("(max-width: 640px)"), 1);
 });
