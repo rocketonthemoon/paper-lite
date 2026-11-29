@@ -97,7 +97,7 @@ export class Renderer {
     for (const exe of exes) {
       try {
         await this.launch(exe);
-        if (this.exe !== exe && exes.length > 1 && exe !== exes[0]) console.warn(`[paper-lite renderer] using ${exe} (${exes[0]} did not start)`);
+        if (this.exe !== exe && exes.length > 1 && exe !== exes[0]) console.warn(`[weft renderer] using ${exe} (${exes[0]} did not start)`);
         this.exe = exe;
         return;
       } catch (err) {
@@ -111,7 +111,7 @@ export class Renderer {
   async launch(exe: string) {
     this.stop(); // clear any half-dead browser before launching a fresh one
     this.shown = null;
-    const profile = fs.mkdtempSync(path.join(os.tmpdir(), "paper-lite-render-"));
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), "weft-render-"));
     this.profile = profile;
     const isHeadlessShell = path.basename(exe).includes("headless");
     const args = [

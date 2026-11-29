@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const PAPER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const WEFT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 function findBrowser() {
@@ -60,7 +60,7 @@ async function startServer() {
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ["server/index.ts"], {
-    cwd: PAPER_ROOT,
+    cwd: WEFT_ROOT,
     env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: baseUrl, DATA_DIR: dataDir, CHROME_PATH: "" },
     stdio: ["ignore", "pipe", "pipe"],
   });

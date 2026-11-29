@@ -1,4 +1,4 @@
-// Live SSE stream (/events) and Streamable HTTP MCP endpoints (/mcp, /paper-lite/mcp).
+// Live SSE stream (/events) and Streamable HTTP MCP endpoints (/mcp).
 import { randomUUID } from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Request, Response } from "express";
@@ -60,7 +60,7 @@ export function registerSystemRoutes(app: import("express").Express, d: SystemRo
     req.on("close", () => { clearInterval(ping); d.sseClients.delete(res); d.editorClients.delete(res); });
   });
 
-  app.post(["/mcp", "/paper-lite/mcp"], async (req, res) => {
+  app.post("/mcp", async (req, res) => {
     const msgs = Array.isArray(req.body) ? req.body : [req.body];
     const initMsg = msgs.find((m) => m?.method === "initialize");
     // A new connection without its own client id gets a session id; the client returns it on every later request.
@@ -88,10 +88,10 @@ export function registerSystemRoutes(app: import("express").Express, d: SystemRo
 
   const methodNotAllowed = (_req: Request, res: Response) =>
     res.status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed (stateless server)" }, id: null });
-  app.get(["/mcp", "/paper-lite/mcp"], methodNotAllowed);
+  app.get("/mcp", methodNotAllowed);
 
   // A client ending a session we issued: forget it and take its cursor off the canvas.
-  app.delete(["/mcp", "/paper-lite/mcp"], (req, res) => {
+  app.delete("/mcp", (req, res) => {
     const key = req.get("mcp-session-id");
     const sess = key?.startsWith("weft-") ? d.agentSessions.get(key) : null;
     if (!key || !sess) return methodNotAllowed(req, res);

@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 
-const PAPER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const WEFT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const EXPECTED_TOOLS = [
@@ -88,7 +88,7 @@ async function startTestServer({ chromePath = "" } = {}) {
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ["server/index.ts"], {
-    cwd: PAPER_ROOT,
+    cwd: WEFT_ROOT,
     env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: baseUrl, DATA_DIR: dataDir, CHROME_PATH: chromePath },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -175,7 +175,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
   await t.test("initialize advertises server info and instructions", async () => {
     const init = await rpc(B, "initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" } });
     assert.equal(init.serverInfo.name, "weft");
-    const pkg = JSON.parse(await fs.readFile(path.join(PAPER_ROOT, "package.json"), "utf8"));
+    const pkg = JSON.parse(await fs.readFile(path.join(WEFT_ROOT, "package.json"), "utf8"));
     assert.equal(init.serverInfo.version, pkg.version, "MCP server version comes from package.json");
     assert.ok(init.instructions?.includes("get_guide"));
   });
@@ -1258,8 +1258,8 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     await fails(B, "add_font", { family: "Inter Tight", axes: "wght@400;}" }, /axes/);
     await fails(B, "add_font", {}, /Provide family/);
     await fails(B, "add_font", { fileName: "x.woff2", dataBase64: Buffer.from("not a font").toString("base64") }, /Not a font/);
-    await fails(B, "add_font", { filePath: path.join(PAPER_ROOT, "package.json") }, /woff2/);
-    await fails(B, "add_font", { filePath: path.join(PAPER_ROOT, "missing.woff2") }, /not found/);
+    await fails(B, "add_font", { filePath: path.join(WEFT_ROOT, "package.json") }, /woff2/);
+    await fails(B, "add_font", { filePath: path.join(WEFT_ROOT, "missing.woff2") }, /not found/);
 
     // A minimal valid TrueType header is enough for format sniffing.
     const ttf = Buffer.alloc(64);
@@ -1366,7 +1366,7 @@ test("persistence: projects and edits survive a restart", { timeout: 60_000 }, a
   const port = await freePort();
   const B2 = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ["server/index.ts"], {
-    cwd: PAPER_ROOT,
+    cwd: WEFT_ROOT,
     env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: B2, DATA_DIR: copyDir, CHROME_PATH: "" },
     stdio: "ignore",
   });
@@ -1411,7 +1411,7 @@ test("startup survives a corrupt project file and reports it clearly", { timeout
   const port = await freePort();
   const B = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ["server/index.ts"], {
-    cwd: PAPER_ROOT,
+    cwd: WEFT_ROOT,
     env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: B, DATA_DIR: dir, CHROME_PATH: "" },
     stdio: "ignore",
   });
@@ -1557,7 +1557,7 @@ test("stdio relay forwards MCP traffic to the HTTP server", { timeout: 60_000 },
   t.after(() => srv.stop());
 
   const runRelay = async (url, messages) => {
-    const relay = spawn(process.execPath, ["server/mcp-stdio.ts"], { cwd: PAPER_ROOT, env: { ...process.env, PAPER_LITE_URL: url }, stdio: ["pipe", "pipe", "pipe"] });
+    const relay = spawn(process.execPath, ["server/mcp-stdio.ts"], { cwd: WEFT_ROOT, env: { ...process.env, WEFT_URL: url }, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     relay.stdout.on("data", (d) => { out += d.toString(); });
     for (const m of messages) relay.stdin.write(`${JSON.stringify(m)}\n`);

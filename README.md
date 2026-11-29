@@ -65,7 +65,7 @@ Or add this to your client config (Claude Code, Cursor, Windsurf, …):
 }
 ```
 
-(`/paper-lite/mcp` is kept as an alias for one release.)
+(`/paper-lite/mcp` is no longer accepted; use `/mcp`.)
 
 If your client only supports stdio, start the server first, then use the relay:
 
@@ -129,7 +129,7 @@ than ignored.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /mcp` | MCP Streamable HTTP (JSON-RPC 2.0); `POST /paper-lite/mcp` alias |
+| `POST /mcp` | MCP Streamable HTTP (JSON-RPC 2.0) |
 | `GET /events` | SSE stream: `state` (full document on connect / project switch), `patch` (changed nodes after each edit), `projects`, `selection`, `presence`, `fonts`, `history`, `comments`, `activity` |
 | `/api/projects` | List/create projects; `:id/open`, `:id/preview`, `:id/duplicate` |
 | `/api/state`, `/api/nodes`, `/api/pages` | Active project, node and page CRUD |
@@ -196,7 +196,7 @@ Each project's checkpoints are commits in a git repo (`DATA_DIR/projects/<id>.gi
 | `CHROME_FLAGS` | empty (`--no-sandbox --disable-dev-shm-usage --disable-gpu` in Docker) | Extra Chrome flags, space-separated |
 | `TAB_MEASURE_MS` | `500` | `get_computed_styles` first asks open editor tabs, which already have the artboard laid out (a few ms, and no headless Chrome start). A tab answers only if it shows that artboard at the current version; otherwise, or after this long, headless Chrome measures. `0` always uses headless Chrome |
 | `PERSIST_THROTTLE_MS` | `300` | Edits apply in memory at once; disk writes are coalesced to at most one per this interval (`0` writes immediately). Pending writes are flushed on shutdown |
-| `WEFT_URL` (or `PAPER_LITE_URL`) | `http://localhost:3000/mcp` | Server URL used by `server/mcp-stdio.ts` |
+| `WEFT_URL` | `http://localhost:3000/mcp` | Server URL used by `server/mcp-stdio.ts` |
 
 ## Development
 

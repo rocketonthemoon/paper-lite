@@ -7,7 +7,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 
-const url = new URL(process.env.WEFT_URL || process.env.PAPER_LITE_URL || "http://localhost:3000/mcp");
+const url = new URL(process.env.WEFT_URL || "http://localhost:3000/mcp");
 const clientId = `stdio-${randomBytes(4).toString("hex")}`;
 const local = new StdioServerTransport();
 const remote = new StreamableHTTPClientTransport(url, {
