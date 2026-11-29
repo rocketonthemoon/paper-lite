@@ -699,27 +699,30 @@ test("ui time: stamp shows the date for steps that aren't from today", async () 
   assert.equal(fullStamp(undefined), "");
 });
 
-test("root CSS: width-only @media rules sort widest-first so the cascade matches what an agent expects", () => {
-  // Phone rule (max-width: 640px) appended after a tablet rule (max-width: 1023px) would silently never apply
-  // because the cascade uses source order. mergeRootCss sorts so the wider rule still comes first.
-  const narrowFirst = mergeRootCss(null, {
+test("root CSS: width-only @media rules keep source order so the cascade matches the browser", () => {
+  // The cascade uses source order: the later rule in source wins. mergeRootCss must not reorder, so the
+  // rendered stylesheet behaves the same as one written by hand and pasted into a browser.
+  const cascadeOrder = mergeRootCss(null, {
     css: `.display-h1 { @media (max-width: 640px) { font-size: 36px; } @media (max-width: 1023px) { font-size: 48px; } }`,
   }, { replace: true });
-  const narrowSel = narrowFirst.rules.map((r) => r.media);
-  assert.deepEqual(narrowSel, ["(max-width: 1023px)", "(max-width: 640px)"], "max-width groups go widest-first");
+  assert.deepEqual(cascadeOrder.rules.map((r) => r.media), ["(max-width: 640px)", "(max-width: 1023px)"], "max-width groups keep source order (later rule wins)");
 
-  // min-width groups go narrowest-first (≥320px before ≥1024px).
   const minWidths = mergeRootCss(null, {
     css: `.display-h1 { @media (min-width: 1024px) { font-size: 64px; } @media (min-width: 320px) { font-size: 40px; } }`,
   }, { replace: true });
-  assert.deepEqual(minWidths.rules.map((r) => r.media), ["(min-width: 320px)", "(min-width: 1024px)"], "min-width groups go narrowest-first");
+  assert.deepEqual(minWidths.rules.map((r) => r.media), ["(min-width: 1024px)", "(min-width: 320px)"], "min-width groups keep source order");
 
-  // Non-width @media blocks (prefers-color-scheme, etc.) keep their source order.
+  // Non-width @media blocks (prefers-color-scheme, etc.) also keep their source order, so a color-scheme
+  // rule written between two width rules doesn't get yanked to the end.
   const themed = mergeRootCss(null, {
     css: `.btn { @media (max-width: 640px) { padding: 4px; } @media (prefers-color-scheme: dark) { color: white; } @media (max-width: 1023px) { padding: 8px; } }`,
   }, { replace: true });
-  const themedMedias = themed.rules.map((r) => r.media);
-  assert.equal(themedMedias.indexOf("(max-width: 1023px)"), 0, "max-width widest-first");
-  assert.equal(themedMedias.indexOf("(prefers-color-scheme: dark)"), themedMedias.length - 1, "non-width @media stays in source order");
-  assert.equal(themedMedias.indexOf("(max-width: 640px)"), 1);
+  assert.deepEqual(themed.rules.map((r) => r.media), ["(max-width: 640px)", "(prefers-color-scheme: dark)", "(max-width: 1023px)"], "non-width @media stays interleaved with width rules");
+
+  // A base rule written after a width rule still hoists to the top of its anchor group.
+  const hoisted = mergeRootCss(null, {
+    css: `.x { @media (max-width: 640px) { padding: 4px; } padding: 8px; }`,
+  }, { replace: true });
+  assert.equal(hoisted.rules[0].media, undefined, "base rule hoists to the top of its anchor group");
+  assert.equal(hoisted.rules[1].media, "(max-width: 640px)", "width rule follows base in its anchor group");
 });

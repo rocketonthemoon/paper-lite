@@ -45,6 +45,8 @@ const GUIDE = `# weft MCP guide
   the layers that use it. write_html and update_styles warn when a raw value duplicates a variable.
 - update_root_css({ css }) merges each rule into the rule with the same selector and @media (or appends it);
   replace: true makes the text the whole root CSS, in order. get_root_css returns the nested text as css.
+- Removing a property: in the vars / classes object params, set its value to null (e.g. classes: { card: { fontSize: null } }).
+  Inside the css text, null is not a value — either delete the declaration or use the structured params.
 - Cross-project design systems: import_root_css imports variables, classes and @media rules from another project;
   export_design_tokens / import_design_tokens convert between :root CSS variables and W3C Design Tokens (tokens.json).
 
@@ -334,7 +336,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("get_screenshot", {
-    description: "PNG screenshot of one or more layers/artboards rendered exactly like the canvas/export (headless Chrome). Pass nodeId for one, nodeIds for batch capture, or omit for the user's selection / first artboard. Pass width or widths ([390, 834, 1440]) to test @media breakpoints at multiple viewports without duplicating layers, and diagnostics: true to also run DOM/layout/font/image health checks.",
+    description: "PNG screenshot of one or more layers/artboards rendered exactly like the canvas/export (headless Chrome). Pass nodeId for one, nodeIds for batch capture, or omit for the user's selection / first artboard. Pass width or widths ([390, 834, 1440]) to test @media breakpoints at multiple viewports without duplicating layers, and diagnostics: true to also run DOM/layout/font/image health checks. nodeId / nodeIds take the hex ids from get_tree_summary or get_node_info — names like \"Headline\" won't match anything in the DOM.",
     inputSchema: {
       nodeId: z.string().optional(),
       nodeIds: z.array(z.string()).min(1).max(12).optional().describe("Batch capture multiple layers/artboards in one call"),
@@ -355,7 +357,17 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       if (!id) throw new Error("Canvas is empty");
       targets = [id];
     }
-    const items = targets.map((id) => ({ id, target: ctx.getNode(id), ab: ctx.artboardOf(id) }));
+    const items = targets.map((id) => {
+      const target = ctx.getNode(id);
+      // getNode throws a 404 (with a did-you-mean hint over every layer in the project) when the id isn't
+      // in state at all. For valid ids, the renderer loads the artboard the id lives under, so its unscoped
+      // [data-layer="<id>"] selector finds the right element and never accidentally hits a sibling on a
+      // different artboard. The "tiny label" symptom came from passing a NAME like "Headline" instead of a
+      // hex node id — there was nothing to match in the DOM, so the renderer threw "Node has no visible box
+      // to capture"; the docs now steer agents to get_tree_summary / get_node_info for the actual id.
+      const ab = ctx.artboardOf(id);
+      return { id, target, ab };
+    });
     ctx.look(targets, "get_screenshot", items.length === 1 ? items[0].target.name : `${items.length} targets`);
     const widthList = widths?.length ? [...new Set(widths)] : (width !== undefined ? [width] : [null]);
     const content = [];

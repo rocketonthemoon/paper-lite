@@ -205,6 +205,7 @@ export const WeftRootCss = (function () {
       if (k < 1) fail(`Bad declaration "${decl.slice(0, 40)}" (expected property: value;)`);
       const prop = decl.slice(0, k).trim(), value = decl.slice(k + 1).trim();
       if (!/^(--[a-zA-Z][\w-]*|-?[a-zA-Z][a-zA-Z-]*)$/.test(prop)) fail(`Bad property name "${prop.slice(0, 40)}"`);
+      if (/^null$/i.test(value)) fail(`"${prop}: null" isn't a CSS value (null removes a property only in the update_root_css vars / classes object params; delete the declaration from the text instead)`);
       if (!value) fail(`${prop} has no value`);
       run.push([prop, value]);
     }
@@ -337,10 +338,13 @@ export const WeftRootCss = (function () {
   };
 
   /**
-   * Reorder `rules` so width-only @media blocks don't silently override each other on the same selector + property:
-   * max-width rules go widest-first (so a later, narrower one wins) and min-width rules go narrowest-first.
-   * Rules that share a @media stay grouped; the sort only changes the order of groups.
-   * Returns a new array, leaves the input alone.
+   * Reorder `rules` so base (no-@media) rules hoist to the top of their anchor group,
+   * and everything else keeps source order. This makes the rendered CSS match the
+   * browser cascade: the later rule in source order wins. We deliberately do NOT
+   * reorder width-only @media rules — the previous "widest-first for max-width"
+   * sort silently inverted the cascade and hid a normal desktop-first stylesheet's
+   * mobile rule. Rules that share an anchor stay grouped; the sort only changes the
+   * order of a base rule within its group. Returns a new array, leaves the input alone.
    */
   function sortWidthMedia(rules: Rule[]): Rule[] {
     // Group rules by anchor (their base class selector) so the sort reorders only within
@@ -356,21 +360,10 @@ export const WeftRootCss = (function () {
       if (last && last.anchor === a) last.rules.push(r);
       else groups.push({ anchor: a, rules: [r], key: groups.length });
     }
-    // Within an anchor group, order so the cascade matches what an agent writing the CSS
-    // by hand expects:
-    //   1. base rules (no @media) come first — they always apply;
-    //   2. width-only @media rules go widest-first for max-width (so the narrower one
-    //      overrides on smaller screens) and narrowest-first for min-width;
-    //   3. non-width @media rules (prefers-color-scheme, etc.) keep source order, after
-    //      any width groups they were interleaved with.
-    const rank = (q: string | undefined): number => {
-      if (!q) return -Infinity; // base rules always first
-      const mx = maxWidthOf(q);
-      if (mx !== null) return 1e6 - mx; // widest max-width first
-      const mn = minWidthOf(q);
-      if (mn !== null) return 1e6 + mn; // narrowest min-width first
-      return 2e6; // non-width @media after width groups
-    };
+    // Within an anchor group: base rules (no @media) come first, every other rule keeps
+    // its source order. The stable sort + identical ranks for non-base rules preserves
+    // source order across width-only @media groups, prefers-color-scheme blocks, etc.
+    const rank = (q: string | undefined): number => (q ? 0 : -1);
     for (const g of groups) {
       g.rules.sort((a, b) => rank(a.media) - rank(b.media) || 0);
     }
