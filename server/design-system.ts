@@ -150,7 +150,7 @@ function varCycles(vars: Record<string, string>): string[][] {
   return cycles;
 }
 
-export async function updateRootCss({ vars, classes, css, rules, replace = false, pruneUnused = false }: { vars?: Record<string, any>, classes?: Record<string, any>, css?: string, rules?: any[], replace?: boolean, pruneUnused?: boolean } = {}, source: string = "api"): Promise<Record<string, any>> {
+export async function updateRootCss({ vars, classes, css, rules, replace = false, pruneUnused = false, verbose = false }: { vars?: Record<string, any>, classes?: Record<string, any>, css?: string, rules?: any[], replace?: boolean, pruneUnused?: boolean, verbose?: boolean } = {}, source: string = "api"): Promise<Record<string, any>> {
   const before = deps.getState().rootCss || emptyRootCss();
   let next = mergeRootCss(before, { css, vars, classes, rules }, { replace });
   if (pruneUnused) next = pruneUnusedRootCss(next, deps.getState().nodes);
@@ -233,15 +233,18 @@ export async function updateRootCss({ vars, classes, css, rules, replace = false
     updatedVars,
     removedVars,
     changed,
-    definedClasses: stillDefinedList,
+    // A `definedClasses` array of 200+ names was returned on every call, even when only one class changed; agents
+    // re-reading it ate large chunks of context for nothing. Counts always come back; the full list is opt-in.
+    classCount: stillDefinedList.length,
     varsCount: Object.keys(next.vars).length,
     rulesCount: next.rules.length,
+    ...(verbose ? { definedClasses: stillDefinedList } : {}),
     ...(touchedIds.length ? { removedFromLayers: touchedIds.length } : {}),
     warnings,
   };
 }
 
-export async function importRootCss({ sourceProjectId, mode = "merge", varsOnly = false, classes }: { sourceProjectId?: string, mode?: string, varsOnly?: boolean, classes?: string[] } = {}, source: string = "mcp") {
+export async function importRootCss({ sourceProjectId, mode = "merge", varsOnly = false, classes, verbose = false }: { sourceProjectId?: string, mode?: string, varsOnly?: boolean, classes?: string[], verbose?: boolean } = {}, source: string = "mcp") {
   if (!["merge", "replace"].includes(mode)) throw new HttpError(400, `Invalid mode "${mode}" (use merge or replace)`);
   if (!sourceProjectId || !ID_RE.test(String(sourceProjectId))) throw new HttpError(400, "Invalid sourceProjectId");
   if (sourceProjectId === deps.getState().id) throw new HttpError(400, `"${deps.getState().name}" is the open project; pass the id of the project to import from`);
@@ -278,7 +281,7 @@ export async function importRootCss({ sourceProjectId, mode = "merge", varsOnly 
     varsToImport = { ...srcRoot.vars };
   }
 
-  const res = await updateRootCss({ vars: varsToImport, rules: rulesToImport, replace: mode === "replace" }, source);
+  const res = await updateRootCss({ vars: varsToImport, rules: rulesToImport, replace: mode === "replace", verbose }, source);
   return {
     importedFrom: { id: srcDoc.id, name: srcDoc.name },
     mode,
@@ -289,14 +292,14 @@ export async function importRootCss({ sourceProjectId, mode = "merge", varsOnly 
   };
 }
 
-export async function applyDesignTokens({ tokens, mode = "merge" }: { tokens?: any, mode?: string } = {}, source: string = "mcp") {
+export async function applyDesignTokens({ tokens, mode = "merge", verbose = false }: { tokens?: any, mode?: string, verbose?: boolean } = {}, source: string = "mcp") {
   if (!["merge", "replace"].includes(mode)) throw new HttpError(400, `Invalid mode "${mode}" (use merge or replace)`);
   const parsed = importDesignTokens(tokens);
   const existingVars = deps.getState().rootCss?.vars || {};
   const varsPatch = mode === "replace"
     ? { ...Object.fromEntries(Object.keys(existingVars).map((k) => [k, null])), ...parsed.vars }
     : parsed.vars;
-  const res = await updateRootCss({ vars: varsPatch }, source);
+  const res = await updateRootCss({ vars: varsPatch, verbose }, source);
   return {
     mode,
     imported: parsed.tokenCount,

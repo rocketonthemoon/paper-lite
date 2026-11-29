@@ -396,28 +396,30 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   }, async (args) => text(ctx.rootCss.get(args || {})));
 
   server.registerTool("update_root_css", {
-    description: "Add or change the root CSS in one undo step. Pass css text, real CSS with nesting, states and @media (\":root { --x: 1px; } .card { padding: var(--x); &:hover { opacity: .9; } @media (max-width: 640px) { padding: 8px; } }\"), and/or vars { \"--name\": value | null } and classes { name: { camelCase: value | null } | null }. Merges into the existing root CSS unless replace: true. Pass pruneUnused: true to remove unreferenced classes and variables. Returns a concise confirmation summary (addedClasses, updatedClasses, removedClasses, warnings).",
+    description: "Add or change the root CSS in one undo step. Pass css text, real CSS with nesting, states and @media (\":root { --x: 1px; } .card { padding: var(--x); &:hover { opacity: .9; } @media (max-width: 640px) { padding: 8px; } }\"), and/or vars { \"--name\": value | null } and classes { name: { camelCase: value | null } | null }. Merges into the existing root CSS unless replace: true. Pass pruneUnused: true to remove unreferenced classes and variables. Returns a concise confirmation summary (addedClasses, updatedClasses, removedClasses, warnings, classCount, varsCount, rulesCount) by default — pass verbose: true to also include definedClasses (the full list of every class name defined in the project, which can be 200+ names in a mid-size project).",
     inputSchema: {
       css: z.string().optional().describe(":root { --name: value; } plus .class { prop: value; } blocks"),
       vars: z.record(z.string(), z.union([z.string(), z.number(), z.null()])).optional(),
       classes: z.record(z.string(), z.union([styleSchema, z.null()])).optional(),
       replace: z.boolean().optional().describe("Start from an empty root CSS (classes no longer defined are removed from layers)"),
       pruneUnused: z.boolean().optional().describe("Remove unreferenced classes and variables in one undo step"),
+      verbose: z.boolean().optional().describe("Include the full definedClasses list in the response (off by default; can be 200+ names)"),
     },
     annotations: WRITE,
-  }, async ({ css, vars, classes, replace, pruneUnused }) => text(await ctx.rootCss.update({ css, vars, classes, replace, pruneUnused })));
+  }, async ({ css, vars, classes, replace, pruneUnused, verbose }) => text(await ctx.rootCss.update({ css, vars, classes, replace, pruneUnused, verbose })));
 
   server.registerTool("import_root_css", {
-    description: "Import root CSS variables, shared classes, states and @media rules from another project into the open project (one undo step). Optionally pass varsOnly: true or classes: [...] to scope the import.",
+    description: "Import root CSS variables, shared classes, states and @media rules from another project into the open project (one undo step). Optionally pass varsOnly: true or classes: [...] to scope the import. Pass verbose: true to also include the full definedClasses list in the response.",
     inputSchema: {
       sourceProjectId: z.string().describe("Id of the source project (e.g. a Design System / UI Kit project)"),
       mode: z.enum(["merge", "replace"]).optional().describe("merge (default) preserves existing vars/rules not overwritten; replace starts from empty"),
       varsOnly: z.boolean().optional().describe("Import :root variables only (skip classes and rules)"),
       classes: z.array(z.string()).optional().describe("Import only these class names (plus any rules and :root variables they reference)"),
+      verbose: z.boolean().optional().describe("Include the full definedClasses list in the response (off by default)"),
     },
     annotations: WRITE,
-  }, async ({ sourceProjectId, mode = "merge", varsOnly = false, classes }) =>
-    text(await ctx.rootCss.import({ sourceProjectId, mode, varsOnly, classes })));
+  }, async ({ sourceProjectId, mode = "merge", varsOnly = false, classes, verbose }) =>
+    text(await ctx.rootCss.import({ sourceProjectId, mode, varsOnly, classes, verbose })));
 
   server.registerTool("export_design_tokens", {
     description: "Export the open project's :root CSS variables as a W3C Design Tokens (DTCG) JSON object ($value, $type, {group.token} references). Also included as tokens.json in the project .zip export.",
@@ -426,13 +428,14 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   }, async () => text(ctx.tokens.export()));
 
   server.registerTool("import_design_tokens", {
-    description: "Import W3C Design Tokens (DTCG JSON object or JSON string with $value / $type / {token.ref}) into the open project's :root CSS variables in one undo step.",
+    description: "Import W3C Design Tokens (DTCG JSON object or JSON string with $value / $type / {token.ref}) into the open project's :root CSS variables in one undo step. Pass verbose: true to also include the full definedClasses list in the response.",
     inputSchema: {
       tokens: z.union([z.string(), z.record(z.string(), z.any())]).describe("W3C Design Tokens JSON object or serialized JSON string"),
       mode: z.enum(["merge", "replace"]).optional().describe("merge (default) adds/updates variables; replace removes existing :root variables not in the imported tokens while keeping classes"),
+      verbose: z.boolean().optional().describe("Include the full definedClasses list in the response (off by default)"),
     },
     annotations: WRITE,
-  }, async ({ tokens, mode = "merge" }) => text(await ctx.tokens.import({ tokens, mode })));
+  }, async ({ tokens, mode = "merge", verbose }) => text(await ctx.tokens.import({ tokens, mode, verbose })));
 
   // ---------------------------------------------------------------- write
   server.registerTool("write_html", {
@@ -909,7 +912,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("update_component", {
-    description: "Update a master component (via new html, or slot + patch / appendHtml / removeSlot) and propagate changes to every linked instance across all pages/artboards in one undo step, preserving per-instance text, style and attribute overrides.",
+    description: "Update a master component (via new html, or slot + patch / patches / appendHtml / removeSlot) and propagate changes to every linked instance across all pages/artboards in one undo step, preserving per-instance text, style and attribute overrides. Pass patches: [{ slot, patch }] to change several slots in one call instead of repeating the same slot. Returns slotCount and changedSlots by default — pass verbose: true to also include the full slots list.",
     inputSchema: {
       component: z.string().min(1),
       html: z.string().optional(),
@@ -925,12 +928,27 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
         replaceStyles: z.boolean().optional(),
         attrs: z.record(z.string(), z.union([z.string(), z.null()])).optional(),
       }).optional().describe("Changes for the layer named by slot. Unknown keys are refused (a patch keyed by slot name is a mistake: pass slot instead)"),
+      patches: z.array(strictShape({
+        slot: z.string().optional().describe("Slot, key, or layer name to patch (default: \"root\")"),
+        patch: strictShape({
+          name: z.string().optional(),
+          tag: z.string().optional(),
+          text: z.string().optional(),
+          classes: classesSchema.optional(),
+          addClasses: classesSchema.optional(),
+          removeClasses: classesSchema.optional(),
+          styles: styleSchema.optional(),
+          replaceStyles: z.boolean().optional(),
+          attrs: z.record(z.string(), z.union([z.string(), z.null()])).optional(),
+        }),
+      })).min(1).optional().describe("Batch multiple { slot, patch } items in one call so the slot list isn't echoed per edit"),
       appendHtml: strictShape({
         html: z.string().min(1),
         parentSlot: z.string().optional(),
         index: z.number().int().optional(),
       }).optional(),
       removeSlot: z.string().optional(),
+      verbose: z.boolean().optional().describe("Include the full slots list in the response (off by default; can be 100+ entries)"),
     },
     annotations: WRITE,
   }, async (args) => text(ctx.components.update(args, "mcp")));

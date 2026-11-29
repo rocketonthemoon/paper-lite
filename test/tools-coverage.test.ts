@@ -597,9 +597,12 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
       ".stat-card .stat-value", ".stat-card:hover", "@media (max-width: 900px) { .stat-card .stat-value }", "@media (max-width: 900px) { .stat-card }"].sort());
     assert.deepEqual(set.addedClasses.sort(), ["muted-text", "stat-card", "stat-value"]);
     assert.deepEqual(set.addedVars.sort(), ["--color-on-primary", "--color-primary", "--font-ui", "--radius", "--space-3"]);
-    assert.deepEqual(set.definedClasses.sort(), ["muted-text", "stat-card", "stat-value"]);
+    assert.equal(set.classCount, 3, "update_root_css returns the class count by default, not the full list");
     assert.equal(set.varsCount, 5);
     assert.equal(set.rulesCount, 6);
+    // verbose: true still returns the full list for callers that need every name.
+    const verbose = await ok(B, "update_root_css", { vars: { "--space-3": "13px" }, verbose: true });
+    assert.deepEqual(verbose.definedClasses.sort(), ["muted-text", "stat-card", "stat-value"]);
     assert.deepEqual(set.warnings, []);
     const got0 = await ok(B, "get_root_css");
     assert.equal(got0.classes["stat-card"].borderRadius, "var(--radius)", "kebab-case becomes camelCase");
@@ -823,13 +826,13 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     await ok(B, "open_project", { projectId: target.id });
     // Scoped import pulls only .kit-btn and its referenced vars (excluding --unused-var and .kit-badge)
-    const scoped = await ok(B, "import_root_css", { sourceProjectId: kit.id, classes: ["kit-btn"] });
+    const scoped = await ok(B, "import_root_css", { sourceProjectId: kit.id, classes: ["kit-btn"], verbose: true });
     assert.deepEqual(scoped.definedClasses, ["kit-btn"]);
     assert.ok(scoped.addedVars.includes("--color-brand") && !scoped.addedVars.includes("--unused-var"));
     assert.ok((await ok(B, "get_root_css")).vars["--color-brand"]);
 
     // Merge import brings the rest
-    const merged = await ok(B, "import_root_css", { sourceProjectId: kit.id, mode: "merge" });
+    const merged = await ok(B, "import_root_css", { sourceProjectId: kit.id, mode: "merge", verbose: true });
     assert.deepEqual(merged.definedClasses.sort(), ["kit-badge", "kit-btn"]);
     assert.ok(merged.addedVars.includes("--font-size-body"));
     assert.equal((await ok(B, "get_root_css")).vars["--font-size-body"], "15px");
@@ -837,6 +840,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     // Import W3C Design Tokens via MCP in replace mode (preserves classes, swaps vars)
     const impTok = await ok(B, "import_design_tokens", {
       mode: "replace",
+      verbose: true,
       tokens: {
         color: { $type: "color", primary: { $value: "#112233" } },
         space: { $type: "dimension", md: { $value: { value: 20, unit: "px" } } },
