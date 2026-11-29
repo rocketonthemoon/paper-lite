@@ -35,8 +35,13 @@ export function fitTo(b: Bounds | null, maxZ: number = 2) {
   const r = stage.getBoundingClientRect();
   const pad = 72;
   ed.view.z = clampZ(Math.min((r.width - pad * 2) / Math.max(1, b.w), (r.height - pad * 2) / Math.max(1, b.h), maxZ));
-  ed.view.x = (r.width - b.w * ed.view.z) / 2 - b.x * ed.view.z;
-  ed.view.y = (r.height - b.h * ed.view.z) / 2 - b.y * ed.view.z;
+  // Center the bounds' *center* on the stage. The previous formula positioned the
+  // bounds' left edge at (stage - scaledBounds) / 2, which only matches the stage
+  // center when the natural fit-zoom isn't capped by maxZ. When maxZ kicks in
+  // (tiny selection or selection bigger than the stage), the selection landed in
+  // the top-left quadrant instead of being centered.
+  ed.view.x = r.width / 2 - (b.x + b.w / 2) * ed.view.z;
+  ed.view.y = r.height / 2 - (b.y + b.h / 2) * ed.view.z;
   applyView();
 }
 
