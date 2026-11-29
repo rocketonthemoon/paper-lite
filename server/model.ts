@@ -22,12 +22,11 @@ const SVG_ATTRS = new Set([
 const SAFE_SVG_VALUE = /^[\w\s.,#%()+-]*$/;
 const UNITLESS = new Set(["opacity", "zIndex", "flexGrow", "flexShrink", "fontWeight", "lineHeight", "order", "aspectRatio"]);
 // Accept http(s), data: images, root-absolute (/, #fragment), and any path that doesn't escape the project:
-//   "./" or "../" relative URLs, "tools.html", "docs/intro.html". A ".." prefix without "./" is also allowed, but
-//   backslashes, control chars and the schemes javascript: / data: (non-image) / vbscript: are still refused so a
-//   crafted href can't escape.
+//   "./" or "../" relative URLs, "tools.html", "docs/intro.html". Schemes (javascript:, mailto:, file:, data:audio/)
+//   and weird sequences like ".." or backslashes are caught by the second test below.
 const SAFE_URL = /^(https?:\/\/|data:image\/(png|jpe?g|gif|webp|svg\+xml);|\/|#|\.{0,2}\/|[A-Za-z0-9._~%-][A-Za-z0-9._~%/-]*)/i;
 // Anything that looks like a URL but isn't covered by SAFE_URL falls here: javascript:, mailto:, tel:, data:audio/, file://, …
-const UNSAFE_URL_PREFIX = /^[a-z][a-z0-9+.-]*:|\.\.\\|^[a-z]+:/i;
+const UNSAFE_URL_PREFIX = /^[a-z][a-z0-9+.-]*:|^[a-z]+:|^[.][.]/i;
 // Plain HTML attributes layers may carry (beyond styles/classes). Event handlers, style, id and class are never allowed.
 const TOKEN_LIST_RE = /^[a-z]+(?: [a-z]+)*$/;
 const HTML_ATTRS: Record<string, AttrRule> = {

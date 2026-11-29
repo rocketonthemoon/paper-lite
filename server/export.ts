@@ -1,6 +1,7 @@
 // Export: a design as HTML + CSS, as JSX, or the whole project as a .zip (a folder per page, a file per artboard).
 // The server calls setupExport() once with how to reach the open document, the font library and other projects.
 import fs from "node:fs/promises";
+import path from "node:path";
 import zlib from "node:zlib";
 import {
   HttpError, SVG_TAGS, VOID_TAGS, definedRootClasses, emptyRootCss, isBaseRule, rootClassesIn, rootCssFlat, rootCssText, varsIn,
