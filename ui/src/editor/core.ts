@@ -4,6 +4,20 @@ import { ed } from "./state.ts";
 
 const CLIENT = Math.random().toString(36).slice(2);
 export const GRID = 8;
+
+// One-time migration of localStorage keys renamed when the project was renamed
+// from paper-lite to weft. Reads from `oldKey`, writes the value to `newKey`,
+// removes `oldKey`, and returns the new value. After the first run per key
+// `oldKey` is gone, so subsequent calls are plain reads.
+export function migrateLSKey(newKey: string, oldKey: string): string | null {
+  const cur = localStorage.getItem(newKey);
+  if (cur !== null) return cur;
+  const old = localStorage.getItem(oldKey);
+  if (old === null) return null;
+  localStorage.setItem(newKey, old);
+  localStorage.removeItem(oldKey);
+  return old;
+}
 export const TEXT_TAGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "span", "strong", "em", "small", "label", "a", "button", "li", "figcaption"]);
 export const VOID_TAGS = new Set(["img", "hr", "br"]);
 export const SVG_TAGS = new Set(["svg", "g", "path", "circle", "rect", "ellipse", "line", "polyline", "polygon"]);
@@ -12,9 +26,9 @@ export const TAGS = ["div", "section", "header", "footer", "nav", "main", "artic
   "strong", "em", "small", "label", "a", "button", "img", "ul", "ol", "li", "figure", "figcaption", "hr", "br",
   "svg", "g", "path", "circle", "rect", "ellipse", "line", "polyline", "polygon"];
 export const GENERIC_FONTS = ["system-ui", "sans-serif", "serif", "monospace", "inherit"];
-export const viewKey = () => (ed.S ? `paper-lite:view:${ed.S.id}:${ed.S.rootId}` : null);
-export const expanded: Set<string> = new Set(JSON.parse(localStorage.getItem("paper-lite:expanded") || "[]"));
-export const saveExpanded = () => localStorage.setItem("paper-lite:expanded", JSON.stringify([...expanded].slice(-400)));
+export const viewKey = () => (ed.S ? `weft:view:${ed.S.id}:${ed.S.rootId}` : null);
+export const expanded: Set<string> = new Set(JSON.parse(migrateLSKey("weft:expanded", "paper-lite:expanded") || "[]"));
+export const saveExpanded = () => localStorage.setItem("weft:expanded", JSON.stringify([...expanded].slice(-400)));
 export { clock, stamp, fullStamp } from "./time.ts";
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -108,11 +122,11 @@ export function setSnap(on: boolean) {
   snapBtn.classList.toggle("snap-on", snapInput.checked);
   snapBtn.setAttribute("aria-pressed", String(snapInput.checked));
   app.classList.toggle("grid-on", snapInput.checked);
-  localStorage.setItem("paper-lite:snap", snapInput.checked ? "1" : "0");
+  localStorage.setItem("weft:snap", snapInput.checked ? "1" : "0");
 }
 
 // Listeners and initial state; ./index.ts runs each module's setup() once, in startup order.
 export function setup() {
-  setSnap(localStorage.getItem("paper-lite:snap") === "1");
+  setSnap(migrateLSKey("weft:snap", "paper-lite:snap") === "1");
   snapBtn.addEventListener("click", () => { setSnap(!snapInput.checked); toast(snapInput.checked ? "Snap 8px on" : "Snap 8px off"); });
 }

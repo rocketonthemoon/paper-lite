@@ -2,7 +2,7 @@
 // The grid, recent list and activity feed are ../components/dashboard/*.svelte.
 import { WeftRootCss } from "../../../shared/root-css.ts";
 import { ed } from "./state.ts";
-import { $, closestTo, $input, api, plural, toast } from "./core.ts";
+import { $, closestTo, $input, api, plural, toast, migrateLSKey } from "./core.ts";
 import { buildNodeEl, layerStyleList } from "./render.ts";
 import { copyText, downloadZip } from "./inspector.ts";
 import type { Layer, RootCss } from "../../../server/types.ts";
@@ -10,7 +10,7 @@ import type { Layer, RootCss } from "../../../server/types.ts";
 export type PreviewData = { rootIds: string[], nodes: Record<string, Layer>, rootCss?: RootCss };
 
 export const dashEl = $("#dashboard"), dashContent = $("#dash-content"), dashMenu = $("#dash-menu"), dashModal = $("#dash-modal");
-let dashQuery = "", dashSort = "updated", dashView = localStorage.getItem("paper-lite:dash-view") || "grid";
+let dashQuery = "", dashSort = "updated", dashView = migrateLSKey("weft:dash-view", "paper-lite:dash-view") || "grid";
 const dashPreviews: Map<string, { key: string, data: PreviewData }> = new Map();
 
 const applyDashViewSeg = () => (document.querySelectorAll("[data-dash-view]") as NodeListOf<HTMLElement>).forEach((b) => b.classList.toggle("on", b.dataset.dashView === dashView));
@@ -236,7 +236,7 @@ export function setup() {
   $("#dash-sort").addEventListener("change", (e) => { dashSort = (e.target as HTMLSelectElement).value; renderDashboard(); });
   (document.querySelectorAll("[data-dash-view]") as NodeListOf<HTMLElement>).forEach((b) => b.addEventListener("click", () => {
     dashView = b.dataset.dashView ?? dashView;
-    localStorage.setItem("paper-lite:dash-view", dashView);
+    localStorage.setItem("weft:dash-view", dashView);
     applyDashViewSeg();
     renderDashboard();
   }));
