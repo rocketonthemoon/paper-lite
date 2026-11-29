@@ -719,10 +719,10 @@ test("root CSS: width-only @media rules keep source order so the cascade matches
   }, { replace: true });
   assert.deepEqual(themed.rules.map((r) => r.media), ["(max-width: 640px)", "(prefers-color-scheme: dark)", "(max-width: 1023px)"], "non-width @media stays interleaved with width rules");
 
-  // A base rule written after a width rule still hoists to the top of its anchor group.
+  // A base rule written after a width rule still hoists above it, even though it's encountered later in source order.
   const hoisted = mergeRootCss(null, {
     css: `.x { @media (max-width: 640px) { padding: 4px; } padding: 8px; }`,
   }, { replace: true });
-  assert.equal(hoisted.rules[0].media, undefined, "base rule hoists to the top of its anchor group");
-  assert.equal(hoisted.rules[1].media, "(max-width: 640px)", "width rule follows base in its anchor group");
+  assert.equal(hoisted.rules[0].media, undefined, "base rule hoists above the @media block that follows it in source");
+  assert.equal(hoisted.rules[1].media, "(max-width: 640px)", "the @media block stays in its original source position");
 });
