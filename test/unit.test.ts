@@ -70,7 +70,15 @@ test("model: mergeAttrs validates HTML URLs and SVG presentation attributes", ()
   assert.deepEqual(a, { href: "https://example.com", alt: "logo" });
   assert.deepEqual(mergeAttrs(a, { href: null }, "a"), { alt: "logo" });
 
-  assert.throws(() => mergeAttrs({}, { href: "javascript:alert(1)" }, "a"), /Unsafe URL/);
+  // Bare relative URLs (no scheme, no leading slash) are accepted alongside "./", "../", "/" and "#fragment",
+  // so an agent can link from one project page to another without bypass MCP.
+  for (const ok of ["./tools.html", "../tools.html", "tools.html", "docs/intro.html", "/about", "#section", "https://x.dev", "data:image/png;base64,AAA"]) {
+    assert.deepEqual(mergeAttrs({}, { src: ok }, "img"), { src: ok }, `should accept ${ok}`);
+  }
+  // Schemes that aren't http(s) or data:image, plus ".." and " " (whitespace), are still refused.
+  for (const bad of ["javascript:alert(1)", "vbscript:msgbox(1)", "mailto:foo@bar", "tel:+1234567890", "file:///etc/passwd", "data:audio/wav;base64,AAA", "..", "foo bar.html"]) {
+    assert.throws(() => mergeAttrs({}, { href: bad }, "a"), /Unsafe URL/, `should reject ${bad}`);
+  }
   assert.throws(() => mergeAttrs({}, { onclick: "evil()" }, "div"), /not supported/);
 
   const svg = mergeAttrs({}, { viewBox: "0 0 32 32", fill: "#0000ff", "stroke-width": "2" }, "svg");
@@ -689,4 +697,29 @@ test("ui time: stamp shows the date for steps that aren't from today", async () 
   assert.equal(stamp("not a date", now), "");
   // @ts-expect-error: checks a missing value at runtime
   assert.equal(fullStamp(undefined), "");
+});
+
+test("root CSS: width-only @media rules sort widest-first so the cascade matches what an agent expects", () => {
+  // Phone rule (max-width: 640px) appended after a tablet rule (max-width: 1023px) would silently never apply
+  // because the cascade uses source order. mergeRootCss sorts so the wider rule still comes first.
+  const narrowFirst = mergeRootCss(null, {
+    css: `.display-h1 { @media (max-width: 640px) { font-size: 36px; } @media (max-width: 1023px) { font-size: 48px; } }`,
+  }, { replace: true });
+  const narrowSel = narrowFirst.rules.map((r) => r.media);
+  assert.deepEqual(narrowSel, ["(max-width: 1023px)", "(max-width: 640px)"], "max-width groups go widest-first");
+
+  // min-width groups go narrowest-first (≥320px before ≥1024px).
+  const minWidths = mergeRootCss(null, {
+    css: `.display-h1 { @media (min-width: 1024px) { font-size: 64px; } @media (min-width: 320px) { font-size: 40px; } }`,
+  }, { replace: true });
+  assert.deepEqual(minWidths.rules.map((r) => r.media), ["(min-width: 320px)", "(min-width: 1024px)"], "min-width groups go narrowest-first");
+
+  // Non-width @media blocks (prefers-color-scheme, etc.) keep their source order.
+  const themed = mergeRootCss(null, {
+    css: `.btn { @media (max-width: 640px) { padding: 4px; } @media (prefers-color-scheme: dark) { color: white; } @media (max-width: 1023px) { padding: 8px; } }`,
+  }, { replace: true });
+  const themedMedias = themed.rules.map((r) => r.media);
+  assert.equal(themedMedias.indexOf("(max-width: 1023px)"), 0, "max-width widest-first");
+  assert.equal(themedMedias.indexOf("(prefers-color-scheme: dark)"), themedMedias.length - 1, "non-width @media stays in source order");
+  assert.equal(themedMedias.indexOf("(max-width: 640px)"), 1);
 });

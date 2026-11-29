@@ -2,8 +2,8 @@
 // SVG icon registry. Reading them for agents, editing them as undoable steps, and importing from another project.
 // The server calls setupDesignSystem() once with how to reach and edit the open project.
 import {
-  HttpError, ID_RE, analyzeRootCssUsage, cleanClassList, definedRootClasses, emptyRootCss, isBaseRule, mergeRootCss,
-  pruneUnusedRootCss, rootBaseClasses, rootClassesIn, rootCssText, varsIn,
+  HttpError, ID_RE, analyzeRootCssUsage, cleanClassList, definedRootClasses, emptyRootCss, isBaseRule, maxWidthOf,
+  mergeRootCss, minWidthOf, pruneUnusedRootCss, rootBaseClasses, rootClassesIn, rootCssText, varsIn,
 } from "./model.ts";
 import { analyzeDesignLint, importDesignTokens } from "./design-tokens.ts";
 import { MAX_ICONS, parseSvgIcon } from "./icons.ts";
@@ -134,7 +134,44 @@ export function getRootCss(opts: { include?: string[], classes?: string[], forma
   };
 }
 
-// Patch the root CSS. `css` text is parsed and merged like vars/classes; replace: true starts from empty.
+// Detect overlapping width-only @media rules that share a selector + property. Two max-width rules with the
+// same selector + property apply at the same viewport when the smaller breakpoint is met, so a phone and tablet
+// range that both target `.display-h1` and `font-size` conflict; the user probably meant a range like
+// (min-width: 641px) and (max-width: 1023px) for the tablet rule. Two min-width rules with different cutoffs
+// apply at the same viewport when the larger cutoff is met; the wider one (larger min-width) wins.
+function widthMediaConflicts(rules: RootCssRule[]): string[] {
+  const out: string[] = [];
+  const seen: { selector: string, prop: string, kind: "max" | "min", px: number }[] = [];
+  for (const r of rules) {
+    if (!r.media) continue;
+    const max = maxWidthOf(r.media);
+    const min = max === null ? minWidthOf(r.media) : null;
+    if (max === null && min === null) continue;
+    const kind = max !== null ? "max" : "min";
+    const px = max !== null ? max : (min as number);
+    for (const [prop] of Object.entries(r.styles)) {
+      if (prop.startsWith("--")) continue;
+      for (const e of seen) {
+        if (e.kind !== kind || e.selector !== r.selector || e.prop !== prop || e.px === px) continue;
+        // The later rule in source order wins in the cascade. We sort width-only rules so the "outer" rule
+        // (widest max-width, narrowest min-width) wins — that matches what an agent usually wants, so the
+        // narrower rule (or wider min-width rule) is the unreachable one.
+        const outer = kind === "max" ? Math.max(e.px, px) : Math.min(e.px, px);
+        const inner = kind === "max" ? Math.min(e.px, px) : Math.max(e.px, px);
+        if (Math.abs(outer - inner) < 1) continue; // effectively the same breakpoint
+        const head = `.${r.selector.split(",")[0].trim().replace(/^\./, "")} { ${prop} }`;
+        out.push(
+          kind === "max"
+            ? `${head} has two max-width @media rules (≤${outer}px and ≤${inner}px); after sort the ≤${outer}px rule wins, so the ≤${inner}px one never applies. Use a range query for the tablet step: (min-width: ${inner + 1}px) and (max-width: ${outer}px).`
+            : `${head} has two min-width @media rules (≥${inner}px and ≥${outer}px); after sort the ≥${inner}px rule wins, so the ≥${outer}px one never applies.`,
+        );
+      }
+      seen.push({ selector: r.selector, prop, kind, px });
+    }
+  }
+  return out;
+}
+
 // Removing a class also removes it from every layer that used it, in the same undo step.
 // Each var() reference loop among :root variables, e.g. [["--a", "--b", "--a"]].
 function varCycles(vars: Record<string, string>): string[][] {
@@ -150,7 +187,7 @@ function varCycles(vars: Record<string, string>): string[][] {
   return cycles;
 }
 
-export async function updateRootCss({ vars, classes, css, rules, replace = false, pruneUnused = false }: { vars?: Record<string, any>, classes?: Record<string, any>, css?: string, rules?: any[], replace?: boolean, pruneUnused?: boolean } = {}, source: string = "api"): Promise<Record<string, any>> {
+export async function updateRootCss({ vars, classes, css, rules, replace = false, pruneUnused = false, verbose = false }: { vars?: Record<string, any>, classes?: Record<string, any>, css?: string, rules?: any[], replace?: boolean, pruneUnused?: boolean, verbose?: boolean } = {}, source: string = "api"): Promise<Record<string, any>> {
   const before = deps.getState().rootCss || emptyRootCss();
   let next = mergeRootCss(before, { css, vars, classes, rules }, { replace });
   if (pruneUnused) next = pruneUnusedRootCss(next, deps.getState().nodes);
@@ -223,6 +260,9 @@ export async function updateRootCss({ vars, classes, css, rules, replace = false
     }
   }
   if (missingVars.size) warnings.push(`Undefined variables referenced in root CSS: ${[...missingVars].join(", ")}`);
+  // Sort already moves width-only @media rules into a sane order, so the conflict still "works" after the sort
+  // — but the agent probably didn't realise the cascade hid their narrower rule, so call it out.
+  for (const msg of widthMediaConflicts(next.rules)) warnings.push(msg);
   const cycles = varCycles(next.vars);
   if (cycles.length) warnings.push(`Variables that reference each other in a loop are invalid in CSS and resolve to nothing: ${cycles.map((c) => c.join(" → ")).join("; ")}`);
   return {
@@ -233,15 +273,18 @@ export async function updateRootCss({ vars, classes, css, rules, replace = false
     updatedVars,
     removedVars,
     changed,
-    definedClasses: stillDefinedList,
+    // A `definedClasses` array of 200+ names was returned on every call, even when only one class changed; agents
+    // re-reading it ate large chunks of context for nothing. Counts always come back; the full list is opt-in.
+    classCount: stillDefinedList.length,
     varsCount: Object.keys(next.vars).length,
     rulesCount: next.rules.length,
+    ...(verbose ? { definedClasses: stillDefinedList } : {}),
     ...(touchedIds.length ? { removedFromLayers: touchedIds.length } : {}),
     warnings,
   };
 }
 
-export async function importRootCss({ sourceProjectId, mode = "merge", varsOnly = false, classes }: { sourceProjectId?: string, mode?: string, varsOnly?: boolean, classes?: string[] } = {}, source: string = "mcp") {
+export async function importRootCss({ sourceProjectId, mode = "merge", varsOnly = false, classes, verbose = false }: { sourceProjectId?: string, mode?: string, varsOnly?: boolean, classes?: string[], verbose?: boolean } = {}, source: string = "mcp") {
   if (!["merge", "replace"].includes(mode)) throw new HttpError(400, `Invalid mode "${mode}" (use merge or replace)`);
   if (!sourceProjectId || !ID_RE.test(String(sourceProjectId))) throw new HttpError(400, "Invalid sourceProjectId");
   if (sourceProjectId === deps.getState().id) throw new HttpError(400, `"${deps.getState().name}" is the open project; pass the id of the project to import from`);
@@ -278,7 +321,7 @@ export async function importRootCss({ sourceProjectId, mode = "merge", varsOnly 
     varsToImport = { ...srcRoot.vars };
   }
 
-  const res = await updateRootCss({ vars: varsToImport, rules: rulesToImport, replace: mode === "replace" }, source);
+  const res = await updateRootCss({ vars: varsToImport, rules: rulesToImport, replace: mode === "replace", verbose }, source);
   return {
     importedFrom: { id: srcDoc.id, name: srcDoc.name },
     mode,
@@ -289,14 +332,14 @@ export async function importRootCss({ sourceProjectId, mode = "merge", varsOnly 
   };
 }
 
-export async function applyDesignTokens({ tokens, mode = "merge" }: { tokens?: any, mode?: string } = {}, source: string = "mcp") {
+export async function applyDesignTokens({ tokens, mode = "merge", verbose = false }: { tokens?: any, mode?: string, verbose?: boolean } = {}, source: string = "mcp") {
   if (!["merge", "replace"].includes(mode)) throw new HttpError(400, `Invalid mode "${mode}" (use merge or replace)`);
   const parsed = importDesignTokens(tokens);
   const existingVars = deps.getState().rootCss?.vars || {};
   const varsPatch = mode === "replace"
     ? { ...Object.fromEntries(Object.keys(existingVars).map((k) => [k, null])), ...parsed.vars }
     : parsed.vars;
-  const res = await updateRootCss({ vars: varsPatch }, source);
+  const res = await updateRootCss({ vars: varsPatch, verbose }, source);
   return {
     mode,
     imported: parsed.tokenCount,

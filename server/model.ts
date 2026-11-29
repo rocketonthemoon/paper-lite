@@ -21,7 +21,12 @@ const SVG_ATTRS = new Set([
 ]);
 const SAFE_SVG_VALUE = /^[\w\s.,#%()+-]*$/;
 const UNITLESS = new Set(["opacity", "zIndex", "flexGrow", "flexShrink", "fontWeight", "lineHeight", "order", "aspectRatio"]);
-const SAFE_URL = /^(https?:\/\/|data:image\/(png|jpe?g|gif|webp|svg\+xml);|\/|#|\.\/)/i;
+// Accept http(s), data: images, root-absolute (/, #fragment), and any path that doesn't escape the project:
+//   "./" or "../" relative URLs, "tools.html", "docs/intro.html". Schemes (javascript:, mailto:, file:, data:audio/)
+//   and weird sequences like ".." or backslashes are caught by the second test below.
+const SAFE_URL = /^(?:https?:\/\/[^\s:]+|data:image\/(?:png|jpe?g|gif|webp|svg\+xml);[^\s]+|\/(?:[A-Za-z0-9._~%-][A-Za-z0-9._~%/-]*)?|#[\w./-]*|\.{0,2}\/(?:[A-Za-z0-9._~%-][A-Za-z0-9._~%/-]*)?|[A-Za-z0-9][A-Za-z0-9._~%\/]*)$/i;
+// Anything that looks like a URL but isn't covered by SAFE_URL falls here: javascript:, mailto:, tel:, data:audio/, file://, …
+const UNSAFE_URL_PREFIX = /^[a-z][a-z0-9+.-]*:|^[a-z]+:|^[.][.]/i;
 // Plain HTML attributes layers may carry (beyond styles/classes). Event handlers, style, id and class are never allowed.
 const TOKEN_LIST_RE = /^[a-z]+(?: [a-z]+)*$/;
 const HTML_ATTRS: Record<string, AttrRule> = {
@@ -108,7 +113,13 @@ export function mergeAttrs(base: StyleMap | null | undefined, patch: Record<stri
     const rule = ARIA_ATTR_RE.test(key) ? ARIA_RULE : Object.hasOwn(HTML_ATTRS, key) ? HTML_ATTRS[key] : null;
     if (!rule) throw new HttpError(400, `Attribute "${key}" is not supported`);
     if (rule.tags && tag && !rule.tags.includes(tag)) throw new HttpError(400, `Attribute "${key}" is only supported on <${rule.tags.join(">, <")}>`);
-    if (rule.url && !SAFE_URL.test(v)) throw new HttpError(400, `Unsafe URL for ${key}`);
+    if (rule.url && !SAFE_URL.test(v)) {
+      // A URL that starts with "scheme:" is a different protocol (mailto:, javascript:, file:…); refuse so a crafted
+      // href can't execute scripts or point at the local filesystem. Plain paths like "tools.html" or "./docs/x"
+      // already passed SAFE_URL above.
+      if (UNSAFE_URL_PREFIX.test(v)) throw new HttpError(400, `Unsafe URL for ${key}`);
+      throw new HttpError(400, `Unsafe URL for ${key}`);
+    }
     if (rule.values && !rule.values.includes(v)) throw new HttpError(400, `Unsupported value for ${key} (use ${rule.values.join(", ")})`);
     if (rule.re && !rule.re.test(v)) throw new HttpError(400, `Unsafe value for ${key}`);
     if (rule.text && UNSAFE_TEXT_RE.test(v)) throw new HttpError(400, `Unsafe value for ${key} (plain text only, no < > or control characters)`);
@@ -134,6 +145,9 @@ export const {
   isBase: isBaseRule,
   classesIn: rootClassesIn,
   definedClasses: definedRootClasses,
+  sortWidthMedia,
+  maxWidthOf,
+  minWidthOf,
 } = WeftRootCss;
 const MAX_VARS = 400, MAX_RULES = 800, MAX_LAYER_CLASSES = 12;
 
@@ -267,6 +281,11 @@ export function mergeRootCss(base: RootCss | null | undefined, { css, vars, clas
     else out.rules.push({ selector, styles: mergeRuleStyles({}, styles, selector) });
   }
   out.rules = out.rules.filter((r) => Object.keys(r.styles).length);
+  // Width-only @media blocks (max-width / min-width) silently override each other when the narrower range lands
+  // after the wider one — the cascade uses source order, so a phone rule followed by a tablet rule would apply
+  // the tablet value on phones. Sort widest-first for max-width, narrowest-first for min-width so the cascade
+  // matches what an agent writing the CSS by hand would expect.
+  out.rules = sortWidthMedia(out.rules);
   if (Object.keys(out.vars).length > MAX_VARS) throw new HttpError(400, `At most ${MAX_VARS} CSS variables`);
   if (out.rules.length > MAX_RULES) throw new HttpError(400, `At most ${MAX_RULES} root CSS rules`);
   return out;

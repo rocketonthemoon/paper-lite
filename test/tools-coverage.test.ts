@@ -17,10 +17,9 @@ const EXPECTED_TOOLS = [
   "add_font", "audit_artboard", "create_artboard", "create_component", "create_node", "create_page", "create_project", "delete_component", "delete_icon", "delete_nodes", "delete_page",
   "delete_project", "duplicate_nodes", "duplicate_project", "export_design_tokens", "find_nodes", "finish_working_on_nodes", "get_basic_info", "get_children", "get_comments", "get_computed_styles",
   "get_guide", "get_jsx", "get_node_info", "get_root_css", "get_screenshot", "get_selection", "get_tree_summary", "git_pull", "git_push", "git_status",
-  "import_design_tokens", "import_root_css", "instantiate_component", "list_checkpoints", "list_components", "list_fonts", "list_icons", "list_projects", "move_nodes", "open_project",
-  "redo", "register_icons", "remove_font", "rename_nodes", "rename_project", "reply_to_comment", "resolve_comment", "restore_checkpoint", "save_checkpoint", "set_selection",
-  "set_session_title", "set_text_content", "switch_page", "undo", "update_component", "update_node", "update_nodes_matching", "update_page", "update_root_css", "update_styles",
-  "write_html",
+  "import_design_tokens", "import_root_css", "instantiate_component", "list_assets", "list_checkpoints", "list_components", "list_fonts", "list_icons", "list_projects", "move_nodes", "open_project",
+  "redo", "register_icons", "remove_asset", "remove_font", "rename_nodes", "rename_project", "reply_to_comment", "resolve_comment", "restore_checkpoint", "save_checkpoint", "set_selection",
+  "set_session_title", "set_text_content", "switch_page", "undo", "update_component", "update_node", "update_nodes_matching", "update_page", "update_root_css", "update_styles", "upload_asset", "write_html",
 ];
 
 // Markup an attacker could put in layer names / text to break out of exported or rendered HTML.
@@ -597,9 +596,12 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
       ".stat-card .stat-value", ".stat-card:hover", "@media (max-width: 900px) { .stat-card .stat-value }", "@media (max-width: 900px) { .stat-card }"].sort());
     assert.deepEqual(set.addedClasses.sort(), ["muted-text", "stat-card", "stat-value"]);
     assert.deepEqual(set.addedVars.sort(), ["--color-on-primary", "--color-primary", "--font-ui", "--radius", "--space-3"]);
-    assert.deepEqual(set.definedClasses.sort(), ["muted-text", "stat-card", "stat-value"]);
+    assert.equal(set.classCount, 3, "update_root_css returns the class count by default, not the full list");
     assert.equal(set.varsCount, 5);
     assert.equal(set.rulesCount, 6);
+    // verbose: true still returns the full list for callers that need every name.
+    const verbose = await ok(B, "update_root_css", { vars: { "--space-3": "13px" }, verbose: true });
+    assert.deepEqual(verbose.definedClasses.sort(), ["muted-text", "stat-card", "stat-value"]);
     assert.deepEqual(set.warnings, []);
     const got0 = await ok(B, "get_root_css");
     assert.equal(got0.classes["stat-card"].borderRadius, "var(--radius)", "kebab-case becomes camelCase");
@@ -823,13 +825,13 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     await ok(B, "open_project", { projectId: target.id });
     // Scoped import pulls only .kit-btn and its referenced vars (excluding --unused-var and .kit-badge)
-    const scoped = await ok(B, "import_root_css", { sourceProjectId: kit.id, classes: ["kit-btn"] });
+    const scoped = await ok(B, "import_root_css", { sourceProjectId: kit.id, classes: ["kit-btn"], verbose: true });
     assert.deepEqual(scoped.definedClasses, ["kit-btn"]);
     assert.ok(scoped.addedVars.includes("--color-brand") && !scoped.addedVars.includes("--unused-var"));
     assert.ok((await ok(B, "get_root_css")).vars["--color-brand"]);
 
     // Merge import brings the rest
-    const merged = await ok(B, "import_root_css", { sourceProjectId: kit.id, mode: "merge" });
+    const merged = await ok(B, "import_root_css", { sourceProjectId: kit.id, mode: "merge", verbose: true });
     assert.deepEqual(merged.definedClasses.sort(), ["kit-badge", "kit-btn"]);
     assert.ok(merged.addedVars.includes("--font-size-body"));
     assert.equal((await ok(B, "get_root_css")).vars["--font-size-body"], "15px");
@@ -837,6 +839,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     // Import W3C Design Tokens via MCP in replace mode (preserves classes, swaps vars)
     const impTok = await ok(B, "import_design_tokens", {
       mode: "replace",
+      verbose: true,
       tokens: {
         color: { $type: "color", primary: { $value: "#112233" } },
         space: { $type: "dimension", md: { $value: { value: 20, unit: "px" } } },
@@ -985,11 +988,11 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(svgSlot(created.slots).length, 1, "the <icon> becomes the registered <svg>");
     assert.ok(!created.slots.some((s) => s.tag === "div" && s.name === "icon"));
 
-    const updated = await ok(B, "update_component", { component: "icon-card", html: '<div><icon name="dot" /><icon name="nf-n" /><p data-slot="title">Title</p></div>' });
+    const updated = await ok(B, "update_component", { component: "icon-card", html: '<div><icon name="dot" /><icon name="nf-n" /><p data-slot="title">Title</p></div>', verbose: true });
     noIconTagWarning(updated);
     assert.equal(svgSlot(updated.slots).length, 2);
 
-    const appended = await ok(B, "update_component", { component: "icon-card", appendHtml: { html: '<icon name="dot" />' } });
+    const appended = await ok(B, "update_component", { component: "icon-card", appendHtml: { html: '<icon name="dot" />' }, verbose: true });
     noIconTagWarning(appended);
     assert.equal(svgSlot(appended.slots).length, 3);
 
@@ -1323,7 +1326,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
   });
 
   await t.test("server logged no unexpected errors", () => {
-    assert.doesNotMatch(srv.logs(), /\[weft\] (?!MCP error)|TypeError|ReferenceError|UnhandledPromise/);
+    assert.doesNotMatch(srv.logs(), /\[weft\][^\n]*[Ee]rror|TypeError|ReferenceError|UnhandledPromise/);
   });
 });
 

@@ -1,7 +1,8 @@
 // Project document, pages, project CRUD, and font library routes.
 import { normalizeProject } from "../model.ts";
 import { who, wrap } from "./common.ts";
-import type { Doc, ProjectMeta } from "../types.ts";
+import { assetMime } from "../assets.ts";
+import type { Asset, Doc, ProjectMeta } from "../types.ts";
 
 export type ProjectRouteDeps = {
   getState: () => Doc,
@@ -20,6 +21,10 @@ export type ProjectRouteDeps = {
   fonts: import("../fonts.ts").FontLibrary,
   addFont: (input: any) => Promise<unknown>,
   removeFont: (id: string) => Promise<unknown>,
+  assets: import("../assets.ts").AssetLibrary,
+  addAsset: (input: any) => Promise<Asset>,
+  removeAsset: (id: string) => Promise<Asset>,
+  publicUrl: string,
 };
 
 export function registerProjectRoutes(app: import("express").Express, d: ProjectRouteDeps) {
@@ -54,5 +59,20 @@ export function registerProjectRoutes(app: import("express").Express, d: Project
     if (!f) return res.status(404).end();
     res.set({ "Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*" }).type(`font/${f.format === "otf" ? "otf" : f.format === "ttf" ? "ttf" : f.format}`);
     res.sendFile(f.path);
+  });
+
+  // Asset library: uploads stored under DATA_DIR/assets/files/<id>.<ext>; served at /api/assets/<id>.<ext> and
+  // bundled into project .zip exports at assets/<id>.<ext> so <img src="…"> keeps working offline.
+  app.get("/api/assets", wrap(() => d.assets.list().map((a) => ({ id: a.id, name: a.name, file: a.file, format: a.format, mime: a.mime, bytes: a.bytes, uploadedAt: a.uploadedAt, url: `${d.publicUrl}/api/assets/${a.file}` }))));
+  app.post("/api/assets", wrap(async (req) => {
+    const a = await d.addAsset(req.body || {});
+    return { ...a, url: `${d.publicUrl}/api/assets/${a.file}` };
+  }));
+  app.delete("/api/assets/:id", wrap(async (req) => ({ deleted: (await d.removeAsset(req.params.id)).id })));
+  app.get("/api/assets/:file", (req, res) => {
+    const f = d.assets.find(req.params.file);
+    if (!f) return res.status(404).end();
+    res.set({ "Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*" }).type(assetMime(f));
+    res.sendFile(d.assets.pathFor(f.file));
   });
 }

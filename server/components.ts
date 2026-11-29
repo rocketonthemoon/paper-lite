@@ -539,11 +539,12 @@ export function createComponentEngine({
     if (why) throw new HttpError(400, why);
   }
 
-  function updateComponent({ component, html, slot = "root", patch, appendHtml, removeSlot }: { component: string, html?: string, slot?: string, patch?: Record<string, any>,
-  appendHtml?: { html?: string, parentSlot?: string, index?: number }, removeSlot?: string }, source: string = "mcp") {
+  function updateComponent({ component, html, slot = "root", patch, patches, appendHtml, removeSlot, verbose = false }: { component: string, html?: string, slot?: string, patch?: Record<string, any>,
+  patches?: Array<{ slot?: string, patch: Record<string, any> }>,
+  appendHtml?: { html?: string, parentSlot?: string, index?: number }, removeSlot?: string, verbose?: boolean }, source: string = "mcp") {
     const prevComp = getState().components?.[component];
     if (!prevComp) throw new HttpError(404, `Component "${component}" not found${didYouMean("component", component, Object.values(getState().components || {}))}`);
-    if (html === undefined && !patch && !appendHtml?.html && !removeSlot) throw new HttpError(400, "Nothing to update: pass html, patch, appendHtml or removeSlot");
+    if (html === undefined && !patch && !patches?.length && !appendHtml?.html && !removeSlot) throw new HttpError(400, "Nothing to update: pass html, patch, patches, appendHtml or removeSlot");
     const warnings: string[] = [];
     let nextTree: ComponentTree;
     if (html !== undefined) {
@@ -581,23 +582,28 @@ export function createComponentEngine({
         });
         target.children.splice(idx, 0, ...inserted);
       }
-      if (patch && typeof patch === "object") {
-        const target = findTreeNode(nextTree, slot || "root");
-        if (!target) throw new HttpError(404, `Slot "${slot}" not found in component "${component}"`);
-        if (patch.name !== undefined) target.name = cleanName(patch.name, target.name);
-        if (patch.tag !== undefined) {
-          const nextTag = cleanTag(patch.tag);
+      // A list of { slot, patch } items lets one call change many slots in a single undo step (a 6-slot edit
+      // would otherwise return the full slots list six times).
+      const patchList = patches?.length ? patches : patch ? [{ slot, patch }] : [];
+      for (const item of patchList) {
+        const targetSlot = item.slot || "root";
+        const target = findTreeNode(nextTree, targetSlot);
+        if (!target) throw new HttpError(404, `Slot "${targetSlot}" not found in component "${component}"`);
+        const p = item.patch;
+        if (p.name !== undefined) target.name = cleanName(p.name, target.name);
+        if (p.tag !== undefined) {
+          const nextTag = cleanTag(p.tag);
           if (target.children.length && VOID_TAGS.has(nextTag)) throw new HttpError(400, `<${nextTag}> can't contain child layers`);
           target.tag = nextTag;
         }
-        if (patch.text !== undefined) target.text = SVG_TAGS.has(target.tag) || VOID_TAGS.has(target.tag) ? "" : cleanText(patch.text);
-        if (patch.styles !== undefined) target.styles = mergeStyles(patch.replaceStyles ? {} : target.styles, patch.styles);
-        if (patch.attrs !== undefined) target.attrs = mergeAttrs(target.attrs, patch.attrs, target.tag);
+        if (p.text !== undefined) target.text = SVG_TAGS.has(target.tag) || VOID_TAGS.has(target.tag) ? "" : cleanText(p.text);
+        if (p.styles !== undefined) target.styles = mergeStyles(p.replaceStyles ? {} : target.styles, p.styles);
+        if (p.attrs !== undefined) target.attrs = mergeAttrs(target.attrs, p.attrs, target.tag);
         let nextClasses = target.classes ? [...target.classes] : [];
-        if (patch.classes !== undefined) nextClasses = definedClasses(cleanClassList(patch.classes));
-        if (patch.addClasses !== undefined) nextClasses = definedClasses(cleanClassList([...nextClasses, ...patch.addClasses]));
-        if (patch.removeClasses !== undefined) {
-          const drop = new Set(cleanClassList(patch.removeClasses));
+        if (p.classes !== undefined) nextClasses = definedClasses(cleanClassList(p.classes));
+        if (p.addClasses !== undefined) nextClasses = definedClasses(cleanClassList([...nextClasses, ...p.addClasses]));
+        if (p.removeClasses !== undefined) {
+          const drop = new Set(cleanClassList(p.removeClasses));
           nextClasses = nextClasses.filter((c) => !drop.has(c));
         }
         if (nextClasses.length) target.classes = nextClasses;
@@ -612,10 +618,15 @@ export function createComponentEngine({
       stats = propagateComponent(updatedComp, warnings);
       return updatedComp;
     }, { tool: "update_component", target: updatedComp.id });
+    const allSlots = collectComponentSlots(updatedComp.tree);
     return {
       component: updatedComp.id,
-      slots: collectComponentSlots(updatedComp.tree),
-      ...stats,
+      ...(stats || {}),
+      // The slot list can be 100+ entries for a detailed component; the count and changed slot names are enough
+      // to confirm the call landed. Pass verbose: true to get the full list (slot, key, tag, name per entry).
+      slotCount: allSlots.length,
+      changedSlots: (patches?.length ? patches.map((p) => p.slot || "root") : patch ? [slot || "root"] : []),
+      ...(verbose ? { slots: allSlots } : {}),
       ...(warnings.length ? { warnings } : {}),
     };
   }

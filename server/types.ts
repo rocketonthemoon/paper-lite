@@ -30,6 +30,11 @@ export type Layer = {
   componentKey?: string;
   componentRootId?: string;
   componentOverrides?: ComponentOverrides;
+  /** Artboards and their children share a `linkedGroupId` when they're "the same page at a different width".
+   *  Editing any layer in the group edits every member, and the canvas can show all widths side by side. */
+  linkedGroupId?: string;
+  /** Extra widths the canvas can render as additional frames of this artboard (purely visual; not a link). */
+  previewWidths?: number[];
 };
 
 /** One root CSS rule: a selector (".card", ".card:hover", ":root" inside @media, …), optional @media and its styles. */
@@ -199,6 +204,17 @@ export type Font = {
   format?: string;
   originalName?: string;
   bytes?: number;
+};
+
+/** An uploaded asset (image, PDF, anything): stored under DATA_DIR/assets/files/<id>.<ext>, served at /api/assets/:file. */
+export type Asset = {
+  id: string;
+  name: string;
+  file: string;
+  format?: string;
+  mime?: string;
+  bytes?: number;
+  uploadedAt?: string;
 };
 
 /** An activity session: a run of edits by you or one agent, shown (and revertible) on the dashboard. */

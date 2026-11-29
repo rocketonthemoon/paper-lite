@@ -2,6 +2,7 @@
 // read (info / tree / nodes / comments / computed styles / screenshots / code) → write (HTML, styles, text, structure)
 // → review (screenshot) → reply_to_comment / finish_working_on_nodes. Every write is one undoable step and shows live in the UI.
 import * as z from "zod";
+import type { Doc } from "./types.ts";
 
 export const SERVER_INSTRUCTIONS = `weft is a live HTML/CSS design canvas. Layers are real DOM nodes styled by the project's shared root CSS (variables + classes) plus camelCase inline overrides.
 Start every session with get_guide (once) and get_basic_info (open project, pages, artboards, fonts, openComments). Use get_selection to see what the user is focused on, and get_comments to check reviewer notes.
@@ -169,6 +170,7 @@ export type McpContext = {
   projects: Record<"list" | "create" | "open" | "rename" | "duplicate" | "remove", Op>,
   pages: Record<"create" | "open" | "update" | "remove", Op>,
   fonts: { list: () => (import("./types.ts").Font & { cssFamily: string })[], add: Op, remove: Op },
+  assets: { list: () => import("./types.ts").Asset[], add: Op, remove: Op, library: any, publicUrl: (file: string) => string },
   checkpoints: Record<"list" | "save" | "restore", Op>,
   git: Record<"status" | "push" | "pull", Op>,
   comments: Record<"openCount" | "list" | "reply" | "resolve", Op>,
@@ -186,6 +188,16 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     const n = S().nodes[id];
     if (!n) return null;
     return { id, name: n.name, tag: n.tag, text: trunc(n.text), width: n.styles.width, height: n.styles.height, children: n.children.length || undefined };
+  };
+  // Linked artboards share a tree: list the other members of the same group as `artboardId`.
+  const linkedSiblings = (state: Doc, artboardId: string): string[] => {
+    const group = state.nodes[artboardId]?.linkedGroupId;
+    if (!group) return [];
+    const out: string[] = [];
+    for (const n of Object.values(state.nodes)) {
+      if (n.id !== artboardId && n.linkedGroupId === group) out.push(n.id);
+    }
+    return out;
   };
 
   // ---------------------------------------------------------------- read
@@ -209,7 +221,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       page: { id: s.rootId, name: root.name, fill: root.styles.backgroundColor || "#eef2f6" },
       artboards: root.children.map((id) => {
         const n = s.nodes[id];
-        return { id, name: n.name, x: parseFloat(n.styles.left) || 0, y: parseFloat(n.styles.top) || 0, width: n.styles.width, height: n.styles.height, children: n.children.length };
+        return { id, name: n.name, x: parseFloat(n.styles.left) || 0, y: parseFloat(n.styles.top) || 0, width: n.styles.width, height: n.styles.height, children: n.children.length, ...(n.linkedGroupId ? { linkedGroupId: n.linkedGroupId, linkedSiblings: linkedSiblings(s, id) } : {}), ...(n.previewWidths?.length ? { previewWidths: n.previewWidths } : {}) };
       }),
       layers: Object.keys(s.nodes).length - s.pages.length,
       fonts: ctx.fonts.list().map((f) => f.cssFamily).filter((v, i, a) => a.indexOf(v) === i),
@@ -273,7 +285,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("find_nodes", {
-    description: "Search layers in the open project (all pages, in document order) by name or text (case-insensitive), optionally filtered by tag and artboard. Returns a list; when more than `limit` (default 30) match it returns { nodes, more: true } — narrow the query or raise limit.",
+    description: "Search layers in the open project (all pages, in document order) by name or text (case-insensitive), optionally filtered by tag and artboard. Returns a list; when more than `limit` (default 30) match it returns { nodes, more: true } — narrow the query or raise limit. Pass an artboardId from a linked group and you'll get its siblings' layers too (they all share the same tree).",
     inputSchema: { query: z.string().optional(), tag: z.string().optional(), artboardId: z.string().optional(), limit: z.number().int().min(1).max(200).optional() },
     annotations: READ,
   }, async ({ query = "", tag, artboardId, limit = 30 }) => {
@@ -285,12 +297,17 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     const order: string[] = [];
     const walk = (id: string): void => { order.push(id); for (const c of s.nodes[id]?.children || []) walk(c); };
     for (const pid of s.pages) walk(pid);
+    // Linked artboards share children: filtering by one of them should also return the same layers.
+    const linkedAb = artboardId ? new Set<string>([artboardId, ...linkedSiblings(s, artboardId)]) : null;
     for (const id of order) {
       const n = s.nodes[id];
       if (!n || ctx.isPage(n.id)) continue;
       if (tag && n.tag !== tag) continue;
       if (q && !n.name.toLowerCase().includes(q) && !n.text.toLowerCase().includes(q) && n.id !== query) continue;
-      if (artboardId && ctx.artboardOf(n.id) !== artboardId) continue;
+      if (linkedAb) {
+        const ab = ctx.artboardOf(n.id);
+        if (!linkedAb.has(ab)) continue;
+      }
       if (out.length >= limit) { more = true; break; }
       out.push({ ...summary(n.id), artboard: s.nodes[ctx.artboardOf(n.id)]?.name, page: s.nodes[ctx.pageOf(n.id)]?.name });
     }
@@ -395,28 +412,30 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   }, async (args) => text(ctx.rootCss.get(args || {})));
 
   server.registerTool("update_root_css", {
-    description: "Add or change the root CSS in one undo step. Pass css text, real CSS with nesting, states and @media (\":root { --x: 1px; } .card { padding: var(--x); &:hover { opacity: .9; } @media (max-width: 640px) { padding: 8px; } }\"), and/or vars { \"--name\": value | null } and classes { name: { camelCase: value | null } | null }. Merges into the existing root CSS unless replace: true. Pass pruneUnused: true to remove unreferenced classes and variables. Returns a concise confirmation summary (addedClasses, updatedClasses, removedClasses, warnings).",
+    description: "Add or change the root CSS in one undo step. Pass css text, real CSS with nesting, states and @media (\":root { --x: 1px; } .card { padding: var(--x); &:hover { opacity: .9; } @media (max-width: 640px) { padding: 8px; } }\"), and/or vars { \"--name\": value | null } and classes { name: { camelCase: value | null } | null }. Merges into the existing root CSS unless replace: true. Pass pruneUnused: true to remove unreferenced classes and variables. Returns a concise confirmation summary (addedClasses, updatedClasses, removedClasses, warnings, classCount, varsCount, rulesCount) by default — pass verbose: true to also include definedClasses (the full list of every class name defined in the project, which can be 200+ names in a mid-size project).",
     inputSchema: {
       css: z.string().optional().describe(":root { --name: value; } plus .class { prop: value; } blocks"),
       vars: z.record(z.string(), z.union([z.string(), z.number(), z.null()])).optional(),
       classes: z.record(z.string(), z.union([styleSchema, z.null()])).optional(),
       replace: z.boolean().optional().describe("Start from an empty root CSS (classes no longer defined are removed from layers)"),
       pruneUnused: z.boolean().optional().describe("Remove unreferenced classes and variables in one undo step"),
+      verbose: z.boolean().optional().describe("Include the full definedClasses list in the response (off by default; can be 200+ names)"),
     },
     annotations: WRITE,
-  }, async ({ css, vars, classes, replace, pruneUnused }) => text(await ctx.rootCss.update({ css, vars, classes, replace, pruneUnused })));
+  }, async ({ css, vars, classes, replace, pruneUnused, verbose }) => text(await ctx.rootCss.update({ css, vars, classes, replace, pruneUnused, verbose })));
 
   server.registerTool("import_root_css", {
-    description: "Import root CSS variables, shared classes, states and @media rules from another project into the open project (one undo step). Optionally pass varsOnly: true or classes: [...] to scope the import.",
+    description: "Import root CSS variables, shared classes, states and @media rules from another project into the open project (one undo step). Optionally pass varsOnly: true or classes: [...] to scope the import. Pass verbose: true to also include the full definedClasses list in the response.",
     inputSchema: {
       sourceProjectId: z.string().describe("Id of the source project (e.g. a Design System / UI Kit project)"),
       mode: z.enum(["merge", "replace"]).optional().describe("merge (default) preserves existing vars/rules not overwritten; replace starts from empty"),
       varsOnly: z.boolean().optional().describe("Import :root variables only (skip classes and rules)"),
       classes: z.array(z.string()).optional().describe("Import only these class names (plus any rules and :root variables they reference)"),
+      verbose: z.boolean().optional().describe("Include the full definedClasses list in the response (off by default)"),
     },
     annotations: WRITE,
-  }, async ({ sourceProjectId, mode = "merge", varsOnly = false, classes }) =>
-    text(await ctx.rootCss.import({ sourceProjectId, mode, varsOnly, classes })));
+  }, async ({ sourceProjectId, mode = "merge", varsOnly = false, classes, verbose }) =>
+    text(await ctx.rootCss.import({ sourceProjectId, mode, varsOnly, classes, verbose })));
 
   server.registerTool("export_design_tokens", {
     description: "Export the open project's :root CSS variables as a W3C Design Tokens (DTCG) JSON object ($value, $type, {group.token} references). Also included as tokens.json in the project .zip export.",
@@ -425,13 +444,14 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   }, async () => text(ctx.tokens.export()));
 
   server.registerTool("import_design_tokens", {
-    description: "Import W3C Design Tokens (DTCG JSON object or JSON string with $value / $type / {token.ref}) into the open project's :root CSS variables in one undo step.",
+    description: "Import W3C Design Tokens (DTCG JSON object or JSON string with $value / $type / {token.ref}) into the open project's :root CSS variables in one undo step. Pass verbose: true to also include the full definedClasses list in the response.",
     inputSchema: {
       tokens: z.union([z.string(), z.record(z.string(), z.any())]).describe("W3C Design Tokens JSON object or serialized JSON string"),
       mode: z.enum(["merge", "replace"]).optional().describe("merge (default) adds/updates variables; replace removes existing :root variables not in the imported tokens while keeping classes"),
+      verbose: z.boolean().optional().describe("Include the full definedClasses list in the response (off by default)"),
     },
     annotations: WRITE,
-  }, async ({ tokens, mode = "merge" }) => text(await ctx.tokens.import({ tokens, mode })));
+  }, async ({ tokens, mode = "merge", verbose }) => text(await ctx.tokens.import({ tokens, mode, verbose })));
 
   // ---------------------------------------------------------------- write
   server.registerTool("write_html", {
@@ -452,7 +472,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("create_artboard", {
-    description: "Create an empty top-level artboard (screen) on the current page (unless pageId is passed). Placed to the right of existing artboards unless x/y are given. Height may be \"fit-content\".",
+    description: "Create an empty top-level artboard (screen) on the current page (unless pageId is passed). Placed to the right of existing artboards unless x/y are given. Height may be \"fit-content\". Pass linkedTo: <artboardId> to make the new artboard a sibling that shares the source's layer tree at a different width (every write to one shows up in every member of the group). Pass previewWidths: [768, 1280] to store extra widths the canvas can render as additional frames of the same artboard.",
     inputSchema: {
       name: z.string().optional(),
       width: z.union([z.number(), z.string()]).optional(),
@@ -460,10 +480,12 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       x: z.number().optional(), y: z.number().optional(),
       styles: styleSchema.optional(),
       pageId: z.string().optional().describe("Default: the current page at call time"),
+      linkedTo: z.string().optional().describe("Artboard id whose layer tree the new artboard shares (edits to either show up in both)"),
+      previewWidths: z.array(z.number().int().min(200).max(4096)).optional().describe("Extra widths the canvas can show as additional frames of this artboard (purely visual)"),
     },
     annotations: WRITE,
-  }, async ({ name = "Frame", width = 390, height = 844, x, y, styles = {}, pageId }) => {
-    const node = ctx.createArtboard({ name, width, height, x, y, styles, pageId });
+  }, async ({ name = "Frame", width = 390, height = 844, x, y, styles = {}, pageId, linkedTo, previewWidths }) => {
+    const node = ctx.createArtboard({ name, width, height, x, y, styles, pageId, linkedTo, previewWidths });
     ctx.touch([node.id], "create_artboard", node.name);
     return text(summary(node.id));
   });
@@ -833,6 +855,31 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     inputSchema: { fontId: z.string() }, annotations: { ...WRITE, destructiveHint: true },
   }, async ({ fontId }) => text(await ctx.fonts.remove(fontId)));
 
+  // ---------------------------------------------------------------- assets (uploaded images and files)
+  server.registerTool("list_assets", {
+    description: "List uploaded assets (id, name, format, bytes, uploadedAt, url). The url is what you put in <img src=\"…\"> and href=\"…\".",
+    inputSchema: {}, annotations: READ,
+  }, async () => text(ctx.assets.list().map((a) => ({ ...a, url: ctx.assets.publicUrl(a.file) }))));
+
+  server.registerTool("upload_asset", {
+    description: "Upload an image or other file to the project asset library. Pass either filePath (a path the server can read, like add_font) or fileName + dataBase64 (the file bytes base64-encoded). Returns { id, name, file, format, url } — put `url` in <img src=\"…\"> or href=\"…\". Stored under DATA_DIR/assets/files/ and bundled into project .zip exports.",
+    inputSchema: {
+      filePath: z.string().optional().describe("Local path the server can read; gets uploaded to the project asset library"),
+      fileName: z.string().optional().describe("File name including extension, e.g. \"hero.png\"; required with dataBase64"),
+      dataBase64: z.string().optional().describe("Base64-encoded file bytes; required with fileName"),
+      mime: z.string().optional().describe("MIME type override for non-image files"),
+    },
+    annotations: { ...WRITE, openWorldHint: true },
+  }, async ({ filePath, fileName, dataBase64, mime }) => {
+    const a = await ctx.assets.add({ filePath, fileName, dataBase64, mime });
+    return text({ ...a, url: ctx.assets.publicUrl(a.file) });
+  });
+
+  server.registerTool("remove_asset", {
+    description: "Remove an uploaded asset from the library (layers using it fall back to a broken image).",
+    inputSchema: { assetId: z.string() }, annotations: { ...WRITE, destructiveHint: true },
+  }, async ({ assetId }) => text(await ctx.assets.remove(assetId)));
+
   // ---------------------------------------------------------------- components (linked symbols)
   server.registerTool("list_components", {
     description: "List reusable components in the open project (id, name, rootTag, classes, slots, instanceCount).",
@@ -883,7 +930,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("update_component", {
-    description: "Update a master component (via new html, or slot + patch / appendHtml / removeSlot) and propagate changes to every linked instance across all pages/artboards in one undo step, preserving per-instance text, style and attribute overrides.",
+    description: "Update a master component (via new html, or slot + patch / patches / appendHtml / removeSlot) and propagate changes to every linked instance across all pages/artboards in one undo step, preserving per-instance text, style and attribute overrides. Pass patches: [{ slot, patch }] to change several slots in one call instead of repeating the same slot. Returns slotCount and changedSlots by default — pass verbose: true to also include the full slots list.",
     inputSchema: {
       component: z.string().min(1),
       html: z.string().optional(),
@@ -899,12 +946,27 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
         replaceStyles: z.boolean().optional(),
         attrs: z.record(z.string(), z.union([z.string(), z.null()])).optional(),
       }).optional().describe("Changes for the layer named by slot. Unknown keys are refused (a patch keyed by slot name is a mistake: pass slot instead)"),
+      patches: z.array(strictShape({
+        slot: z.string().optional().describe("Slot, key, or layer name to patch (default: \"root\")"),
+        patch: strictShape({
+          name: z.string().optional(),
+          tag: z.string().optional(),
+          text: z.string().optional(),
+          classes: classesSchema.optional(),
+          addClasses: classesSchema.optional(),
+          removeClasses: classesSchema.optional(),
+          styles: styleSchema.optional(),
+          replaceStyles: z.boolean().optional(),
+          attrs: z.record(z.string(), z.union([z.string(), z.null()])).optional(),
+        }),
+      })).min(1).optional().describe("Batch multiple { slot, patch } items in one call so the slot list isn't echoed per edit"),
       appendHtml: strictShape({
         html: z.string().min(1),
         parentSlot: z.string().optional(),
         index: z.number().int().optional(),
       }).optional(),
       removeSlot: z.string().optional(),
+      verbose: z.boolean().optional().describe("Include the full slots list in the response (off by default; can be 100+ entries)"),
     },
     annotations: WRITE,
   }, async (args) => text(ctx.components.update(args, "mcp")));
