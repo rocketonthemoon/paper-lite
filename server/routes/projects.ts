@@ -1,7 +1,8 @@
 // Project document, pages, project CRUD, and font library routes.
 import { normalizeProject } from "../model.ts";
 import { who, wrap } from "./common.ts";
-import type { Doc, ProjectMeta } from "../types.ts";
+import { assetMime } from "../assets.ts";
+import type { Asset, Doc, ProjectMeta } from "../types.ts";
 
 export type ProjectRouteDeps = {
   getState: () => Doc,
@@ -21,8 +22,8 @@ export type ProjectRouteDeps = {
   addFont: (input: any) => Promise<unknown>,
   removeFont: (id: string) => Promise<unknown>,
   assets: import("../assets.ts").AssetLibrary,
-  addAsset: (input: any) => Promise<unknown>,
-  removeAsset: (id: string) => Promise<unknown>,
+  addAsset: (input: any) => Promise<Asset>,
+  removeAsset: (id: string) => Promise<Asset>,
   publicUrl: string,
 };
 
