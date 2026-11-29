@@ -988,11 +988,11 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(svgSlot(created.slots).length, 1, "the <icon> becomes the registered <svg>");
     assert.ok(!created.slots.some((s) => s.tag === "div" && s.name === "icon"));
 
-    const updated = await ok(B, "update_component", { component: "icon-card", html: '<div><icon name="dot" /><icon name="nf-n" /><p data-slot="title">Title</p></div>' });
+    const updated = await ok(B, "update_component", { component: "icon-card", html: '<div><icon name="dot" /><icon name="nf-n" /><p data-slot="title">Title</p></div>', verbose: true });
     noIconTagWarning(updated);
     assert.equal(svgSlot(updated.slots).length, 2);
 
-    const appended = await ok(B, "update_component", { component: "icon-card", appendHtml: { html: '<icon name="dot" />' } });
+    const appended = await ok(B, "update_component", { component: "icon-card", appendHtml: { html: '<icon name="dot" />' }, verbose: true });
     noIconTagWarning(appended);
     assert.equal(svgSlot(appended.slots).length, 3);
 
