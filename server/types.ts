@@ -201,6 +201,17 @@ export type Font = {
   bytes?: number;
 };
 
+/** An uploaded asset (image, PDF, anything): stored under DATA_DIR/assets/files/<id>.<ext>, served at /api/assets/:file. */
+export type Asset = {
+  id: string;
+  name: string;
+  file: string;
+  format?: string;
+  mime?: string;
+  bytes?: number;
+  uploadedAt?: string;
+};
+
 /** An activity session: a run of edits by you or one agent, shown (and revertible) on the dashboard. */
 export type ActivitySession = {
   id: string;

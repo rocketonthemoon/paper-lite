@@ -169,6 +169,7 @@ export type McpContext = {
   projects: Record<"list" | "create" | "open" | "rename" | "duplicate" | "remove", Op>,
   pages: Record<"create" | "open" | "update" | "remove", Op>,
   fonts: { list: () => (import("./types.ts").Font & { cssFamily: string })[], add: Op, remove: Op },
+  assets: { list: () => import("./types.ts").Asset[], add: Op, remove: Op, library: any, publicUrl: (file: string) => string },
   checkpoints: Record<"list" | "save" | "restore", Op>,
   git: Record<"status" | "push" | "pull", Op>,
   comments: Record<"openCount" | "list" | "reply" | "resolve", Op>,
@@ -832,6 +833,31 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     description: "Remove a font from the library (layers using it fall back to their fallback fonts).",
     inputSchema: { fontId: z.string() }, annotations: { ...WRITE, destructiveHint: true },
   }, async ({ fontId }) => text(await ctx.fonts.remove(fontId)));
+
+  // ---------------------------------------------------------------- assets (uploaded images and files)
+  server.registerTool("list_assets", {
+    description: "List uploaded assets (id, name, format, bytes, uploadedAt, url). The url is what you put in <img src=\"…\"> and href=\"…\".",
+    inputSchema: {}, annotations: READ,
+  }, async () => text(ctx.assets.list().map((a) => ({ ...a, url: ctx.assets.publicUrl(a.file) }))));
+
+  server.registerTool("upload_asset", {
+    description: "Upload an image or other file to the project asset library. Pass either filePath (a path the server can read, like add_font) or fileName + dataBase64 (the file bytes base64-encoded). Returns { id, name, file, format, url } — put `url` in <img src=\"…\"> or href=\"…\". Stored under DATA_DIR/assets/files/ and bundled into project .zip exports.",
+    inputSchema: {
+      filePath: z.string().optional().describe("Local path the server can read; gets uploaded to the project asset library"),
+      fileName: z.string().optional().describe("File name including extension, e.g. \"hero.png\"; required with dataBase64"),
+      dataBase64: z.string().optional().describe("Base64-encoded file bytes; required with fileName"),
+      mime: z.string().optional().describe("MIME type override for non-image files"),
+    },
+    annotations: { ...WRITE, openWorldHint: true },
+  }, async ({ filePath, fileName, dataBase64, mime }) => {
+    const a = await ctx.assets.add({ filePath, fileName, dataBase64, mime });
+    return text({ ...a, url: ctx.assets.publicUrl(a.file) });
+  });
+
+  server.registerTool("remove_asset", {
+    description: "Remove an uploaded asset from the library (layers using it fall back to a broken image).",
+    inputSchema: { assetId: z.string() }, annotations: { ...WRITE, destructiveHint: true },
+  }, async ({ assetId }) => text(await ctx.assets.remove(assetId)));
 
   // ---------------------------------------------------------------- components (linked symbols)
   server.registerTool("list_components", {

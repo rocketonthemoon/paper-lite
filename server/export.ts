@@ -20,6 +20,7 @@ export type ExportDeps = {
   getFonts: () => import("./fonts.ts").FontLibrary,
   publicUrl: string,
   readProject: (id: string) => Promise<import("./types.ts").Doc>,
+  dataDir: string,
 };
 let deps: ExportDeps;
 export function setupExport(d: ExportDeps) {
@@ -617,7 +618,7 @@ export async function exportProjectZip(projectId: string, format: string = "html
   const wantHtml = format === "html" || format === "both";
   const wantJsx = format === "jsx" || format === "both";
   const entries: ZipEntry[] = [];
-  const usedPageDirs = new Set(["fonts", "components"]);
+  const usedPageDirs = new Set(["fonts", "components", "assets"]);
   // Every screen links one root stylesheet instead of carrying its own copy of the CSS.
   const sheet = sharedSheet(doc);
   const allFamilies: Set<string> = new Set();
@@ -679,6 +680,26 @@ export async function exportProjectZip(projectId: string, format: string = "html
       try { entries.push({ name: `fonts/${f.file}`, data: await fs.readFile(f.path) }); } catch {}
     }
   }
+
+  // Rewrite /api/assets/<file> URLs in every exported screen to ../assets/<file>, then bundle the asset library.
+  // An asset the project doesn't reference still ends up in the zip — a few KB of unused images is cheaper than
+  // re-running the export when an agent changes src after the first build.
+  const ASSET_URL_RE = /\/api\/assets\/[\w.-]+/g;
+  const rewriteAssetUrls = (s: string) => s.replace(ASSET_URL_RE, (m) => `../assets/${m.slice("/api/assets/".length)}`);
+  for (const e of entries) if (typeof e.data === "string") e.data = rewriteAssetUrls(e.data);
+  try {
+    const assetDir = path.join(deps.dataDir, "assets", "files");
+    const dirStat = await fs.stat(assetDir).catch(() => null);
+    if (dirStat?.isDirectory()) {
+      const names = await fs.readdir(assetDir);
+      if (names.length) {
+        entries.push({ name: "assets/" });
+        for (const n of names) {
+          try { entries.push({ name: `assets/${n}`, data: await fs.readFile(path.join(assetDir, n)) }); } catch {}
+        }
+      }
+    }
+  } catch {}
 
   // Root index listing every page folder and individual exported file.
   const indexSections = manifest.map((pg) => `  <section>

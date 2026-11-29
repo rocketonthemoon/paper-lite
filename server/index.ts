@@ -12,6 +12,7 @@ import {
   newId, definedRootClasses, cleanClassList, errorMessage,
 } from "./model.ts";
 import { FontLibrary } from "./fonts.ts";
+import { AssetLibrary, assetMime } from "./assets.ts";
 import { htmlToSpecs } from "./html-import.ts";
 import { Renderer } from "./renderer.ts";
 import { registerTools, SERVER_INSTRUCTIONS } from "./mcp-tools.ts";
@@ -72,6 +73,7 @@ const mcpContextStore: AsyncLocalStorage<{ agent?: import("./presence.ts").Agent
 const sseClients: Set<import("express").Response> = new Set();
 const editorClients: Set<import("express").Response> = new Set(); // the SSE streams of editor tabs (not previews), which can measure layers
 const fonts = new FontLibrary(path.join(DATA_DIR, "fonts"));
+const assets = new AssetLibrary(path.join(DATA_DIR, "assets"));
 
 function sendEvent(event: string, data: unknown) {
   const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -741,7 +743,7 @@ setupComments({
 });
 
 // Export (HTML, JSX, project .zip) lives in export.ts; it reads the open document, fonts and other projects through these.
-setupExport({ getState: () => state, getFonts: () => fonts, publicUrl: PUBLIC_URL, readProject });
+setupExport({ getState: () => state, getFonts: () => fonts, publicUrl: PUBLIC_URL, readProject, dataDir: DATA_DIR });
 
 // Indented outline for agents. Bounded so a big page can't flood the context: long sibling runs are cut after
 // `maxChildren` (with a pointer to get_children), and the whole outline stops after `maxLines`.
@@ -786,6 +788,21 @@ async function removeFont(id: string) {
   const f = await fonts.remove(id);
   fontsChanged();
   return { removed: f.family };
+}
+
+// ---------------------------------------------------------------------------
+// Assets (images and other uploaded files): every upload is project-scoped, served at /api/assets/:file, and
+// exported into the project .zip at assets/<id>.<ext> so <img src="…"> keeps working offline.
+// ---------------------------------------------------------------------------
+async function addAsset(input: { fileName?: string, filePath?: string, dataBase64?: string, mime?: string }) {
+  let entry: import("./types.ts").Asset;
+  if (input.filePath) entry = await assets.addFromPath(input.filePath);
+  else if (input.dataBase64) entry = await assets.addUpload({ fileName: input.fileName || "asset", data: input.dataBase64, mime: input.mime });
+  else throw new HttpError(400, "Provide filePath (a local path the server can read) or dataBase64 (base64 of the file bytes)");
+  return entry;
+}
+async function removeAsset(id: string) {
+  return assets.remove(id);
 }
 
 // ---------------------------------------------------------------------------
@@ -918,6 +935,7 @@ const mcpContext: import("./mcp-tools.ts").McpContext = {
   projects: { list: projectList, create: createProject, open: openProject, rename: renameProject, duplicate: duplicateProject, remove: deleteProject },
   pages: { create: createPage, open: switchPage, update: updatePage, remove: deletePage },
   fonts: { list: () => fonts.list().map((f) => ({ ...f, cssFamily: fonts.stack(f.family) })), add: addFont, remove: removeFont },
+  assets: { list: () => assets.list(), add: addAsset, remove: removeAsset, library: assets, publicUrl: (file: string) => `${PUBLIC_URL}/api/assets/${file}` },
   checkpoints: {
     list: () => publicCheckpoints(),
     save: (name) => {
@@ -1014,6 +1032,10 @@ registerRoutes(app, {
   getFontsRev: () => fontsRev,
   addFont,
   removeFont,
+  assets,
+  addAsset,
+  removeAsset,
+  publicUrl: PUBLIC_URL,
   answerTabMeasure,
   getRootCss,
   updateRootCss,
@@ -1081,6 +1103,7 @@ for (const sig of ["SIGINT", "SIGTERM", ...(process.platform === "win32" ? ["SIG
 if (process.send) process.on("message", (msg) => { if (msg === "shutdown") shutdown("ipc"); });
 
 await fonts.load();
+await assets.load();
 await loadWorkspace();
 // A leftover placeholder next to real projects (from an older version, or a crash) goes now rather than on the next create.
 const firstReal = getWorkspaceProjects().find((p) => !p.placeholder);
