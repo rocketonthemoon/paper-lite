@@ -2,6 +2,7 @@
 // read (info / tree / nodes / comments / computed styles / screenshots / code) → write (HTML, styles, text, structure)
 // → review (screenshot) → reply_to_comment / finish_working_on_nodes. Every write is one undoable step and shows live in the UI.
 import * as z from "zod";
+import type { Doc } from "./types.ts";
 
 export const SERVER_INSTRUCTIONS = `weft is a live HTML/CSS design canvas. Layers are real DOM nodes styled by the project's shared root CSS (variables + classes) plus camelCase inline overrides.
 Start every session with get_guide (once) and get_basic_info (open project, pages, artboards, fonts, openComments). Use get_selection to see what the user is focused on, and get_comments to check reviewer notes.
@@ -188,6 +189,16 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     if (!n) return null;
     return { id, name: n.name, tag: n.tag, text: trunc(n.text), width: n.styles.width, height: n.styles.height, children: n.children.length || undefined };
   };
+  // Linked artboards share a tree: list the other members of the same group as `artboardId`.
+  const linkedSiblings = (state: Doc, artboardId: string): string[] => {
+    const group = state.nodes[artboardId]?.linkedGroupId;
+    if (!group) return [];
+    const out: string[] = [];
+    for (const n of Object.values(state.nodes)) {
+      if (n.id !== artboardId && n.linkedGroupId === group) out.push(n.id);
+    }
+    return out;
+  };
 
   // ---------------------------------------------------------------- read
   server.registerTool("get_guide", {
@@ -210,7 +221,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       page: { id: s.rootId, name: root.name, fill: root.styles.backgroundColor || "#eef2f6" },
       artboards: root.children.map((id) => {
         const n = s.nodes[id];
-        return { id, name: n.name, x: parseFloat(n.styles.left) || 0, y: parseFloat(n.styles.top) || 0, width: n.styles.width, height: n.styles.height, children: n.children.length };
+        return { id, name: n.name, x: parseFloat(n.styles.left) || 0, y: parseFloat(n.styles.top) || 0, width: n.styles.width, height: n.styles.height, children: n.children.length, ...(n.linkedGroupId ? { linkedGroupId: n.linkedGroupId, linkedSiblings: linkedSiblings(s, id) } : {}), ...(n.previewWidths?.length ? { previewWidths: n.previewWidths } : {}) };
       }),
       layers: Object.keys(s.nodes).length - s.pages.length,
       fonts: ctx.fonts.list().map((f) => f.cssFamily).filter((v, i, a) => a.indexOf(v) === i),
@@ -274,7 +285,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("find_nodes", {
-    description: "Search layers in the open project (all pages, in document order) by name or text (case-insensitive), optionally filtered by tag and artboard. Returns a list; when more than `limit` (default 30) match it returns { nodes, more: true } — narrow the query or raise limit.",
+    description: "Search layers in the open project (all pages, in document order) by name or text (case-insensitive), optionally filtered by tag and artboard. Returns a list; when more than `limit` (default 30) match it returns { nodes, more: true } — narrow the query or raise limit. Pass an artboardId from a linked group and you'll get its siblings' layers too (they all share the same tree).",
     inputSchema: { query: z.string().optional(), tag: z.string().optional(), artboardId: z.string().optional(), limit: z.number().int().min(1).max(200).optional() },
     annotations: READ,
   }, async ({ query = "", tag, artboardId, limit = 30 }) => {
@@ -286,12 +297,17 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     const order: string[] = [];
     const walk = (id: string): void => { order.push(id); for (const c of s.nodes[id]?.children || []) walk(c); };
     for (const pid of s.pages) walk(pid);
+    // Linked artboards share children: filtering by one of them should also return the same layers.
+    const linkedAb = artboardId ? new Set<string>([artboardId, ...linkedSiblings(s, artboardId)]) : null;
     for (const id of order) {
       const n = s.nodes[id];
       if (!n || ctx.isPage(n.id)) continue;
       if (tag && n.tag !== tag) continue;
       if (q && !n.name.toLowerCase().includes(q) && !n.text.toLowerCase().includes(q) && n.id !== query) continue;
-      if (artboardId && ctx.artboardOf(n.id) !== artboardId) continue;
+      if (linkedAb) {
+        const ab = ctx.artboardOf(n.id);
+        if (!linkedAb.has(ab)) continue;
+      }
       if (out.length >= limit) { more = true; break; }
       out.push({ ...summary(n.id), artboard: s.nodes[ctx.artboardOf(n.id)]?.name, page: s.nodes[ctx.pageOf(n.id)]?.name });
     }
@@ -456,7 +472,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("create_artboard", {
-    description: "Create an empty top-level artboard (screen) on the current page (unless pageId is passed). Placed to the right of existing artboards unless x/y are given. Height may be \"fit-content\".",
+    description: "Create an empty top-level artboard (screen) on the current page (unless pageId is passed). Placed to the right of existing artboards unless x/y are given. Height may be \"fit-content\". Pass linkedTo: <artboardId> to make the new artboard a sibling that shares the source's layer tree at a different width (every write to one shows up in every member of the group). Pass previewWidths: [768, 1280] to store extra widths the canvas can render as additional frames of the same artboard.",
     inputSchema: {
       name: z.string().optional(),
       width: z.union([z.number(), z.string()]).optional(),
@@ -464,10 +480,12 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       x: z.number().optional(), y: z.number().optional(),
       styles: styleSchema.optional(),
       pageId: z.string().optional().describe("Default: the current page at call time"),
+      linkedTo: z.string().optional().describe("Artboard id whose layer tree the new artboard shares (edits to either show up in both)"),
+      previewWidths: z.array(z.number().int().min(200).max(4096)).optional().describe("Extra widths the canvas can show as additional frames of this artboard (purely visual)"),
     },
     annotations: WRITE,
-  }, async ({ name = "Frame", width = 390, height = 844, x, y, styles = {}, pageId }) => {
-    const node = ctx.createArtboard({ name, width, height, x, y, styles, pageId });
+  }, async ({ name = "Frame", width = 390, height = 844, x, y, styles = {}, pageId, linkedTo, previewWidths }) => {
+    const node = ctx.createArtboard({ name, width, height, x, y, styles, pageId, linkedTo, previewWidths });
     ctx.touch([node.id], "create_artboard", node.name);
     return text(summary(node.id));
   });

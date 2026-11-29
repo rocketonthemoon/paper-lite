@@ -314,7 +314,9 @@ function insertChild(parent: import("./types.ts").Layer, id: string, index?: num
 const ARTBOARD_DEFAULTS = { position: "absolute", left: "0px", top: "0px", width: "390px", height: "844px", backgroundColor: "#ffffff", overflow: "hidden" };
 
 function createNode(input: Record<string, any>, source: string = "api", meta: import("./history.ts").EditMeta | null = null): import("./types.ts").Layer {
-  const parent = getNode(input.parentId || state.rootId);
+  const rawParentId = input.parentId || state.rootId;
+  const parentId = linkedSource(rawParentId) || rawParentId;
+  const parent = getNode(parentId);
   const tag = cleanTag(input.tag);
   assertCanNest(parent, tag);
   let styles = mergeStyles({}, input.styles);
@@ -328,8 +330,11 @@ function createNode(input: Record<string, any>, source: string = "api", meta: im
   const toolFallback = isPage(parent.id) ? "Draw Frame" : (tag === "p" && input.text !== undefined ? "Create Text" : "Draw Rect");
   return mutate(source, (s) => {
     const id = newId();
+    // Inherit the linked group from the parent so future linked writes stay consistent.
+    const groupId = parent.linkedGroupId;
     s.nodes[id] = { id, name: nodeName, tag, parentId: parent.id, children: [], text: holdsNoText(tag) ? "" : text, styles, attrs };
     if (classes.length) s.nodes[id].classes = classes;
+    if (groupId) s.nodes[id].linkedGroupId = groupId;
     insertChild(s.nodes[parent.id], id, input.index);
     return s.nodes[id];
   }, meta || { tool: source === "mcp" ? "create_node" : toolFallback, target: nodeName });
@@ -372,7 +377,8 @@ function updateNode(id: string, patch: Record<string, any>, source: string = "ap
   const moving = patch.parentId !== undefined || patch.index !== undefined;
   if (moving) {
     if (isPage(id)) throw new HttpError(400, "Pages are reordered with update_page");
-    const target = getNode(patch.parentId ?? node.parentId);
+    const targetParentId = linkedSource(patch.parentId ?? node.parentId) || (patch.parentId ?? node.parentId);
+    const target = getNode(targetParentId);
     if (isAncestor(id, target.id)) throw new HttpError(400, "Cannot move a node inside itself");
     if (target.id !== node.parentId) assertCanNest(target, next.tag ?? node.tag, { artboard: isPage(node.parentId) });
   }
@@ -412,7 +418,12 @@ function updateNode(id: string, patch: Record<string, any>, source: string = "ap
       const oldParent = s.nodes[(n.parentId as string)];
       oldParent.children = oldParent.children.filter((c) => c !== id);
       const wasArtboard = isPage(n.parentId);
-      n.parentId = patch.parentId ?? n.parentId;
+      const targetParentId = linkedSource(patch.parentId ?? n.parentId) || (patch.parentId ?? n.parentId);
+      n.parentId = targetParentId;
+      // Inherit (or leave) the destination's linked group so it stays consistent across the group.
+      const targetGroup = s.nodes[targetParentId]?.linkedGroupId;
+      if (targetGroup) n.linkedGroupId = targetGroup;
+      else delete n.linkedGroupId;
       const parentId = (n.parentId as string);
       // Moved out of its component instance: it's no longer part of it, so detach it (and what it holds from that
       // instance). Otherwise the next update_component would treat it as a stray part of the instance and remove it.
@@ -583,6 +594,24 @@ function artboardOf(id: string): string {
   return n.id;
 }
 
+// When a node's parent is one of a linked group, return the canonical (first) artboard in the group so writes
+// through `parentId` always land in the same place. Returns the id unchanged when the parent isn't linked, or when
+// there's no parent.
+function linkedSource(parentId: string | null | undefined): string | null | undefined {
+  if (!parentId) return parentId;
+  const p = state.nodes[parentId];
+  if (!p?.linkedGroupId) return parentId;
+  // The canonical artboard is the first one in the group (lowest id by creation order).
+  let first: string | null = null;
+  for (const n of Object.values(state.nodes)) {
+    if (isPage(n.id)) continue;
+    if (n.linkedGroupId === p.linkedGroupId) {
+      if (!first || n.id < first) first = n.id;
+    }
+  }
+  return first || parentId;
+}
+
 function artboardSize(id: string): { width: number, height: number } {
   const st = state.nodes[id].styles;
   const w = parseFloat(st.width), h = parseFloat(st.height);
@@ -621,17 +650,43 @@ function checkArtboardSize(label: string, v: unknown) {
   if (px !== null && !(px > 0 && px <= MAX_ARTBOARD_SIZE)) throw new HttpError(400, `Artboard ${label} must be between 1 and ${MAX_ARTBOARD_SIZE}px (got ${JSON.stringify(v)})`);
 }
 
-function createArtboard({ name = "Frame", width = 390, height = 844, x, y, styles = {}, pageId }: { name?: string, width?: number | string, height?: number | string, x?: number, y?: number, styles?: Record<string, any>, pageId?: string }, source: string = "mcp") {
+function createArtboard({ name = "Frame", width = 390, height = 844, x, y, styles = {}, pageId, linkedTo, previewWidths }: { name?: string, width?: number | string, height?: number | string, x?: number, y?: number, styles?: Record<string, any>, pageId?: string, linkedTo?: string, previewWidths?: number[] } = {}, source: string = "mcp") {
   checkArtboardSize("width", width);
   checkArtboardSize("height", height);
   const trimmedPage = typeof pageId === "string" ? pageId.trim() : "";
   const page = trimmedPage ? getPage(trimmedPage).id : state.rootId;
   const pos = x === undefined || y === undefined ? nextArtboardPosition(page) : { x, y };
-  return createNode(
+  // The artboard's width overrides must respect the existing cap (1..100000 px) and not be negative.
+  const cleanPreviewWidths = Array.isArray(previewWidths) ? previewWidths.filter((w) => Number.isFinite(w) && w > 0 && w <= MAX_ARTBOARD_SIZE).map((w) => Number(w)) : undefined;
+  const artboard = createNode(
     { parentId: page, tag: "div", name, styles: { ...styles, width, height, left: x ?? pos.x, top: y ?? pos.y } },
     source,
     { tool: source === "mcp" ? "create_artboard" : "Draw Frame", target: cleanName(name, "Frame"), artboard: cleanName(name, "Frame") },
   );
+  // `linkedTo`: clone the source artboard's subtree into a sibling at a different width, sharing one layer tree.
+  // Each child (and the new artboard itself) gets `linkedGroupId`; the new artboard's `children` reference is the
+  // source's, so any later createNode / deleteNode on either shows up in both. `createNode` translates
+  // `parentId` of a linked artboard to the source, so writes always land in the source's children array.
+  if (linkedTo) {
+    const sourceNode = getNode(linkedTo);
+    if (!isPage(sourceNode.id) && sourceNode.parentId && state.pages.includes(sourceNode.parentId)) {
+      const groupId = sourceNode.linkedGroupId || newId();
+      // Stamp the source and its descendants (descendants that are also linked already share this group).
+      sourceNode.linkedGroupId = groupId;
+      const stamp = (id: string): void => {
+        const n = state.nodes[id];
+        if (!n) return;
+        if (id !== sourceNode.id) n.linkedGroupId = groupId;
+        for (const c of n.children) stamp(c);
+      };
+      stamp(sourceNode.id);
+      // The new artboard shares the source's children reference; mutating it (insertChild / splice) updates both.
+      artboard.linkedGroupId = groupId;
+      artboard.children = sourceNode.children;
+    }
+  }
+  if (cleanPreviewWidths?.length) artboard.previewWidths = cleanPreviewWidths;
+  return artboard;
 }
 
 // Root CSS, design tokens and the icon registry live in design-system.ts; they read and edit the open project through these.

@@ -30,6 +30,11 @@ export type Layer = {
   componentKey?: string;
   componentRootId?: string;
   componentOverrides?: ComponentOverrides;
+  /** Artboards and their children share a `linkedGroupId` when they're "the same page at a different width".
+   *  Editing any layer in the group edits every member, and the canvas can show all widths side by side. */
+  linkedGroupId?: string;
+  /** Extra widths the canvas can render as additional frames of this artboard (purely visual; not a link). */
+  previewWidths?: number[];
 };
 
 /** One root CSS rule: a selector (".card", ".card:hover", ":root" inside @media, …), optional @media and its styles. */
