@@ -12,7 +12,7 @@ import {
   newId, definedRootClasses, cleanClassList, errorMessage,
 } from "./model.ts";
 import { FontLibrary } from "./fonts.ts";
-import { AssetLibrary, assetMime } from "./assets.ts";
+import { AssetLibrary } from "./assets.ts";
 import { htmlToSpecs } from "./html-import.ts";
 import { Renderer } from "./renderer.ts";
 import { registerTools, SERVER_INSTRUCTIONS } from "./mcp-tools.ts";
