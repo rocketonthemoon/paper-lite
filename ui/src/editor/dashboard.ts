@@ -146,7 +146,6 @@ export function openDashMenu(pid: string, btn: HTMLElement) {
   closeDashMenu();
   btn.setAttribute("aria-expanded", "true");
   dashMenu.dataset.pid = pid;
-  window.weft.events.dispatchEvent(new Event("dash-menu")); // DashMenu.svelte
   const r = btn.getBoundingClientRect();
   dashMenu.hidden = false;
   dashMenu.style.left = `${Math.max(8, Math.min(window.innerWidth - 208, r.right - 200))}px`;

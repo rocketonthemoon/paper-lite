@@ -1183,9 +1183,9 @@ test("browser: toast and dashboard dialog / card menu (Svelte)", { timeout: 120_
   await cdp.evalJs(`openDashboard(true)`);
   await waitFor(`document.querySelectorAll("#dash-content [data-dash-menu]").length === 1 && document.querySelector("#dash-content .dash-card")?.textContent.includes("Made here")`, "placeholder replaced");
 
-  // Card menu: the only project can't be deleted.
+  // Card menu: deleting the only project is allowed; the workspace reseeds an Untitled placeholder.
   await cdp.evalJs(`document.querySelector("#dash-content [data-dash-menu]").click()`);
-  assert.equal(await cdp.evalJs(`document.querySelector('#dash-menu [data-dact="delete"]').disabled`), true);
+  assert.equal(await cdp.evalJs(`document.querySelector('#dash-menu [data-dact="delete"]').disabled`), false);
   // Rename dialog: prefilled and selected; Escape closes. A new dialog starts from its own value, not leftover typing.
   await cdp.evalJs(`document.querySelector('#dash-menu [data-dact="rename"]').click()`);
   assert.equal(await cdp.evalJs(`document.activeElement.id`), "dash-modal-input");
@@ -1193,6 +1193,7 @@ test("browser: toast and dashboard dialog / card menu (Svelte)", { timeout: 120_
   await cdp.evalJs(`document.getElementById("dash-modal-input").value = "typed"`);
   await cdp.evalJs(`document.getElementById("dash-modal-input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
   assert.equal(await cdp.evalJs(`document.getElementById("dash-modal").hidden && !document.querySelector(".dash-dialog")`), true);
+
   await cdp.evalJs(`document.getElementById("dash-new").click()`);
   assert.equal(await cdp.evalJs(`document.getElementById("dash-modal-input").value`), "Untitled");
   await cdp.evalJs(`document.getElementById("dash-modal-input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);

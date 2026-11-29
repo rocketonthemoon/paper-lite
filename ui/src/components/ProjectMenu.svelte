@@ -74,5 +74,5 @@
   <button data-act="rename" onclick={rename}>Rename “{cur.name}”…</button>
   <button data-act="duplicate" onclick={duplicate}>Duplicate “{cur.name}”</button>
   <button data-act="export-zip" onclick={() => { close(); weft.downloadZip(cur.id); }}>Export “{cur.name}” (.zip)</button>
-  <button data-act="delete" class="danger" disabled={m.projects.length < 2} title={m.projects.length < 2 ? "The only project cannot be deleted" : undefined} onclick={remove}>Delete “{cur.name}”…</button>
+  <button data-act="delete" class="danger" onclick={remove}>Delete “{cur.name}”…</button>
 {/if}
