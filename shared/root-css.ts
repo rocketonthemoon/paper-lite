@@ -338,35 +338,30 @@ export const WeftRootCss = (function () {
   };
 
   /**
-   * Reorder `rules` so base (no-@media) rules hoist to the top of their anchor group,
-   * and everything else keeps source order. This makes the rendered CSS match the
-   * browser cascade: the later rule in source order wins. We deliberately do NOT
-   * reorder width-only @media rules — the previous "widest-first for max-width"
-   * sort silently inverted the cascade and hid a normal desktop-first stylesheet's
-   * mobile rule. Rules that share an anchor stay grouped; the sort only changes the
-   * order of a base rule within its group. Returns a new array, leaves the input alone.
+   * Reorder `rules` so base (no-@media) rules hoist to the top of their anchor group, and
+   * everything else keeps source order. The rendered CSS then matches the browser cascade:
+   * the later rule in source order wins. We deliberately do NOT reorder width-only @media
+   * rules — the previous "widest-first for max-width" sort silently inverted the cascade
+   * and hid a normal desktop-first stylesheet's mobile rule. Rules that share an anchor
+   * stay grouped; the sort only changes the order of a base rule within its group. Returns
+   * a new array, leaves the input alone.
    */
   function sortWidthMedia(rules: Rule[]): Rule[] {
-    // Group rules by anchor (their base class selector) so the sort reorders only within
-    // an anchor group and never breaks the cross-anchor layout toText relies on. The
-    // original implementation grouped by @media and sorted across the whole list, which
-    // moved a nested `.tile { @media (...) { ... } }` away from its parent .tile block
-    // when other base rules for unrelated classes appeared in between.
-    type Group = { anchor: string | null, rules: Rule[], key: number };
+    // Group consecutive same-anchor rules so a non-base rule never moves across an
+    // intervening base rule of a different anchor: that would put a later rule above an
+    // earlier one for the same anchor and silently override it in the cascade. Base rules
+    // then hoist to the top of their group; non-base rules keep their source order via a
+    // stable sort + identical ranks.
+    type Group = { anchor: string | null, rules: Rule[] };
     const groups: Group[] = [];
     for (const r of rules) {
       const a = anchorOf(r.selector);
       const last = groups[groups.length - 1];
       if (last && last.anchor === a) last.rules.push(r);
-      else groups.push({ anchor: a, rules: [r], key: groups.length });
+      else groups.push({ anchor: a, rules: [r] });
     }
-    // Within an anchor group: base rules (no @media) come first, every other rule keeps
-    // its source order. The stable sort + identical ranks for non-base rules preserves
-    // source order across width-only @media groups, prefers-color-scheme blocks, etc.
     const rank = (q: string | undefined): number => (q ? 0 : -1);
-    for (const g of groups) {
-      g.rules.sort((a, b) => rank(a.media) - rank(b.media) || 0);
-    }
+    for (const g of groups) g.rules.sort((a, b) => rank(a.media) - rank(b.media));
     const out: Rule[] = [];
     for (const g of groups) out.push(...g.rules);
     return out;
