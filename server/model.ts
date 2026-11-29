@@ -146,6 +146,9 @@ export const {
   isBase: isBaseRule,
   classesIn: rootClassesIn,
   definedClasses: definedRootClasses,
+  sortWidthMedia,
+  maxWidthOf,
+  minWidthOf,
 } = WeftRootCss;
 const MAX_VARS = 400, MAX_RULES = 800, MAX_LAYER_CLASSES = 12;
 
@@ -279,6 +282,11 @@ export function mergeRootCss(base: RootCss | null | undefined, { css, vars, clas
     else out.rules.push({ selector, styles: mergeRuleStyles({}, styles, selector) });
   }
   out.rules = out.rules.filter((r) => Object.keys(r.styles).length);
+  // Width-only @media blocks (max-width / min-width) silently override each other when the narrower range lands
+  // after the wider one — the cascade uses source order, so a phone rule followed by a tablet rule would apply
+  // the tablet value on phones. Sort widest-first for max-width, narrowest-first for min-width so the cascade
+  // matches what an agent writing the CSS by hand would expect.
+  out.rules = sortWidthMedia(out.rules);
   if (Object.keys(out.vars).length > MAX_VARS) throw new HttpError(400, `At most ${MAX_VARS} CSS variables`);
   if (out.rules.length > MAX_RULES) throw new HttpError(400, `At most ${MAX_RULES} root CSS rules`);
   return out;

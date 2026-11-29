@@ -288,7 +288,7 @@ export const WeftRootCss = (function () {
     const parts: string[] = [];
     const vars = Object.entries(root?.vars || {});
     if (vars.length) parts.push(`:root {\n${vars.map(([k, v]) => `  ${k}: ${v};`).join("\n")}\n}`);
-    const rules = root?.rules || [];
+    const rules = sortWidthMedia(root?.rules || []);
     for (let i = 0; i < rules.length;) {
       const anchor = anchorOf(rules[i].selector);
       let j = i + 1;
@@ -316,14 +316,64 @@ export const WeftRootCss = (function () {
     return parts.join("\n\n");
   }
 
+  // Parse a (max-width: N) / (min-width: N) clause out of a single @media feature. Returns null when the clause
+  // is missing, not width-only, or has anything else in it (an "and" with other features makes the whole rule
+  // non-width-only, which the canvas / export treat as a regular @media).
+  const WIDTH_MAX_RE = /^\(max-width:\s*([0-9.]+)(px)?\)$/i;
+  const WIDTH_MIN_RE = /^\(min-width:\s*([0-9.]+)(px)?\)$/i;
+  // The `(max-width: 640px)` and `(min-width: 641px)` form, which the parser has already normalised to
+  // "max-width: 640px" / "min-width: 641px".
+  const maxWidthOf = (q: string): number | null => {
+    const feats = (q.match(/\([^()]*\)/g) || []);
+    if (feats.length !== 1) return null;
+    const m = WIDTH_MAX_RE.exec(feats[0].trim());
+    return m ? parseFloat(m[1]) : null;
+  };
+  const minWidthOf = (q: string): number | null => {
+    const feats = (q.match(/\([^()]*\)/g) || []);
+    if (feats.length !== 1) return null;
+    const m = WIDTH_MIN_RE.exec(feats[0].trim());
+    return m ? parseFloat(m[1]) : null;
+  };
+
+  /**
+   * Reorder `rules` so width-only @media blocks don't silently override each other on the same selector + property:
+   * max-width rules go widest-first (so a later, narrower one wins) and min-width rules go narrowest-first.
+   * Rules that share a @media stay grouped; the sort only changes the order of groups.
+   * Returns a new array, leaves the input alone.
+   */
+  function sortWidthMedia(rules: Rule[]): Rule[] {
+    // Group consecutive rules that share a @media query; the group is the atomic unit of sorting.
+    type Group = { media: string | undefined, rules: Rule[], key: number };
+    const groups: Group[] = [];
+    for (const r of rules) {
+      const last = groups[groups.length - 1];
+      if (last && last.media === r.media) last.rules.push(r);
+      else groups.push({ media: r.media, rules: [r], key: groups.length });
+    }
+    const rank = (q: string | undefined): number => {
+      if (!q) return 0;
+      const mx = maxWidthOf(q);
+      if (mx !== null) return -mx; // wider first
+      const mn = minWidthOf(q);
+      if (mn !== null) return mn; // narrower first
+      return 0;
+    };
+    groups.sort((a, b) => rank(a.media) - rank(b.media) || a.key - b.key);
+    const out: Rule[] = [];
+    for (const g of groups) out.push(...g.rules);
+    return out;
+  }
+
   /** Plain (un-nested) CSS for a list of rules, grouping consecutive rules that share an @media. */
   function flatCss(rules: Rule[], { selector = (s) => s, media = (q) => `@media ${q}` }: { selector?: (s: string) => string, media?: (q: string) => string } = {}) {
     const out: string[] = [];
-    for (let i = 0; i < rules.length;) {
+    const sorted = sortWidthMedia(rules);
+    for (let i = 0; i < sorted.length;) {
       let j = i + 1;
-      const q = rules[i].media;
-      while (j < rules.length && rules[j].media === q) j++;
-      const block = rules.slice(i, j).map((r) => `${q ? "  " : ""}${selector(r.selector)} {\n${declLines(r.styles, q ? "    " : "  ").join("\n")}\n${q ? "  " : ""}}`);
+      const q = sorted[i].media;
+      while (j < sorted.length && sorted[j].media === q) j++;
+      const block = sorted.slice(i, j).map((r) => `${q ? "  " : ""}${selector(r.selector)} {\n${declLines(r.styles, q ? "    " : "  ").join("\n")}\n${q ? "  " : ""}}`);
       out.push(q ? `${media(q)} {\n${block.join("\n\n")}\n}` : block.join("\n\n"));
       i = j;
     }
@@ -383,5 +433,6 @@ export const WeftRootCss = (function () {
   return {
     VAR_NAME_RE, CLASS_NAME_RE, CANVAS_PREFIX, parse, toText, flatCss, checkSelector, checkMedia, classesIn, definedClasses,
     isBase, canvasCss, canvasCssParts, layerCss, kebab, camel, splitTop,
+    sortWidthMedia, maxWidthOf, minWidthOf,
   };
 })();
