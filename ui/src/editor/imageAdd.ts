@@ -177,15 +177,22 @@ export async function promptAndFetchImageToAsset(nodeId: string) {
   await fetchImageToAsset(nodeId, url);
 }
 
-// Replace an <img>'s src with an uploaded file from disk.
-export async function replaceImageFromFile(nodeId: string) {
-  const files = await pickFiles("image/*", false);
-  if (!files.length) return;
-  const file = files[0];
+// Replace an <img>'s src with an uploaded file from disk. If `file` is passed
+// (the inspector's file input), use it directly — otherwise open a picker.
+// Re-render and toast on success so the swap is visible.
+export async function replaceImageFromFile(nodeId: string, file?: File) {
+  if (!file) {
+    const files = await pickFiles("image/*", false);
+    if (!files.length) return;
+    file = files[0];
+  }
+  if (!file.type.startsWith("image/")) { toast(`Not an image: ${file.name}`); return; }
+  if (file.size > MAX_BYTES) { toast(`Image is larger than ${Math.round(MAX_BYTES / 1024 / 1024)} MB`); return; }
   const dataBase64 = await readAsBase64(file);
   const a = await api("POST", "/api/assets", { fileName: file.name, dataBase64, mime: file.type });
   if (!a?.url) return;
-  await api("PATCH", `/api/nodes/${encodeURIComponent(nodeId)}`, { attrs: { src: a.url } });
+  const ok = await api("PATCH", `/api/nodes/${encodeURIComponent(nodeId)}`, { attrs: { src: a.url } });
+  if (ok) { render(); toast(`Replaced with ${file.name}`); }
 }
 
 // Wire up canvas drag-drop and global paste. Drag/drop fires on every
