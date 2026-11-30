@@ -8,6 +8,7 @@ import { classUsage, definedClassList, rootOf, setViewportOverride } from "./ren
 import { duplicateSelected, removeSelected } from "./selection.ts";
 import { zoomCmd } from "./view.ts";
 import { fontStack, uploadFonts } from "./fonts.ts";
+import { pickAndAddImages, promptAndAddImageFromUrl, promptAndFetchImageToAsset, replaceImageFromFile } from "./imageAdd.ts";
 import { openNewComment } from "./comments.ts";
 import type { Layer } from "../../../server/types.ts";
 
@@ -249,6 +250,7 @@ export function inspectorChange(e: Event) {
   const t = (e.target as HTMLInputElement);
   if (t === cancellingField) return;
   if (t.id === "font-file") return uploadFonts([...(t.files || [])]);
+  if (t.id === "img-file") { if (ed.sel) return replaceImageFromFile(ed.sel); return; }
   if (t.id === "google-family") return;
   if (t.id === "css-json") return;
   const S = ed.S;
@@ -360,8 +362,11 @@ export async function inspectorAction(b: HTMLElement) {
     if (await api("POST", "/api/fonts/google", { family })) toast(`Added ${family}`);
     return;
   }
+  if (act === "add-image-url") { return promptAndAddImageFromUrl(); }
+  if (act === "add-image-file") { return pickAndAddImages(); }
   const S = ed.S;
   if (!ed.sel || !S) return;
+  if (act === "fetch-image-url") { return promptAndFetchImageToAsset(ed.sel); }
   if (act === "zoom-sel") return zoomCmd("selection");
   if (act === "preview") return openPreview(ed.sel);
   if (act === "preview-vp") {

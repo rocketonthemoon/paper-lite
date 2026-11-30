@@ -10,6 +10,7 @@ import { openProjectMenu } from "./projects.ts";
 import { openDashboard } from "./dashboard.ts";
 import { openExportMenu, setUiHidden } from "./chrome.ts";
 import { openCommentThread, openNewComment } from "./comments.ts";
+import { pickAndAddImages, promptAndAddImageFromUrl } from "./imageAdd.ts";
 
 export type CmdkEntry = {
   group: string, icon?: string, pinNum?: string | number, label: string, dim?: string, kbd: string,
@@ -67,6 +68,8 @@ export function buildCmdkEntries() {
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.dash, label: "All projects dashboard", kbd: "Ctrl Shift P", isKbd: true, run: () => openDashboard(true) });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.plus, label: "New artboard", kbd: "", run: () => $("#add-artboard").click() });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.plus, label: "New page", kbd: "", run: () => api("POST", "/api/pages", {}) });
+  entries.push({ group: "Quick actions", icon: CMDK_ICONS.code, label: "Image: Add from URL", kbd: "", search: "image add url upload picture photo".toLowerCase(), run: () => promptAndAddImageFromUrl() });
+  entries.push({ group: "Quick actions", icon: CMDK_ICONS.code, label: "Image: Add from file", kbd: "", search: "image add file upload picture photo".toLowerCase(), run: () => pickAndAddImages() });
   const previewId = ed.sel && S.nodes[ed.sel] && !S.pages.includes(ed.sel) ? screenOf(ed.sel) : S.nodes[S.rootId].children[0];
   if (previewId) entries.push({ group: "Quick actions", icon: CMDK_ICONS.export, label: `Preview “${S.nodes[previewId].name}” in a new tab`, kbd: ed.sel ? "P" : "", isKbd: Boolean(ed.sel), run: () => openPreview(previewId) });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.export, label: "Export project (.zip)", kbd: "", run: () => downloadZip(S.id, "html") });

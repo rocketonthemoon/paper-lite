@@ -329,6 +329,12 @@
     padding: 2px 6px; border-radius: 6px; white-space: nowrap;
   }
   #marquee { border: 1.5px solid var(--accent); background: rgba(76, 125, 255, 0.08); }
+  #stage.drop-imgs::after {
+    content: ""; position: absolute; inset: 12px; z-index: 20; pointer-events: none;
+    border: 2px dashed var(--accent); border-radius: 16px;
+    background: rgba(76, 125, 255, 0.06);
+    box-shadow: inset 0 0 0 9999px rgba(76, 125, 255, 0.04);
+  }
 
   #ctx-bar {
     position: absolute; display: none; pointer-events: auto; z-index: 13;
@@ -469,6 +475,8 @@
   .chip.on { border-color: var(--accent); background: var(--accent-fill); color: var(--accent-text); }
 
   .hint { color: var(--muted); font-size: 12px; line-height: 1.4; }
+  .img-actions { display: flex; gap: 6px; margin-top: 6px; }
+  .img-actions .btn { flex: 1; justify-content: center; }
   .hint code { font-family: var(--font-mono); font-size: 11px; color: var(--text-2); }
   .multi-names { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 2px; font-size: 12px; color: var(--text-2); }
   .multi-names li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

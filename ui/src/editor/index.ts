@@ -16,6 +16,7 @@ import { setup as keyboardSetup } from "./keyboard.ts";
 import { setup as chromeSetup } from "./chrome.ts";
 import { setup as syncSetup } from "./sync.ts";
 import { setup as commentsSetup } from "./comments.ts";
+import { setup as imageAddSetup } from "./imageAdd.ts";
 import { setup as startupSetup } from "./startup.ts";
 
 coreSetup();
@@ -30,4 +31,5 @@ keyboardSetup();
 chromeSetup();
 syncSetup();
 commentsSetup();
+imageAddSetup();
 startupSetup();
