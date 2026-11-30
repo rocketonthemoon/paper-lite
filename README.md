@@ -25,6 +25,10 @@ Most design tools store vectors that your coding agent has to guess how to rebui
 - **Canvas editing.** Draw frames, rectangles and text; drag, resize and nudge layers. Select several by dragging a box over them (from empty canvas for artboards, from an artboard's background for its layers), Shift+click, or Ctrl/Cmd+A, then move, nudge, duplicate or delete them together as one undo step.
 - **One root CSS per project.** Variables, classes, states (`:hover`, `:focus-visible`, …), `@media` and nesting (`&:hover`, `& .title`, `&--primary`) live in one shared stylesheet. Layers use `class="card"` and `var(--color-primary)` and keep only their own overrides. On the canvas, width `@media` queries follow each artboard's width; the ZIP export links every screen to `tokens.css` (fonts and variables) and `components.css` (classes and layer styles), with the same tokens in `tokens.json` (W3C Design Tokens format) for design tools, and adds `icons.svg`, a sprite with every icon in the project (registered icons under their names).
 - **Live collaboration.** Agent edits, live cursors, selections, comments, checkpoints, and labelled undo history sync to the browser over SSE.
+
+![A comment thread pinned to a layer: threaded replies, resolve, and live agent replies as edits happen](docs/images/weft-comment-thread.png)
+
+![A second comment thread showing multiple agents replying in sequence and the resolved state](docs/images/weft-comment-thread-2.png)
 - **Screenshots.** Headless Chrome renders artboards for `get_screenshot` and `get_computed_styles`.
 - **Export.** Export to React JSX, standalone HTML, or a ZIP bundle (comments are excluded from all exports). Exports stay compact: identical styles share one rule, repeated icons are one SVG `<symbol>`, and in JSX repeated parts (a sidebar on every screen) become one component, in `components/` in the ZIP.
 - **Plain files on disk.** Projects and activity sessions are JSON files in `DATA_DIR`; each project's checkpoints are commits in its own git repo (`projects/<id>.git`), one file per layer, so unchanged layers are stored once.
@@ -172,6 +176,8 @@ Any number of agents can work on the same canvas alongside you.
 
 `npm run fuzz:undo` (also run in CI) checks these rules against random interleaved edits.
 
+![Two agents editing on the same canvas with distinct cursor colors, labels and selections](docs/images/weft-multi-agent.png)
+
 ## Syncing checkpoints to a git host
 
 Each project's checkpoints are commits in a git repo (`DATA_DIR/projects/<id>.git`). To back them up or share them, open **History → Git remote → Connect**, paste an HTTPS repository URL and an access token, and use **Push** / **Pull**. Turn on **Push after each checkpoint** to sync automatically.
@@ -181,6 +187,8 @@ Each project's checkpoints are commits in a git repo (`DATA_DIR/projects/<id>.gi
 - The token is stored on the server only, in `projects/<id>.remote.json` (mode 600, outside the repo), and is never sent to the browser or to agents.
 - **Pull never changes your design.** It adds the remote's checkpoints to the list; restore one to apply it. If both sides have new checkpoints, a merge commit keeps both sets, so nothing is lost.
 - Agents can call `git_status`, `git_push` and `git_pull`; only a person can connect a remote.
+
+![The Git remote panel in History: connect dialog, Push after each checkpoint toggle, and the push log](docs/images/weft-git-workflow.png)
 
 ## Configuration
 
