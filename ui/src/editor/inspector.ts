@@ -250,7 +250,12 @@ export function inspectorChange(e: Event) {
   const t = (e.target as HTMLInputElement);
   if (t === cancellingField) return;
   if (t.id === "font-file") return uploadFonts([...(t.files || [])]);
-  if (t.id === "img-file") { if (ed.sel) return replaceImageFromFile(ed.sel); return; }
+  if (t.id === "img-file") {
+    if (!ed.sel) return;
+    const file = t.files?.[0];
+    t.value = ""; // allow picking the same file again
+    return replaceImageFromFile(ed.sel, file);
+  }
   if (t.id === "google-family") return;
   if (t.id === "css-json") return;
   const S = ed.S;
