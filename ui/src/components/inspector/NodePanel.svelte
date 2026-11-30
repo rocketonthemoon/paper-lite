@@ -120,6 +120,12 @@
   <Section key="node-attrs" collapsible={false} title={n.tag === "img" ? "Image" : "Link"}>
     {#if n.tag === "img"}
       <div class="grid2"><label class="fld wide"><span>src</span><input data-attr="src" value={n.attrs?.src || ""} placeholder="https://…"></label></div>
+      <div class="img-actions">
+        <input type="file" id="img-file" accept="image/*" hidden>
+        <label class="btn subtle" for="img-file" title="Pick a file from disk and upload it as the asset">Upload…</label>
+        <button type="button" class="btn subtle" data-action="fetch-image-url" title="Fetch the URL above and save the bytes to the asset library">Fetch URL → asset</button>
+      </div>
+      <div class="hint">External image URLs load in the browser only — <em>Fetch URL → asset</em> saves the bytes to this project so the layer keeps working offline and in exports.</div>
       <div class="grid2"><label class="fld wide"><span>alt</span><input data-attr="alt" value={n.attrs?.alt || ""}></label></div>
     {:else}
       <div class="grid2"><label class="fld wide"><span>href</span><input data-attr="href" value={n.attrs?.href || ""} placeholder="https://…"></label></div>
