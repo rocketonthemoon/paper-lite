@@ -335,11 +335,16 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     const fullList = await ok(B, "find_nodes", { tag: "div" });
     assert.equal(fullList.more, false, "non-capped results still carry more: false");
 
-    // Class filter — the Hero section has class="ignored" from the write_html setup; nothing else on this
-    // board has classes, so the filter should return exactly one match.
+    // Class filter — write_html drops classes that aren't defined in root CSS (warn-and-drop contract),
+    // so add `.ignored` to root CSS and apply it to the Hero section first.
+    await ok(B, "update_root_css", { classes: { ignored: { display: "block" } } });
+    await ok(B, "update_node", { nodeId: section, addClasses: ["ignored"] });
     const classHit = await ok(B, "find_nodes", { class: "ignored" });
     assert.equal(classHit.nodes.length, 1);
     assert.equal(classHit.nodes[0].id, section, "class filter returns the Hero section");
+    // Undo the two class-related edits so the root CSS subtest below still starts with empty root CSS.
+    await ok(B, "undo");
+    await ok(B, "undo");
     const classMiss = await ok(B, "find_nodes", { class: "no-such-class" });
     assert.deepEqual(classMiss.nodes, []);
     assert.equal(classMiss.more, false);
