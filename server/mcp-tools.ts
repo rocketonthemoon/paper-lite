@@ -3,7 +3,7 @@
 // → review (screenshot) → reply_to_comment / finish_working_on_nodes. Every write is one undoable step and shows live in the UI.
 import * as z from "zod";
 import type { Doc, Layer } from "./types.ts";
-import { didYouMean } from "./model.ts";
+import { didYouMean, isBaseRule } from "./model.ts";
 import { findHistoryIndex, getHistoryState } from "./history.ts";
 
 export const SERVER_INSTRUCTIONS = `weft is a live HTML/CSS design canvas. Layers are real DOM nodes styled by the project's shared root CSS (variables + classes) plus camelCase inline overrides.
@@ -294,34 +294,47 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("get_basic_info", {
-    description: "Overview: open project, its pages (current one marked), artboards on the current page (id, name, x, y, size, child count) — also exposed as `artboardsById: Record<id, artboard>` for cheap lookup, layer count, font library, root CSS variable and class names, the user's selection, openComments count, and nodes agents are working on.",
-    inputSchema: {},
+    description: "Overview: open project, its pages (current one marked), artboards on the current page (id, name, x, y, size, child count) — also exposed as `artboardsById: Record<id, artboard>` for cheap lookup, layer count, font library, root CSS variable and class names, the user's selection, openComments count, and nodes agents are working on. Pass `include: [...]` to fetch just the fields you need (e.g. `[\"project\", \"artboards\"]`) and skip the rest — cheaper than dropping fields on the client side.",
+    inputSchema: {
+      include: z.array(z.enum(["canvas", "project", "pages", "page", "artboards", "artboardsById", "layers", "fonts", "rootCss", "selection", "openComments", "agentWorkingOn", "screenshots"])).min(1).optional()
+        .describe("Subset of fields to return (default: all). Each field costs one lookup; artboardsById is redundant when artboards is included."),
+    },
     annotations: READ,
-  }, async () => {
+  }, async ({ include }) => {
     const s = S();
     const root = s.nodes[s.rootId];
-    const artboards = root.children.map((id) => {
+    const want = (k: string) => !include || include.includes(k as any);
+    const artboards = want("artboards") ? root.children.map((id) => {
+        const n = s.nodes[id];
+        return { id, name: n.name, x: parseFloat(n.styles.left) || 0, y: parseFloat(n.styles.top) || 0, width: n.styles.width, height: n.styles.height, children: n.children.length, ...(n.linkedGroupId ? { linkedGroupId: n.linkedGroupId, linkedSiblings: linkedSiblings(s, id) } : {}), ...(n.previewWidths?.length ? { previewWidths: n.previewWidths } : {}) };
+      }) : undefined;
+    const out: Record<string, unknown> = {};
+    if (want("canvas")) out.canvas = ctx.urls.ui;
+    if (want("project")) out.project = { id: s.id, name: s.name };
+    if (want("pages")) out.pages = s.pages.map((id) => ({ id, name: s.nodes[id].name, artboards: s.nodes[id].children.length, current: id === s.rootId || undefined }));
+    if (want("page")) out.page = { id: s.rootId, name: root.name, fill: root.styles.backgroundColor || "#eef2f6" };
+    if (artboards) {
+      out.artboards = artboards;
+      if (want("artboardsById")) out.artboardsById = Object.fromEntries(artboards.map((a) => [a.id, a]));
+    } else if (want("artboardsById")) {
+      // Re-derive the lookup if the caller asked only for the map, not the list.
+      const list = root.children.map((id) => {
         const n = s.nodes[id];
         return { id, name: n.name, x: parseFloat(n.styles.left) || 0, y: parseFloat(n.styles.top) || 0, width: n.styles.width, height: n.styles.height, children: n.children.length, ...(n.linkedGroupId ? { linkedGroupId: n.linkedGroupId, linkedSiblings: linkedSiblings(s, id) } : {}), ...(n.previewWidths?.length ? { previewWidths: n.previewWidths } : {}) };
       });
-    return text({
-      canvas: ctx.urls.ui,
-      project: { id: s.id, name: s.name },
-      pages: s.pages.map((id) => ({ id, name: s.nodes[id].name, artboards: s.nodes[id].children.length, current: id === s.rootId || undefined })),
-      page: { id: s.rootId, name: root.name, fill: root.styles.backgroundColor || "#eef2f6" },
-      artboards,
-      artboardsById: Object.fromEntries(artboards.map((a) => [a.id, a])),
-      layers: Object.keys(s.nodes).length - s.pages.length,
-      fonts: ctx.fonts.list().map((f) => f.cssFamily).filter((v, i, a) => a.indexOf(v) === i),
-      rootCss: (({ vars, definedClasses }) => ({ vars: Object.keys(vars), classes: definedClasses }))(ctx.rootCss.get()),
-      selection: ctx.selection().ids,
-      openComments: ctx.comments.openCount(),
-      ...(() => {
-        const ids = ctx.presence().map((p) => p.id);
-        return ids.length > 20 ? { agentWorkingOn: ids.slice(0, 20), agentWorkingOnTotal: ids.length } : { agentWorkingOn: ids };
-      })(),
-      screenshots: ctx.renderer.available ? "available" : "unavailable (no Chrome/Chromium found; set CHROME_PATH)",
-    });
+      out.artboardsById = Object.fromEntries(list.map((a) => [a.id, a]));
+    }
+    if (want("layers")) out.layers = Object.keys(s.nodes).length - s.pages.length;
+    if (want("fonts")) out.fonts = ctx.fonts.list().map((f) => f.cssFamily).filter((v, i, a) => a.indexOf(v) === i);
+    if (want("rootCss")) out.rootCss = (({ vars, definedClasses }) => ({ vars: Object.keys(vars), classes: definedClasses }))(ctx.rootCss.get());
+    if (want("selection")) out.selection = ctx.selection().ids;
+    if (want("openComments")) out.openComments = ctx.comments.openCount();
+    if (want("agentWorkingOn")) {
+      const ids = ctx.presence().map((p) => p.id);
+      Object.assign(out, ids.length > 20 ? { agentWorkingOn: ids.slice(0, 20), agentWorkingOnTotal: ids.length } : { agentWorkingOn: ids });
+    }
+    if (want("screenshots")) out.screenshots = ctx.renderer.available ? "available" : "unavailable (no Chrome/Chromium found; set CHROME_PATH)";
+    return text(out);
   });
 
   server.registerTool("get_selection", {
@@ -489,7 +502,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("get_computed_styles", {
-    description: "Browser-computed CSS and layout boxes (x, y, width, height relative to the artboard) for layers, measured in the user's open editor tab when it shows the artboard, else in headless Chrome. Use for exact values when exporting or checking alignment. Returns kebab-case keys (`\"font-size\"`); update_styles takes camelCase (`fontSize`) — don't paste one into the other without renaming.",
+    description: "Browser-computed CSS and layout boxes (x, y, width, height relative to the artboard), measured in the user's open editor tab when it shows the artboard, else in headless Chrome. Use for exact values when exporting or checking alignment. Returns kebab-case keys (`\"font-size\"`); update_styles takes camelCase (`fontSize`) — don't paste one into the other without renaming. When neither the editor tab nor Chrome is available, falls back to a synthetic read from the layer's own inline styles + the root CSS (every value carries `source: \"synthetic\"`); box values come from the layer's own top/left/width/height.",
     inputSchema: { nodeIds: ids, properties: z.array(z.string()).optional().describe("kebab-case CSS properties (default: a common layout/typography set)") },
     annotations: READ,
   }, async ({ nodeIds, properties }) => {
@@ -499,10 +512,68 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     const groups = new Map();
     for (const id of nodeIds) { ctx.getNode(id); const ab = ctx.artboardOf(id); groups.set(ab, [...(groups.get(ab) || []), id]); }
     ctx.look(nodeIds, "get_computed_styles", `${nodeIds.length} layer${nodeIds.length === 1 ? "" : "s"}`);
-    const out = {};
+    const out: Record<string, unknown> = {};
+    // Try the live editor tab first (cheap, free), then headless Chrome, then a synthetic read from the layer's
+    // own styles + root CSS. The synthetic path keeps headless agents useful (no renderer in the loop) — every
+    // value carries source: "synthetic" so callers can tell it from a real measurement.
     for (const [ab, list] of groups) {
       const fromTab = await ctx.measureInTab({ artboardId: ab, nodeIds: list, properties: props });
-      Object.assign(out, fromTab || await ctx.renderer.computed({ artboardId: ab, nodeIds: list, ...ctx.artboardSize(ab), properties: props }));
+      let measured = fromTab;
+      if (!measured) {
+        try {
+          measured = await ctx.renderer.computed({ artboardId: ab, nodeIds: list, ...ctx.artboardSize(ab), properties: props });
+        } catch { /* fall through to synthetic */ }
+      }
+      if (!measured) {
+        // Synthetic fallback: build the layer's effective style map from root CSS + its own inline styles.
+        // The cascade order is :root variables → plain .class rules (in source order) → the layer's own styles.
+        // States, @media and nested rules are out of scope for the synthetic path (they need a layout engine);
+        // every value carries `source: "synthetic"` so callers can tell. `var(--name)` is resolved from
+        // rootCss.vars so the values match what the canvas/exports would render.
+        const rootCss = ctx.rootCss.get();
+        const baseRules = rootCss.rules.filter(isBaseRule);
+        const classToProps = new Map<string, Record<string, string>>();
+        for (const r of baseRules) {
+          const cls = (r.selector.match(/^\.(-?[_A-Za-z][\w-]*)/) || [])[1];
+          if (!cls) continue;
+          classToProps.set(cls, { ...classToProps.get(cls), ...r.styles });
+        }
+        const resolveVars = (v: string): string => v.replace(/var\(\s*(--[\w-]+)\s*\)/g, (_, name) => rootCss.vars?.[name] ?? "");
+        const numPx = (v: unknown) => {
+          const n = parseFloat(String(v ?? ""));
+          return Number.isFinite(n) ? n : null;
+        };
+        for (const id of list) {
+          const layer = ctx.getNode(id);
+          const merged: Record<string, string> = {};
+          for (const cls of layer.classes || []) {
+            const csp = classToProps.get(cls);
+            if (!csp) continue;
+            for (const [k, v] of Object.entries(csp)) merged[k] = v;
+          }
+          for (const [k, v] of Object.entries(layer.styles || {})) {
+            if (v == null || v === "") continue;
+            merged[k] = v;
+          }
+          const styles: Record<string, string> = {};
+          for (const p of props) {
+            const v = merged[p];
+            if (v != null) styles[p] = resolveVars(v);
+          }
+          out[id] = {
+            styles,
+            box: {
+              x: numPx(layer.styles.left) ?? 0,
+              y: numPx(layer.styles.top) ?? 0,
+              width: numPx(layer.styles.width),
+              height: numPx(layer.styles.height),
+            },
+            source: "synthetic",
+          };
+        }
+      } else {
+        Object.assign(out, measured);
+      }
     }
     return text(out);
   });
