@@ -16,7 +16,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const EXPECTED_TOOLS = [
   "add_font", "audit_artboard", "create_artboard", "create_component", "create_node", "create_page", "create_project", "delete_component", "delete_icon", "delete_nodes", "delete_page",
   "delete_project", "duplicate_nodes", "duplicate_project", "export_design_tokens", "find_nodes", "finish_working_on_nodes", "get_basic_info", "get_children", "get_comments", "get_computed_styles",
-  "get_guide", "get_jsx", "get_node_info", "get_root_css", "get_screenshot", "get_selection", "get_tree_summary", "git_pull", "git_push", "git_status",
+  "get_guide", "get_jsx", "get_last_step", "get_node_info", "get_root_css", "get_screenshot", "get_selection", "get_tree_summary", "git_pull", "git_push", "git_status",
   "import_design_tokens", "import_root_css", "instantiate_component", "list_assets", "list_checkpoints", "list_components", "list_fonts", "list_icons", "list_projects", "move_nodes", "open_project",
   "redo", "register_icons", "remove_asset", "remove_font", "rename_nodes", "rename_project", "reply_to_comment", "resolve_comment", "restore_checkpoint", "save_checkpoint", "set_selection",
   "set_session_title", "set_text_content", "switch_page", "undo", "update_component", "update_node", "update_nodes_matching", "update_page", "update_root_css", "update_styles", "upload_asset", "write_html",
@@ -479,6 +479,89 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     await ok(B, "update_node", { nodeId: button, classes: [] });
     await ok(B, "update_root_css", { classes: { "p1-badge": null, "p1-active": null, "p1-extra": null } });
+  });
+
+  await t.test("get_last_step: per-node field diff after writes", async () => {
+    // Unknown historyId is refused.
+    await fails(B, "get_last_step", { historyId: "deadbeef" }, /not found/);
+
+    // Create a fresh card so the per-field diff tests don't disturb the original layer state used by later tests.
+    const fresh = await ok(B, "write_html", { parentId: section, html: `<div data-name="Fresh">Hi</div>` });
+    const freshId = fresh.created[0].id;
+    assert.ok(fresh.historyId, "write_html response includes historyId");
+
+    // update_styles → diff per node, only the changed style keys appear.
+    const stylesRes = await ok(B, "update_styles", { updates: [{ nodeIds: [freshId], styles: { letterSpacing: "-0.04em", color: "#222222" } }] });
+    assert.equal(stylesRes.updated, 1);
+    const sDiff = await ok(B, "get_last_step", { historyId: stylesRes.historyId });
+    assert.equal(sDiff.tool, "update_styles");
+    assert.equal(sDiff.id, stylesRes.historyId);
+    assert.equal(sDiff.isCurrent, true);
+    assert.equal(sDiff.isReverted, false);
+    assert.equal(sDiff.nodes.length, 1);
+    assert.equal(sDiff.nodes[0].id, freshId);
+    assert.equal(sDiff.nodes[0].status, "updated");
+    assert.deepEqual(Object.keys(sDiff.nodes[0].diff.styles).sort(), ["color", "letterSpacing"]);
+    assert.deepEqual(sDiff.nodes[0].diff.styles.letterSpacing, { before: null, after: "-0.04em" });
+    assert.deepEqual(sDiff.nodes[0].diff.styles.color, { before: null, after: "#222222" });
+
+    // Removing a style (set to null) shows before/after = null in the diff.
+    const removeRes = await ok(B, "update_styles", { updates: [{ nodeIds: [freshId], styles: { letterSpacing: null } }] });
+    const rDiff = await ok(B, "get_last_step", { historyId: removeRes.historyId });
+    assert.deepEqual(rDiff.nodes[0].diff.styles, { letterSpacing: { before: "-0.04em", after: null } });
+
+    // write_html → created entries carry the full layer; meta.pages unchanged for an in-page write.
+    const htmlRes = await ok(B, "write_html", { parentId: section, html: `<div data-name="NewCard">Hello</div>` });
+    const newCard = htmlRes.created[0].id;
+    const hDiff = await ok(B, "get_last_step", { historyId: htmlRes.historyId });
+    assert.equal(hDiff.tool, "write_html");
+    assert.equal(hDiff.nodes.length, 1);
+    assert.equal(hDiff.nodes[0].status, "created");
+    assert.equal(hDiff.nodes[0].name, "NewCard");
+    assert.equal(hDiff.nodes[0].after.text, "Hello");
+    assert.equal(hDiff.nodes[0].after.parentId, section);
+    assert.equal(hDiff.meta, undefined, "write_html under an existing page does not touch pages");
+
+    // rename_nodes → diff captures the name change without echoing unrelated fields.
+    const renameRes = await ok(B, "rename_nodes", { updates: [{ nodeId: newCard, name: "RenamedCard" }] });
+    const nDiff = await ok(B, "get_last_step", { historyId: renameRes.historyId });
+    assert.equal(nDiff.nodes[0].diff, { name: { before: "NewCard", after: "RenamedCard" } });
+
+    // update_root_css → meta.rootCss flagged as changed; pages untouched.
+    const cssRes = await ok(B, "update_root_css", { vars: { "--color-test": "#abcdef" } });
+    const cDiff = await ok(B, "get_last_step", { historyId: cssRes.historyId });
+    assert.equal(cDiff.tool, "update_root_css");
+    assert.deepEqual(cDiff.meta, { rootCss: { changed: true, hint: "get_root_css() for the new state" } });
+    assert.equal(cDiff.nodes.length, 0, "no per-layer diff for a root-CSS-only change");
+
+    // create_page → meta.pages echoes the before/after list.
+    const pageRes = await ok(B, "create_page", { name: "Step 2" });
+    const pDiff = await ok(B, "get_last_step", { historyId: pageRes.historyId });
+    assert.equal(pDiff.tool, "create_page");
+    assert.ok(pDiff.meta.pages, "create_page records a pages meta diff");
+    assert.equal(pDiff.meta.pages.after.length, pDiff.meta.pages.before.length + 1);
+
+    // After undo, the just-undone step is no longer at the cursor but its diff is still readable.
+    await ok(B, "undo"); // undoes create_page
+    const afterUndo = await ok(B, "get_last_step", { historyId: pageRes.historyId });
+    assert.equal(afterUndo.isCurrent, false, "the undone step is no longer at the cursor");
+    assert.equal(afterUndo.isReverted, true, "the undone step shows isReverted");
+
+    // delete_nodes → status: "deleted" carries the full before-layer; no after field.
+    const delRes = await ok(B, "delete_nodes", { nodeIds: [newCard] });
+    const dDiff = await ok(B, "get_last_step", { historyId: delRes.historyId });
+    const deletedEntry = dDiff.nodes.find((n) => n.id === newCard);
+    assert.ok(deletedEntry, "deleted node appears in the diff");
+    assert.equal(deletedEntry.status, "deleted");
+    assert.equal(deletedEntry.before.id, newCard);
+    assert.equal(deletedEntry.after, undefined);
+
+    // Non-history operations report historyId: null (no undo step was added).
+    const selRes = await ok(B, "set_selection", { nodeIds: [title] });
+    assert.equal(selRes.historyId, null, "set_selection doesn't add a history step");
+
+    // Clean up the fresh node we created so the rest of the suite sees the same state.
+    await ok(B, "delete_nodes", { nodeIds: [freshId] });
   });
 
   await t.test("structure tools: create_node, duplicate_nodes, move_nodes, delete_nodes", async () => {

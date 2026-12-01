@@ -11,7 +11,7 @@ Most design tools store vectors that your coding agent has to guess how to rebui
 | | Canvas design tools | weft |
 | --- | --- | --- |
 | File format | Proprietary vectors and frames | Real HTML elements styled by one root CSS |
-| Agent access | Screenshots, plugins or read-only exports | 65 MCP tools to write, inspect, audit and export |
+| Agent access | Screenshots, plugins or read-only exports | 66 MCP tools to write, inspect, audit and export |
 | Handoff | Redlines, then someone rebuilds it in code | React JSX, HTML, or a ZIP with `tokens.css` and `icons.svg` |
 | Design tokens | Styles kept in sync by hand | CSS variables, exported as W3C `tokens.json` |
 | History | Cloud version history | Checkpoints as git commits, pushable to any remote |
@@ -85,14 +85,14 @@ If your client only supports stdio, start the server first, then use the relay:
 }
 ```
 
-## MCP tools (65)
+## MCP tools (66)
 
 | Category | Tools |
 | --- | --- |
 | Projects & pages | `list_projects`, `create_project`, `open_project`, `rename_project`, `duplicate_project`, `delete_project`, `create_page`, `switch_page`, `update_page`, `delete_page` |
 | Authoring | `create_artboard`, `write_html`, `create_node`, `update_styles`, `update_node`, `update_nodes_matching`, `set_text_content`, `rename_nodes`, `duplicate_nodes`, `move_nodes`, `delete_nodes` |
 | Inspection & selection | `get_guide`, `get_basic_info`, `get_selection`, `set_selection`, `get_tree_summary`, `get_children`, `get_node_info`, `find_nodes`, `get_computed_styles` |
-| Review | `get_screenshot` (one or many widths, optional diagnostics), `audit_artboard` (broken images, overflow, fonts, tap targets, contrast) |
+| Review | `get_screenshot` (one or many widths, optional diagnostics), `audit_artboard` (broken images, overflow, fonts, tap targets, contrast), `get_last_step` (per-node field diff for any past history step) |
 | Components | `list_components`, `create_component`, `instantiate_component`, `update_component`, `delete_component` |
 | Root CSS & design tokens | `get_root_css`, `update_root_css`, `import_root_css`, `export_design_tokens`, `import_design_tokens` |
 | Icons | `register_icons`, `list_icons`, `delete_icon` |
@@ -110,7 +110,7 @@ than ignored.
 | File | Role |
 | --- | --- |
 | [`server/index.ts`](server/index.ts) | Express 5 server: REST API, SSE (`/events`), JSON persistence, history/checkpoints/comments/activity, export, and `/mcp` |
-| [`server/mcp-tools.ts`](server/mcp-tools.ts) | Zod schemas and handlers for all 65 MCP tools |
+| [`server/mcp-tools.ts`](server/mcp-tools.ts) | Zod schemas and handlers for all 66 MCP tools |
 | [`server/mcp-stdio.ts`](server/mcp-stdio.ts) | stdio ↔ HTTP relay for stdio-only clients |
 | [`server/model.ts`](server/model.ts) | Project/node/comment normalization, CSS and attribute validation |
 | [`server/html-import.ts`](server/html-import.ts) | `parse5`-based HTML → node converter used by `write_html` |

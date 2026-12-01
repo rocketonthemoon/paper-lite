@@ -6,14 +6,6 @@ Use `audit_artboard` and the screenshot diagnostics to find most of these in the
 
 ---
 
-## PR #5 — `get_last_step` (new tool)
-
-### No "what changed?" tool after edits
-- **What happens:** after `update_styles`, an agent often wants a confirmation of what just changed. `undo`/`redo` is the only signal. For long batched calls, easy to miss an unintended target node.
-- **Fix:** a lightweight `get_last_step({ historyId })` returning `{ summary, layerCount, before/after diff per nodeId }`. The `historyId` is already in `update_styles` responses.
-
----
-
 ## `audit_artboard` report (existing — not blocking)
 
 ### Audit runs in the page main thread
@@ -36,6 +28,5 @@ Use `audit_artboard` and the screenshot diagnostics to find most of these in the
 |---|---|---|---|---|
 | 1 | Fix `get_tree_summary` crash | Bugs | removes fallback chain (1–3 calls) | S |
 | 2 | `get_screenshot` `nodeId OR viewport` error | Bugs | prevents silent wrong results | XS |
-| 3 | `get_last_step({ historyId })` | #5 | confirms batched edits | M |
 
-S = small (one screen), XS = extra small (one line), M = medium (new tool or larger refactor).
+S = small (one screen), XS = extra small (one line).

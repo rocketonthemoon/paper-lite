@@ -1,9 +1,10 @@
-// weft MCP tool set (62 tools). Modelled on Paper's MCP so agents can drive the canvas end to end:
+// weft MCP tool set (66 tools). Modelled on Paper's MCP so agents can drive the canvas end to end:
 // read (info / tree / nodes / comments / computed styles / screenshots / code) → write (HTML, styles, text, structure)
 // → review (screenshot) → reply_to_comment / finish_working_on_nodes. Every write is one undoable step and shows live in the UI.
 import * as z from "zod";
-import type { Doc } from "./types.ts";
+import type { Doc, Layer } from "./types.ts";
 import { didYouMean } from "./model.ts";
+import { findHistoryIndex, getHistoryState } from "./history.ts";
 
 export const SERVER_INSTRUCTIONS = `weft is a live HTML/CSS design canvas. Layers are real DOM nodes styled by the project's shared root CSS (variables + classes) plus camelCase inline overrides.
 Start every session with get_guide (once) and get_basic_info (open project, pages, artboards, fonts, openComments). Use get_selection to see what the user is focused on, and get_comments to check reviewer notes.
@@ -74,7 +75,7 @@ takes. Aim for 2–4 calls per screen, not 10–15:
    - write_html({ parentId, html }) to add content: a complete section or whole screen per call (see above).
    - write_html({ targetNodeId, mode: "replace", html }) to rebuild a layer in place.
 5. Edit: update_styles, set_text_content, rename_nodes, move_nodes, duplicate_nodes, delete_nodes: one call each with every change in its list.
-6. Review & collaborate: get_screenshot({ nodeIds }) or audit_artboard({ nodeIds }) once a section or screen is done (broken images, overflows, missing fonts, tap targets, contrast, **sibling overlap, z-index stacking**); get_node_info({ nodeIds: [id] }) for one layer (includes box when measurable); get_computed_styles for exact values across many layers; pass viewport: {x, y, width, height} to get_screenshot for a region-only capture; reply_to_comment / resolve_comment on user notes.
+6. Review & collaborate: get_screenshot({ nodeIds }) or audit_artboard({ nodeIds }) once a section or screen is done (broken images, overflows, missing fonts, tap targets, contrast, **sibling overlap, z-index stacking**); get_node_info({ nodeIds: [id] }) for one layer (includes box when measurable); get_computed_styles for exact values across many layers; pass viewport: {x, y, width, height} to get_screenshot for a region-only capture; **get_last_step({ historyId }) to confirm exactly which fields a batched edit touched (every write tool's response includes the historyId)**; reply_to_comment / resolve_comment on user notes.
 7. Finish: finish_working_on_nodes. Use set_selection to point the user at the result.
 8. Code: get_jsx({ nodeId, format: "jsx" | "html" }).
 
@@ -113,6 +114,58 @@ const text = (value: unknown) => ({ content: [{ type: "text", text: typeof value
 // Long id lists in write results: the first few are enough to act on; the count says how many there were.
 const MAX_LISTED = 50;
 const capList = (list: unknown[], key: string) => (list.length > MAX_LISTED ? { [key]: list.slice(0, MAX_LISTED), [`${key}Total`]: list.length } : { [key]: list });
+// Every write tool's response includes the just-committed history entry's id so the agent can call
+// get_last_step({ historyId }) to see exactly which fields changed. null means no entry was added (a no-op,
+// or a write that doesn't go through mutate/batch — switch_page, set_selection, finish_working_on_nodes, etc.).
+const lastHistoryId = () => getHistoryState().timeline.at(-1)?.id ?? null;
+const writeResult = <T extends Record<string, unknown>>(result: T): T & { historyId: string | null } => ({ ...result, historyId: lastHistoryId() });
+
+// Per-field diff between the before/after versions of a layer in a history patch. For records like `styles`
+// and `attrs`, only the keys that changed are echoed (not the unchanged ones) — agents reading the diff see
+// exactly which declarations moved.
+const layerDiff = (before: Layer | null, after: Layer | null): {
+  status: "created" | "deleted" | "updated" | "unchanged";
+  diff?: Record<string, unknown>;
+  full?: Layer | null;
+} => {
+  if (before && !after) return { status: "deleted", full: before };
+  if (!before && after) return { status: "created", full: after };
+  const b = before as Layer;
+  const a = after as Layer;
+  const diff: Record<string, unknown> = {};
+  for (const f of ["name", "tag", "parentId", "text"] as const) {
+    if (b[f] !== a[f]) diff[f] = { before: b[f], after: a[f] };
+  }
+  if (JSON.stringify(b.classes || []) !== JSON.stringify(a.classes || [])) diff.classes = { before: b.classes || [], after: a.classes || [] };
+  for (const field of ["styles", "attrs"] as const) {
+    const sub: Record<string, { before: unknown, after: unknown }> = {};
+    const keys = new Set([...Object.keys(b[field] || {}), ...Object.keys(a[field] || {})]);
+    for (const k of keys) {
+      const beforeV = (b[field] || {})[k] ?? null;
+      const afterV = (a[field] || {})[k] ?? null;
+      if (beforeV !== afterV) sub[k] = { before: beforeV, after: afterV };
+    }
+    if (Object.keys(sub).length) diff[field] = sub;
+  }
+  // Children list membership / order (an update_styles keeps children; write_html's replace mode shifts them).
+  if (b.children.length !== a.children.length || b.children.some((x, i) => x !== a.children[i])) {
+    diff.children = { before: b.children, after: a.children };
+  }
+  return Object.keys(diff).length ? { status: "updated", diff } : { status: "unchanged" };
+};
+
+// Compact project-meta diff. rootCss / icons / components are heavy — just say "changed" and tell the agent
+// which call gives the new state. pages is small enough to echo in full.
+type MetaLike = { pages?: string[], rootCss?: unknown, icons?: unknown, components?: unknown } | undefined;
+const metaDiff = (before: MetaLike, after: MetaLike): Record<string, unknown> | undefined => {
+  if (!before && !after) return undefined;
+  const diff: Record<string, unknown> = {};
+  if (JSON.stringify(before?.pages) !== JSON.stringify(after?.pages)) diff.pages = { before: before?.pages, after: after?.pages };
+  if (JSON.stringify(before?.rootCss) !== JSON.stringify(after?.rootCss)) diff.rootCss = { changed: true, hint: "get_root_css() for the new state" };
+  if (JSON.stringify(before?.icons) !== JSON.stringify(after?.icons)) diff.icons = { changed: true, hint: "list_icons() for the new state" };
+  if (JSON.stringify(before?.components) !== JSON.stringify(after?.components)) diff.components = { changed: true, hint: "list_components() for the new state" };
+  return Object.keys(diff).length ? diff : undefined;
+};
 const READ = { readOnlyHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 // Unknown arguments are refused instead of silently dropped: a typo such as `style` for `styles` would otherwise
@@ -520,6 +573,57 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   }, async ({ nodeIds, width, checkContrast = false, checkTapTargets }) =>
     text(await ctx.auditArtboards({ nodeIds, width, checkContrast, checkTapTargets })));
 
+  server.registerTool("get_last_step", {
+    description: "Per-node field diff for one history step. Pass the historyId returned by any write tool's response (update_styles, write_html, set_text_content, …) to see exactly which layers this step touched and which fields changed on each — useful after batched edits when you want to confirm the targets without a fresh get_node_info on every id. Each node has status: \"created\" (the full layer is in after), \"deleted\" (the full layer is in before), or \"updated\" (a per-field diff of name / tag / parentId / text / classes / styles / attrs / children — styles and attrs show only the keys that moved). rootCss / icons / components are flagged as { changed: true } with the call to read the new state; pages echoes the before/after lists. isCurrent is true when this step is at the history cursor (the next undo would touch it); isReverted is true when an undo took it back. Throws when the historyId is no longer in the open project's undo timeline (it scrolled off the 60-step window, or the project switched).",
+    inputSchema: {
+      historyId: z.string().describe("Id from the last write tool's response — the just-committed undo step"),
+    },
+    annotations: READ,
+  }, async ({ historyId }) => {
+    const { timeline, cursor } = getHistoryState();
+    const i = findHistoryIndex(historyId);
+    if (i === -1) throw new Error(`History step "${historyId}" not found in the open project's undo timeline`);
+    const e = timeline[i];
+    const beforeNodes = e.patch.before.nodes;
+    const afterNodes = e.patch.after.nodes;
+    const ids = new Set([...Object.keys(beforeNodes), ...Object.keys(afterNodes)]);
+    const nodes: Record<string, unknown>[] = [];
+    for (const id of ids) {
+      const before = beforeNodes[id] ?? null;
+      const after = afterNodes[id] ?? null;
+      const d = layerDiff(before, after);
+      if (d.status === "unchanged") continue;
+      // d.status can only be created/deleted/updated here, so the patch has exactly one of before/after populated
+      const ref = (before || after) as Layer;
+      const out: Record<string, unknown> = { id, name: ref.name, tag: ref.tag, status: d.status };
+      if (d.status === "created") out.after = d.full;
+      else if (d.status === "deleted") out.before = d.full;
+      else out.diff = d.diff;
+      nodes.push(out);
+    }
+    const meta = metaDiff(e.patch.before.meta as MetaLike, e.patch.after.meta as MetaLike);
+    // isCurrent: this step is the latest, so a plain undo would touch it. isReverted: this step's changes are
+    // not in effect right now — either the cursor moved past it (plain undo), or it was selectively reverted
+    // (revertedBy set) without the revert being redone.
+    const summary: Record<string, unknown> = {
+      id: e.id,
+      tool: e.tool,
+      target: e.target,
+      label: e.label,
+      source: e.source,
+      at: e.at,
+      layerCount: e.layerCount,
+      isCurrent: i === cursor,
+      isReverted: i > cursor || (Boolean(e.revertedBy) && !e.redoneBy),
+      ...(e.agentName ? { agentName: e.agentName } : {}),
+      ...(e.kind ? { kind: e.kind } : {}),
+      ...(e.revertOf?.length ? { revertOf: e.revertOf } : {}),
+      nodes,
+    };
+    if (meta) summary.meta = meta;
+    return text(summary);
+  });
+
   server.registerTool("get_jsx", {
     description: "Code for a layer/artboard (or the whole page when nodeId is omitted): jsx = React components (declared components from create_component become <Name title=\"…\" /> with a prop per text slot; className for shared classes, inline style objects for overrides, the root CSS they use in a header comment), html = <style> with the used root CSS and .layer-<id> overrides + markup. The project .zip export links every screen to the root tokens.css (fonts, variables) and components.css (classes, layer styles), with every icon in icons.svg.",
     inputSchema: { nodeId: z.string().optional(), format: z.enum(["jsx", "html"]).optional() },
@@ -551,7 +655,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       verbose: z.boolean().optional().describe("Include the full definedClasses list in the response (off by default; can be 200+ names)"),
     },
     annotations: WRITE,
-  }, async ({ css, vars, classes, replace, pruneUnused, verbose }) => text(await ctx.rootCss.update({ css, vars, classes, replace, pruneUnused, verbose })));
+  }, async ({ css, vars, classes, replace, pruneUnused, verbose }) => text(writeResult(await ctx.rootCss.update({ css, vars, classes, replace, pruneUnused, verbose }))));
 
   server.registerTool("import_root_css", {
     description: "Import root CSS variables, shared classes, states and @media rules from another project into the open project (one undo step). Optionally pass varsOnly: true or classes: [...] to scope the import. Pass verbose: true to also include the full definedClasses list in the response.",
@@ -564,7 +668,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     },
     annotations: WRITE,
   }, async ({ sourceProjectId, mode = "merge", varsOnly = false, classes, verbose }) =>
-    text(await ctx.rootCss.import({ sourceProjectId, mode, varsOnly, classes, verbose })));
+    text(writeResult(await ctx.rootCss.import({ sourceProjectId, mode, varsOnly, classes, verbose }))));
 
   server.registerTool("export_design_tokens", {
     description: "Export the open project's :root CSS variables as a W3C Design Tokens (DTCG) JSON object ($value, $type, {group.token} references). Also included as tokens.json in the project .zip export.",
@@ -580,7 +684,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       verbose: z.boolean().optional().describe("Include the full definedClasses list in the response (off by default)"),
     },
     annotations: WRITE,
-  }, async ({ tokens, mode = "merge", verbose }) => text(await ctx.tokens.import({ tokens, mode, verbose })));
+  }, async ({ tokens, mode = "merge", verbose }) => text(writeResult(await ctx.tokens.import({ tokens, mode, verbose }))));
 
   // ---------------------------------------------------------------- write
   server.registerTool("write_html", {
@@ -597,7 +701,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   }, async ({ html, parentId, targetNodeId, mode = "insert-children", index, lint = true }) => {
     const res = ctx.writeHtml({ html, parentId, targetNodeId, mode, index, lint });
     ctx.touch(res.created.map((c: { id: string }) => c.id), "write_html", res.created[0]?.name || "");
-    return text({ ...res, ...capList(res.created, "created") });
+    return text(writeResult({ ...res, ...capList(res.created, "created") }));
   });
 
   server.registerTool("create_artboard", {
@@ -616,7 +720,8 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   }, async ({ name = "Frame", width = 390, height = 844, x, y, styles = {}, pageId, linkedTo, previewWidths }) => {
     const node = ctx.createArtboard({ name, width, height, x, y, styles, pageId, linkedTo, previewWidths });
     ctx.touch([node.id], "create_artboard", node.name);
-    return text(summary(node.id));
+    const sum = summary(node.id);
+    return text(sum ? writeResult(sum) : { error: "Node not found", id: node.id });
   });
 
   server.registerTool("create_node", {
@@ -631,7 +736,8 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     const n = ctx.createNode(args, "mcp");
     ctx.touch([n.id], "create_node", n.name);
     const hints = args.styles ? ctx.rootCss.hints([n.id], { props: Object.keys(args.styles) }) : [];
-    return text(hints.length ? { ...summary(n.id), hints } : summary(n.id));
+    const sum = summary(n.id);
+    return text(sum ? writeResult(hints.length ? { ...sum, hints } : sum) : { error: "Node not found", id: n.id });
   });
 
   server.registerTool("update_styles", {
@@ -652,7 +758,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     });
     ctx.touch(touched, "update_styles", keys);
     const hints = ctx.rootCss.hints(touched, { lint, props: updates.flatMap((u) => Object.keys(u.styles || {})) });
-    return text(hints.length ? { updated: touched.length, hints } : { updated: touched.length });
+    return text(writeResult(hints.length ? { updated: touched.length, hints } : { updated: touched.length }));
   });
 
   const nodePatchFields = {
@@ -688,13 +794,14 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       });
       ctx.touch(targetIds, "update_node", targetName);
       const hints = updates.some((u) => u.styles) ? ctx.rootCss.hints(targetIds, { props: updates.flatMap((u) => Object.keys(u.styles || {})) }) : [];
-      return text(hints.length ? { updated: updated.length, nodes: updated.map((n) => summary(n.id)), hints } : { updated: updated.length, nodes: updated.map((n) => summary(n.id)) });
+      return text(writeResult(hints.length ? { updated: updated.length, nodes: updated.map((n) => summary(n.id)), hints } : { updated: updated.length, nodes: updated.map((n) => summary(n.id)) }));
     }
     if (!nodeId) throw new Error("Provide nodeId or updates");
     if (!Object.values(patch).some((v) => v !== undefined)) throw new Error("Nothing to update: pass name, tag, text, classes, addClasses, removeClasses, styles, attrs or detachComponent");
     const n = ctx.updateNode(nodeId, patch, "mcp", { tool: "update_node", target: patch.name || S().nodes[nodeId]?.name, nodeIds: [nodeId] });
     ctx.touch([nodeId], "update_node", patch.styles ? Object.keys(patch.styles).slice(0, 2).join(", ") : n.name);
-    return text(summary(nodeId));
+    const sum = summary(nodeId);
+    return text(sum ? writeResult(sum) : { error: "Node not found", id: nodeId });
   });
 
   server.registerTool("update_nodes_matching", {
@@ -718,7 +825,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     if (res.nodeIds.length) ctx.touch(res.nodeIds, "update_nodes_matching", `${res.updated} layers`);
     const hints = args.styles && res.nodeIds.length ? ctx.rootCss.hints(res.nodeIds, { props: Object.keys(args.styles) }) : [];
     const out = { ...res, ...capList(res.nodeIds, "nodeIds") };
-    return text(hints.length ? { ...out, hints } : out);
+    return text(writeResult(hints.length ? { ...out, hints } : out));
   });
 
   server.registerTool("set_text_content", {
@@ -734,7 +841,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       nodeIds: targetIds,
     });
     ctx.touch(targetIds, "set_text_content", targetName);
-    return text({ updated: updates.length });
+    return text(writeResult({ updated: updates.length }));
   });
 
   server.registerTool("rename_nodes", {
@@ -749,7 +856,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       target: targetName,
       nodeIds: targetIds,
     });
-    return text({ renamed: updates.length });
+    return text(writeResult({ renamed: updates.length }));
   });
 
   server.registerTool("duplicate_nodes", {
@@ -763,7 +870,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       target: targetName,
     });
     ctx.touch(created, "duplicate_nodes", targetName);
-    return text(created.map(summary));
+    return text(writeResult(created.map(summary)));
   });
 
   server.registerTool("delete_nodes", {
@@ -780,7 +887,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       tool: "delete_nodes",
       target: targetName,
     });
-    return text({ deleted: deleted.length });
+    return text(writeResult({ deleted: deleted.length }));
   });
 
   server.registerTool("move_nodes", {
@@ -796,7 +903,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       nodeIds,
     });
     ctx.touch(nodeIds, "move_nodes", targetName);
-    return text({ moved: nodeIds.length, parentId });
+    return text(writeResult({ moved: nodeIds.length, parentId }));
   });
 
   // ---------------------------------------------------------------- agent ↔ user & comments
@@ -804,7 +911,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     description: "Tell the user you are done: clears your 'agent working' outlines and live cursor on the canvas (all, or just nodeIds). Call when you finish creating or editing.",
     inputSchema: { nodeIds: z.array(z.string()).optional() },
     annotations: WRITE,
-  }, async ({ nodeIds }) => { ctx.finishWorking(nodeIds); return text({ ok: true }); });
+  }, async ({ nodeIds }) => { ctx.finishWorking(nodeIds); return text({ ok: true, historyId: null }); });
 
   server.registerTool("set_selection", {
     description: "Select layers in the user's open weft UI and (by default) zoom to them, e.g. to show what you made.",
@@ -813,7 +920,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   }, async ({ nodeIds, zoom = true }) => {
     nodeIds.forEach((id) => ctx.getNode(id));
     ctx.focusNodes(nodeIds, zoom);
-    return text({ selected: nodeIds });
+    return text({ selected: nodeIds, historyId: null });
   });
 
   server.registerTool("get_comments", {
@@ -831,26 +938,26 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     description: "Reply to a comment thread. By default links your most recent canvas edit step so the reviewer can inspect or undo it directly. A thread the user resolved stays resolved unless you pass reopen: true.",
     inputSchema: { id: z.string(), text: z.string().min(1), linkStep: z.boolean().optional(), reopen: z.boolean().optional().describe("Reopen a resolved thread (default false)") },
     annotations: WRITE,
-  }, async ({ id, text: msg, linkStep = true, reopen = false }) => text(ctx.comments.reply(id, msg, linkStep, reopen)));
+  }, async ({ id, text: msg, linkStep = true, reopen = false }) => text({ ...ctx.comments.reply(id, msg, linkStep, reopen), historyId: null }));
 
   server.registerTool("resolve_comment", {
     description: "Mark a comment thread as resolved.",
     inputSchema: { id: z.string() },
     annotations: WRITE,
-  }, async ({ id }) => text(ctx.comments.resolve(id)));
+  }, async ({ id }) => text({ ...ctx.comments.resolve(id), historyId: null }));
 
   server.registerTool("set_session_title", {
     description: "Set a short summary title for your current agent activity session on the dashboard (e.g. \"Rebuilt pricing cards\").",
     inputSchema: { text: z.string().min(1) },
     annotations: WRITE,
-  }, async ({ text: title }) => text(ctx.session.setTitle(title)));
+  }, async ({ text: title }) => text({ ...ctx.session.setTitle(title), historyId: null }));
 
   // ---------------------------------------------------------------- checkpoints & history
   server.registerTool("save_checkpoint", {
     description: "Save a named restore point of the open project that persists across restarts.",
     inputSchema: { name: z.string().min(1) },
     annotations: WRITE,
-  }, async ({ name }) => text(ctx.checkpoints.save(name)));
+  }, async ({ name }) => text({ ...ctx.checkpoints.save(name), historyId: null }));
 
   server.registerTool("list_checkpoints", {
     description: "List saved checkpoints (manual and auto) for the open project. limit (default 10) caps how many come back; since (ISO timestamp) keeps only checkpoints newer than the cutoff; kind: \"auto\" | \"manual\" filters out the agent-run noise.",
@@ -866,7 +973,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     description: "Restore the open project's pages, layers and root CSS to a saved checkpoint as one undoable step. This rolls back everyone's work since the checkpoint, so it is refused while the user or another agent has edited since, unless force is true. To take back only your own changes, use undo.",
     inputSchema: { id: z.string(), force: z.boolean().optional().describe("Restore even though it discards the user's or other agents' later edits; only when the user asked for that") },
     annotations: { ...WRITE, destructiveHint: true },
-  }, async ({ id, force = false }) => text(await ctx.checkpoints.restore(id, { force })));
+  }, async ({ id, force = false }) => text(writeResult(await ctx.checkpoints.restore(id, { force }))));
 
   // ---------------------------------------------------------------- git remote (connected by the user in the UI)
   server.registerTool("git_status", {
@@ -879,13 +986,13 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     description: "Push the open project's checkpoints to its connected git remote. Save a checkpoint first to include the current design. Fails if the remote has newer checkpoints: git_pull, then push again.",
     inputSchema: {},
     annotations: { ...WRITE, openWorldHint: true },
-  }, async () => text(await ctx.git.push()));
+  }, async () => text({ ...(await ctx.git.push()), historyId: null }));
 
   server.registerTool("git_pull", {
     description: "Fetch checkpoints from the open project's git remote into the checkpoint list. Does not change the design; use restore_checkpoint to apply one.",
     inputSchema: {},
     annotations: { ...WRITE, openWorldHint: true },
-  }, async () => text(await ctx.git.pull()));
+  }, async () => text({ ...(await ctx.git.pull()), historyId: null }));
 
   // ---------------------------------------------------------------- projects
   server.registerTool("list_projects", {
@@ -896,48 +1003,48 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   server.registerTool("create_project", {
     description: "Create a new empty project (one empty page). Opens it by default, which also switches the user's UI to it.",
     inputSchema: { name: z.string().min(1), open: z.boolean().optional() }, annotations: WRITE,
-  }, async ({ name, open = true }) => text(await ctx.projects.create(name, { open, source: "mcp" })));
+  }, async ({ name, open = true }) => text({ ...(await ctx.projects.create(name, { open, source: "mcp" })), historyId: null }));
 
   server.registerTool("open_project", {
     description: "Open a project. The user's UI follows. Undo history is per open session.",
     inputSchema: { projectId: z.string() }, annotations: WRITE,
-  }, async ({ projectId }) => { const s = await ctx.projects.open(projectId, "mcp"); return text({ id: s.id, name: s.name, pages: s.pages.length }); });
+  }, async ({ projectId }) => { const s = await ctx.projects.open(projectId, "mcp"); return text({ id: s.id, name: s.name, pages: s.pages.length, historyId: null }); });
 
   server.registerTool("rename_project", {
     description: "Rename a project.",
     inputSchema: { projectId: z.string(), name: z.string().min(1) }, annotations: WRITE,
-  }, async ({ projectId, name }) => text(await ctx.projects.rename(projectId, name, "mcp")));
+  }, async ({ projectId, name }) => text({ ...(await ctx.projects.rename(projectId, name, "mcp")), historyId: null }));
 
   server.registerTool("duplicate_project", {
     description: "Copy a project (all pages and layers) into a new project. Does not open it.",
     inputSchema: { projectId: z.string(), name: z.string().optional() }, annotations: WRITE,
-  }, async ({ projectId, name }) => text(await ctx.projects.duplicate(projectId, name)));
+  }, async ({ projectId, name }) => text({ ...(await ctx.projects.duplicate(projectId, name)), historyId: null }));
 
   server.registerTool("delete_project", {
     description: "Permanently delete a project file (cannot be undone). If it is the only project, a fresh Untitled placeholder is created and opened so the editor stays usable.",
     inputSchema: { projectId: z.string() }, annotations: { ...WRITE, destructiveHint: true },
-  }, async ({ projectId }) => text(await ctx.projects.remove(projectId, "mcp")));
+  }, async ({ projectId }) => text({ ...(await ctx.projects.remove(projectId, "mcp")), historyId: null }));
 
   // ---------------------------------------------------------------- pages
   server.registerTool("create_page", {
     description: "Add a page to the open project and switch to it.",
     inputSchema: { name: z.string().optional() }, annotations: WRITE,
-  }, async ({ name }) => { const p = ctx.pages.create(name, "mcp"); return text({ id: p.id, name: p.name }); });
+  }, async ({ name }) => { const p = ctx.pages.create(name, "mcp"); return text(writeResult({ id: p.id, name: p.name })); });
 
   server.registerTool("switch_page", {
     description: "Make a page current (the user's UI follows). New artboards and default reads use the current page.",
     inputSchema: { pageId: z.string() }, annotations: WRITE,
-  }, async ({ pageId }) => { const p = ctx.pages.open(pageId, "mcp"); return text({ id: p.id, name: p.name }); });
+  }, async ({ pageId }) => { const p = ctx.pages.open(pageId, "mcp"); return text({ id: p.id, name: p.name, historyId: null }); });
 
   server.registerTool("update_page", {
     description: "Rename a page and/or move it to a new position in the page list.",
     inputSchema: { pageId: z.string(), name: z.string().optional(), index: z.number().int().optional() }, annotations: WRITE,
-  }, async ({ pageId, name, index }) => { const p = ctx.pages.update(pageId, { name, index }, "mcp"); return text({ id: p.id, name: p.name }); });
+  }, async ({ pageId, name, index }) => { const p = ctx.pages.update(pageId, { name, index }, "mcp"); return text(writeResult({ id: p.id, name: p.name })); });
 
   server.registerTool("delete_page", {
     description: "Delete a page and everything on it (undoable). A project keeps at least one page.",
     inputSchema: { pageId: z.string() }, annotations: { ...WRITE, destructiveHint: true },
-  }, async ({ pageId }) => text(ctx.pages.remove(pageId, "mcp")));
+  }, async ({ pageId }) => text(writeResult(ctx.pages.remove(pageId, "mcp"))));
 
   // ---------------------------------------------------------------- icons
   server.registerTool("register_icons", {
@@ -949,7 +1056,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       replace: z.boolean().optional().describe("Replace the entire project icon registry instead of merging"),
     },
     annotations: WRITE,
-  }, async ({ icons, name, svg, replace }) => text(ctx.icons.register({ icons, name, svg, replace })));
+  }, async ({ icons, name, svg, replace }) => text(writeResult(ctx.icons.register({ icons, name, svg, replace }))));
 
   server.registerTool("list_icons", {
     description: "List registered SVG icons in the open project (name, viewBox, shape count).",
@@ -961,7 +1068,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     description: "Remove a registered SVG icon from the project's icon registry (one undo step).",
     inputSchema: { name: z.string().min(1) },
     annotations: { ...WRITE, destructiveHint: true },
-  }, async ({ name }) => text(ctx.icons.remove(name)));
+  }, async ({ name }) => text(writeResult(ctx.icons.remove(name))));
 
   // ---------------------------------------------------------------- fonts
   server.registerTool("list_fonts", {
@@ -982,16 +1089,16 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     },
     annotations: { ...WRITE, openWorldHint: true },
   }, async ({ family, axes, filePath, fileName, dataBase64, weight, style }) => {
-    if (filePath) return text(await ctx.fonts.add({ filePath, family, weight, style }));
-    if (dataBase64) return text(await ctx.fonts.add({ fileName: fileName || "font", data: dataBase64, family, weight, style }));
-    if (family) return text(await ctx.fonts.add({ source: "google", family, axes }));
+    if (filePath) return text({ ...(await ctx.fonts.add({ filePath, family, weight, style })), historyId: null });
+    if (dataBase64) return text({ ...(await ctx.fonts.add({ fileName: fileName || "font", data: dataBase64, family, weight, style })), historyId: null });
+    if (family) return text({ ...(await ctx.fonts.add({ source: "google", family, axes })), historyId: null });
     throw new Error("Provide family (Google Fonts), filePath, or fileName + dataBase64");
   });
 
   server.registerTool("remove_font", {
     description: "Remove a font from the library (layers using it fall back to their fallback fonts).",
     inputSchema: { fontId: z.string() }, annotations: { ...WRITE, destructiveHint: true },
-  }, async ({ fontId }) => text(await ctx.fonts.remove(fontId)));
+  }, async ({ fontId }) => text({ ...(await ctx.fonts.remove(fontId)), historyId: null }));
 
   // ---------------------------------------------------------------- assets (uploaded images and files)
   server.registerTool("list_assets", {
@@ -1013,13 +1120,13 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     annotations: { ...WRITE, openWorldHint: true },
   }, async ({ filePath, fileName, dataBase64, mime, kind }) => {
     const a = await ctx.assets.add({ filePath, fileName, dataBase64, mime, kind });
-    return text({ ...a, url: ctx.assets.publicUrl(a.file) });
+    return text({ ...a, url: ctx.assets.publicUrl(a.file), historyId: null });
   });
 
   server.registerTool("remove_asset", {
     description: "Remove an uploaded asset from the library (layers using it fall back to a broken image).",
     inputSchema: { assetId: z.string() }, annotations: { ...WRITE, destructiveHint: true },
-  }, async ({ assetId }) => text(await ctx.assets.remove(assetId)));
+  }, async ({ assetId }) => text({ ...(await ctx.assets.remove(assetId)), historyId: null }));
 
   // ---------------------------------------------------------------- components (linked symbols)
   server.registerTool("list_components", {
@@ -1041,7 +1148,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   }, async (args) => {
     const res = ctx.components.create(args, "mcp");
     if (args.nodeId) ctx.touch([args.nodeId], "create_component", res.id);
-    return text(res);
+    return text(writeResult(res));
   });
 
   server.registerTool("instantiate_component", {
@@ -1067,7 +1174,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   }, async (args) => {
     const res = ctx.components.instantiate(args, "mcp");
     ctx.touch([res.id], "instantiate_component", res.component);
-    return text(res);
+    return text(writeResult(res));
   });
 
   server.registerTool("update_component", {
@@ -1110,7 +1217,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       verbose: z.boolean().optional().describe("Include the full slots list in the response (off by default; can be 100+ entries)"),
     },
     annotations: WRITE,
-  }, async (args) => text(ctx.components.update(args, "mcp")));
+  }, async (args) => text(writeResult(ctx.components.update(args, "mcp"))));
 
   server.registerTool("delete_component", {
     description: "Delete a component definition (by default detaches existing instances so their layers remain on the canvas).",
@@ -1119,16 +1226,16 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       detach: z.boolean().optional(),
     },
     annotations: { ...WRITE, destructiveHint: true },
-  }, async (args) => text(ctx.components.remove(args, "mcp")));
+  }, async (args) => text(writeResult(ctx.components.remove(args, "mcp"))));
 
   const includeUserEdits = z.boolean().optional().describe("Also undo/redo a step the user made in the UI. Default false: such a step is refused, so the user's work is never discarded by accident");
   const includeOtherAgentsEdits = z.boolean().optional().describe("Also undo/redo a step another agent made. Default false: such a step is refused, so two agents working at once can't undo each other");
   server.registerTool("undo", {
     description: "Undo your own most recent edit (one tool call is one step), even when the user or another agent edited after it: only your step's changes are taken back, and anything someone else changed since is kept and listed under kept. Never touches anyone else's work unless includeUserEdits / includeOtherAgentsEdits is set and their step is the latest.",
     inputSchema: { includeUserEdits, includeOtherAgentsEdits }, annotations: WRITE,
-  }, async (args) => text(ctx.agentStep("undo", args)));
+  }, async (args) => text(writeResult(ctx.agentStep("undo", args))));
   server.registerTool("redo", {
     description: "Redo your own most recently undone edit, keeping whatever others changed since (listed under kept).",
     inputSchema: { includeUserEdits, includeOtherAgentsEdits }, annotations: WRITE,
-  }, async (args) => text(ctx.agentStep("redo", args)));
+  }, async (args) => text(writeResult(ctx.agentStep("redo", args))));
 }
