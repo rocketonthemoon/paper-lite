@@ -380,8 +380,8 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       width: z.number().int().min(200).max(4096).optional().describe("Viewport/artboard width override in px"),
       widths: z.array(z.number().int().min(200).max(4096)).min(1).max(6).optional().describe("Capture each target across multiple widths, e.g. [390, 834, 1440]"),
       viewport: z.object({
-        x: z.number(),
-        y: z.number(),
+        x: z.number().finite(),
+        y: z.number().finite(),
         width: z.number().positive().max(4096),
         height: z.number().positive().max(4096),
       }).optional().describe("Artboard-relative rectangle to capture instead of the full target. width/height in px; output PNG is clipped to this rectangle so a small region yields a small payload. Coordinates may extend beyond the artboard bounds but the captured region is still clipped to the rendered DOM."),
