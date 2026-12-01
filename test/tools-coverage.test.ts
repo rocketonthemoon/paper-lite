@@ -324,14 +324,25 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal((await ok(B, "get_tree_summary", { nodeId: board, depth: 0 })).split("\n").length, 1);
 
     const found = await ok(B, "find_nodes", { query: "body copy" });
-    assert.equal(found.length, 1);
-    assert.equal(found[0].id, para);
-    assert.equal(found[0].artboard, "Desktop");
-    assert.equal((await ok(B, "find_nodes", { tag: "button" }))[0].id, button);
-    assert.equal((await ok(B, "find_nodes", { query: title })).length, 1, "exact id matches");
+    assert.equal(found.nodes.length, 1);
+    assert.equal(found.nodes[0].id, para);
+    assert.equal(found.nodes[0].artboard, "Desktop");
+    assert.equal((await ok(B, "find_nodes", { tag: "button" })).nodes[0].id, button);
+    assert.equal((await ok(B, "find_nodes", { query: title })).nodes.length, 1, "exact id matches");
     const capped = await ok(B, "find_nodes", { tag: "div", limit: 1 });
     assert.equal(capped.nodes.length, 1);
     assert.equal(capped.more, true, "a cut-off result says so");
+    const fullList = await ok(B, "find_nodes", { tag: "div" });
+    assert.equal(fullList.more, false, "non-capped results still carry more: false");
+
+    // Class filter — the Hero section has class="ignored" from the write_html setup; nothing else on this
+    // board has classes, so the filter should return exactly one match.
+    const classHit = await ok(B, "find_nodes", { class: "ignored" });
+    assert.equal(classHit.nodes.length, 1);
+    assert.equal(classHit.nodes[0].id, section, "class filter returns the Hero section");
+    const classMiss = await ok(B, "find_nodes", { class: "no-such-class" });
+    assert.deepEqual(classMiss.nodes, []);
+    assert.equal(classMiss.more, false);
 
     assert.deepEqual((await ok(B, "get_selection")).nodes, []);
     const sel = await fetch(`${B}/api/selection`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: [title, "ghost"] }) });
@@ -1083,6 +1094,10 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.match(captions[1].text, new RegExp(section));
     await fails(B, "get_screenshot", { nodeId: "ghost" }, /not found/);
     await fails(B, "get_screenshot", { nodeIds: [board, "ghost"] }, /not found/);
+
+    // nodeId + viewport is ambiguous (viewport is artboard-relative, so nodeId is silently redundant) —
+    // reject the combination rather than dropping nodeId on the floor.
+    await fails(B, "get_screenshot", { nodeId: section, viewport: { x: 0, y: 0, width: 100, height: 100 } }, /pass either nodeId OR viewport/);
   });
 
   await t.test("diagnostics: audit_artboard and get_screenshot({ diagnostics: true })", { skip: !browser && "no Chrome/Chromium available" }, async () => {
@@ -1141,7 +1156,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     const ab = await ok(B, "create_artboard", { name: "On page two" });
     assert.equal((await ok(B, "get_node_info", { nodeId: ab.id })).pageId, page2.id);
-    assert.equal((await ok(B, "find_nodes", { query: "Title" })).some((n) => n.page === info0.page.name), true, "find_nodes searches all pages");
+    assert.equal((await ok(B, "find_nodes", { query: "Title" })).nodes.some((n) => n.page === info0.page.name), true, "find_nodes searches all pages");
 
     assert.deepEqual(await ok(B, "update_page", { pageId: page2.id, name: "Mobile flows", index: 0 }), { id: page2.id, name: "Mobile flows" });
     assert.equal((await ok(B, "get_basic_info")).pages[0].id, page2.id);
@@ -1382,7 +1397,7 @@ test("persistence: projects and edits survive a restart", { timeout: 60_000 }, a
   const info = await ok(B2, "get_basic_info");
   assert.equal(info.project.id, proj.id, "the last open project reopens");
   assert.equal(info.artboards[0].name, "Saved board");
-  assert.equal((await ok(B2, "find_nodes", { query: "Saved text" })).length, 1);
+  assert.equal((await ok(B2, "find_nodes", { query: "Saved text" })).nodes.length, 1);
   assert.ok((await ok(B2, "list_fonts")).some((f) => f.family === "Inter"));
   const reloaded = (await (await fetch(`${B2}/api/comments`)).json()).find((c) => c.id === thread.id);
   assert.equal(reloaded.status, "resolved");
@@ -1393,7 +1408,7 @@ test("persistence: projects and edits survive a restart", { timeout: 60_000 }, a
   assert.deepEqual(root.vars, { "--brand": "#0000ff" }, "root CSS survives a restart");
   assert.deepEqual(root.classes, { saved: { color: "var(--brand)" } });
   assert.deepEqual(root.rules, [{ selector: ".saved:hover", styles: { color: "#000" } }, { selector: ".saved", media: "(max-width: 600px)", styles: { color: "red" } }], "states and @media survive a restart");
-  const [shared] = await ok(B2, "find_nodes", { query: "Shared text" });
+  const [shared] = (await ok(B2, "find_nodes", { query: "Shared text" })).nodes;
   assert.deepEqual((await ok(B2, "get_node_info", { nodeId: shared.id })).classes, ["saved"]);
 });
 

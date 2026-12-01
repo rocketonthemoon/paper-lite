@@ -323,10 +323,10 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("find_nodes", {
-    description: "Search layers in the open project (all pages, in document order) by name or text (case-insensitive), optionally filtered by tag and artboard. Each result includes position + zIndex from styles (free, no renderer cost). For the rendered bounding box of any result, call get_computed_styles({ nodeIds: [\"<id>\"] }). Returns a list; when more than `limit` (default 30) match it returns { nodes, more: true } — narrow the query or raise limit. Pass an artboardId from a linked group and you'll get its siblings' layers too (they all share the same tree).",
-    inputSchema: { query: z.string().optional(), tag: z.string().optional(), artboardId: z.string().optional(), limit: z.number().int().min(1).max(200).optional() },
+    description: "Search layers in the open project (all pages, in document order) by name or text (case-insensitive), optionally filtered by tag, class, and artboard. Each result includes position + zIndex from styles (free, no renderer cost). For the rendered bounding box of any result, call get_computed_styles({ nodeIds: [\"<id>\"] }). Always returns { nodes, more } — `more: true` means results were capped at `limit` (default 30), narrow the query or raise limit. Pass an artboardId from a linked group and you'll get its siblings' layers too (they all share the same tree).",
+    inputSchema: { query: z.string().optional(), tag: z.string().optional(), class: z.string().optional().describe("Filter by shared class name (matches if the layer's class list contains this class; case-sensitive)"), artboardId: z.string().optional(), limit: z.number().int().min(1).max(200).optional() },
     annotations: READ,
-  }, async ({ query = "", tag, artboardId, limit = 30 }) => {
+  }, async ({ query = "", tag, class: cls, artboardId, limit = 30 }) => {
     const q = query.toLowerCase();
     const s = S();
     const out = [];
@@ -341,6 +341,9 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       const n = s.nodes[id];
       if (!n || ctx.isPage(n.id)) continue;
       if (tag && n.tag !== tag) continue;
+      // Class filter: a layer matches if its class list contains the requested class (case-sensitive, exact
+      // token match — passing "btn" matches ".btn" but not ".btn-large"). Empty class list skips early.
+      if (cls && !(n.classes || []).includes(cls)) continue;
       if (q && !n.name.toLowerCase().includes(q) && !n.text.toLowerCase().includes(q) && n.id !== query) continue;
       if (linkedAb) {
         const ab = ctx.artboardOf(n.id);
@@ -349,7 +352,8 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       if (out.length >= limit) { more = true; break; }
       out.push({ ...summary(n.id), artboard: s.nodes[ctx.artboardOf(n.id)]?.name, page: s.nodes[ctx.pageOf(n.id)]?.name });
     }
-    return text(more ? { nodes: out, more: true } : out);
+    // Always return the { nodes, more } shape so callers don't need a defensive Array.isArray branch.
+    return text({ nodes: out, more });
   });
 
   server.registerTool("get_computed_styles", {
@@ -391,6 +395,11 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     },
     annotations: READ,
   }, async ({ nodeId, nodeIds, scale = 1, width, widths, viewport, diagnostics = false, checkContrast = false, checkTapTargets }) => {
+    // viewport is artboard-relative, so it makes the per-target nodeId redundant (the renderer clips by
+    // artboard offset + viewport.x/y, ignoring nodeId). Reject the ambiguous combination rather than silently
+    // dropping nodeId — an agent that passes both by reflex was expecting a layer capture, not a region crop.
+    // nodeIds + viewport is still allowed: the same region is captured for every target in the batch.
+    if (viewport && nodeId) throw new Error("pass either nodeId OR viewport, not both — viewport is artboard-relative so the per-target nodeId is ignored");
     let targets;
     if (nodeIds?.length) {
       targets = [...new Set([...(nodeId ? [nodeId] : []), ...nodeIds])];
