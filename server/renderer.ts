@@ -258,15 +258,25 @@ export class Renderer {
   }
 
   /** Screenshot a node (rendered inside its artboard). Returns { png: Buffer, width, height, scale, diagnostics? }. */
-  screenshot({ artboardId, nodeId, width, height, scale = 1, maxSize = 1600, widthOverride = false, diagnostics = false, checkContrast = false, checkTapTargets }: { artboardId: string, nodeId?: string, width: number, height: number, scale?: number, maxSize?: number, widthOverride?: boolean | number, diagnostics?: boolean, checkContrast?: boolean, checkTapTargets?: boolean }) {
+  screenshot({ artboardId, nodeId, width, height, scale = 1, maxSize = 1600, widthOverride = false, diagnostics = false, checkContrast = false, checkTapTargets, viewport }: { artboardId: string, nodeId?: string, width: number, height: number, scale?: number, maxSize?: number, widthOverride?: boolean | number, diagnostics?: boolean, checkContrast?: boolean, checkTapTargets?: boolean, viewport?: { x: number, y: number, width: number, height: number } }) {
     return this.run(async () => {
       await this.load(artboardId, width, height, { widthOverride });
-      const rect = await this.evaluate(`(() => { const el = document.querySelector('[data-layer="${nodeId}"], .layer-${nodeId}'); if (!el) return null;
-        const r = el.getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }; })()`);
-      if (!rect || rect.w < 1 || rect.h < 1) throw new Error("Node has no visible box to capture");
-      const s = Math.min(scale, maxSize / Math.max(rect.w, rect.h));
+      // When a viewport rectangle is provided we use it directly as the screenshot clip — useful for inspecting a
+      // region without paying for the whole artboard PNG. Coordinates are artboard-relative (origin at the artboard
+      // top-left), so they translate to page coordinates by adding the artboard root's offset on the page.
+      let clip: { x: number, y: number, w: number, h: number };
+      if (viewport) {
+        const offset = await this.evaluate(`(() => { const r = document.querySelector('[data-layer="${artboardId}"], .layer-${artboardId}').getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY }; })()`);
+        clip = { x: offset.x + viewport.x, y: offset.y + viewport.y, w: viewport.width, h: viewport.height };
+      } else {
+        const rect = await this.evaluate(`(() => { const el = document.querySelector('[data-layer="${nodeId}"], .layer-${nodeId}'); if (!el) return null;
+          const r = el.getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }; })()`);
+        if (!rect || rect.w < 1 || rect.h < 1) throw new Error("Node has no visible box to capture");
+        clip = rect;
+      }
+      const s = Math.min(scale, maxSize / Math.max(clip.w, clip.h));
       const { data } = await this.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true,
-        clip: { x: rect.x, y: rect.y, width: rect.w, height: rect.h, scale: s } });
+        clip: { x: clip.x, y: clip.y, width: clip.w, height: clip.h, scale: s } });
       let diag = null;
       if (diagnostics) {
         const effectiveWidth = typeof widthOverride === "number" && Number.isFinite(widthOverride) && widthOverride > 0 ? Math.round(widthOverride) : width;
@@ -274,8 +284,8 @@ export class Renderer {
       }
       return {
         png: Buffer.from(data, "base64"),
-        width: Math.round(rect.w * s),
-        height: Math.round(rect.h * s),
+        width: Math.round(clip.w * s),
+        height: Math.round(clip.h * s),
         scale: Number(s.toFixed(3)),
         ...(diag ? { diagnostics: diag } : {}),
       };

@@ -73,7 +73,7 @@ takes. Aim for 2–4 calls per screen, not 10–15:
    - write_html({ parentId, html }) to add content: a complete section or whole screen per call (see above).
    - write_html({ targetNodeId, mode: "replace", html }) to rebuild a layer in place.
 5. Edit: update_styles, set_text_content, rename_nodes, move_nodes, duplicate_nodes, delete_nodes: one call each with every change in its list.
-6. Review & collaborate: get_screenshot({ nodeId }) or audit_artboard({ nodeIds }) once a section or screen is done (broken images, overflows, missing fonts, tap targets, contrast); get_computed_styles for exact values; reply_to_comment / resolve_comment on user notes.
+6. Review & collaborate: get_screenshot({ nodeId }) or audit_artboard({ nodeIds }) once a section or screen is done (broken images, overflows, missing fonts, tap targets, contrast, **sibling overlap, z-index stacking**); get_node_info for one layer (includes box when measurable); get_computed_styles for exact values across many layers; pass viewport: {x, y, width, height} to get_screenshot for a region-only capture; reply_to_comment / resolve_comment on user notes.
 7. Finish: finish_working_on_nodes. Use set_selection to point the user at the result.
 8. Code: get_jsx({ nodeId, format: "jsx" | "html" }).
 
@@ -189,7 +189,11 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   const summary = (id: string) => {
     const n = S().nodes[id];
     if (!n) return null;
-    return { id, name: n.name, tag: n.tag, text: trunc(n.text), width: n.styles.width, height: n.styles.height, children: n.children.length || undefined };
+    // position + zIndex always included (free from styles). For the *rendered* bounding box (which may differ when
+    // a parent uses flex/grid to lay children out), call get_computed_styles({ nodeIds: [id] }) — it returns box.
+    // Defensive against missing styles object (older model state, mid-edit): fall back to undefined for each prop.
+    const s = n.styles || {};
+    return { id, name: n.name, tag: n.tag, text: trunc(n.text), width: s.width, height: s.height, position: s.position, zIndex: s.zIndex, children: n.children.length || undefined };
   };
   // Linked artboards share a tree: list the other members of the same group as `artboardId`.
   const linkedSiblings = (state: Doc, artboardId: string): string[] => {
@@ -268,7 +272,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("get_node_info", {
-    description: "Everything about one layer: name, tag, text, shared classes, its own camelCase styles, attributes, parent, artboard, ancestor path and child summaries.",
+    description: "Everything about one layer: name, tag, text, shared classes, its own camelCase styles, attributes, parent, artboard, ancestor path, child summaries, and a rendered bounding box ({x, y, width, height} relative to its artboard) when the artboard can be measured (live editor tab or headless Chrome). Falls back gracefully without box when the renderer is unavailable.",
     inputSchema: { nodeId: z.string() },
     annotations: READ,
   }, async ({ nodeId }) => {
@@ -276,9 +280,41 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     if (!ctx.isPage(n.id)) ctx.look([n.id], "get_node_info", n.name);
     const path = [];
     for (let p = S().nodes[n.parentId ?? ""]; p && !ctx.isPage(p.id); p = S().nodes[p.parentId ?? ""]) path.unshift(p.name);
+    // Best-effort bounding box: try the live editor tab (cheap, free), fall back to headless Chrome (paid but always
+    // works). Only attempt this for layers that live under an artboard — page-level and root-css callers don't have
+    // a box to measure. Omit box + return a hint when neither path is available, so the agent can call
+    // get_computed_styles explicitly.
+    let box: { x: number, y: number, width: number, height: number } | undefined;
+    // Box sources return {x, y, width, height} even for hidden or zero-size elements (the renderer can't tell those
+    // apart from a fresh layout), so we re-check here: a box with width or height below 1 px is unusable.
+    const usableBox = (v: unknown): { x: number, y: number, width: number, height: number } | undefined => {
+      if (!v || typeof v !== "object") return undefined;
+      const b = (v as any).box;
+      if (!b || typeof b !== "object") return undefined;
+      const { x, y, width, height } = b;
+      if (typeof x !== "number" || typeof y !== "number" || typeof width !== "number" || typeof height !== "number") return undefined;
+      if (width < 1 || height < 1) return undefined;
+      return { x, y, width, height };
+    };
+    if (!ctx.isPage(n.id)) {
+      try {
+        const ab = ctx.artboardOf(n.id);
+        try {
+          const measured = await ctx.measureInTab({ artboardId: ab, nodeIds: [n.id], properties: ["box"] });
+          box = usableBox((measured as any)?.[n.id]);
+        } catch { /* fall through to renderer */ }
+        if (!box && ctx.renderer.available) {
+          try {
+            const measured = await ctx.renderer.computed({ artboardId: ab, nodeIds: [n.id], ...ctx.artboardSize(ab), properties: ["box"] });
+            box = usableBox((measured as any)?.[n.id]);
+          } catch { /* fall through */ }
+        }
+      } catch { /* orphan node — artboardOf threw (mid-edit, broken chain) — return without box */ }
+    }
     return text({
       id: n.id, name: n.name, tag: n.tag, text: n.text || undefined, classes: n.classes?.length ? n.classes : undefined, styles: n.styles, attrs: Object.keys(n.attrs || {}).length ? n.attrs : undefined,
       parentId: n.parentId, pageId: ctx.pageOf(n.id), artboardId: ctx.isPage(n.id) ? undefined : ctx.artboardOf(n.id),
+      ...(box ? { box } : (!ctx.isPage(n.id) ? { hint: "box unavailable — get_computed_styles({ nodeIds: [\"<id>\"] }) for a one-off measurement" } : {})),
       ...(n.componentId ? { component: { id: n.componentId, key: n.componentKey, rootId: n.componentRootId, overrides: n.componentOverrides } } : {}),
       path: path.join(" / "),
       children: n.children.slice(0, 50).map(summary),
@@ -287,7 +323,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("find_nodes", {
-    description: "Search layers in the open project (all pages, in document order) by name or text (case-insensitive), optionally filtered by tag and artboard. Returns a list; when more than `limit` (default 30) match it returns { nodes, more: true } — narrow the query or raise limit. Pass an artboardId from a linked group and you'll get its siblings' layers too (they all share the same tree).",
+    description: "Search layers in the open project (all pages, in document order) by name or text (case-insensitive), optionally filtered by tag and artboard. Each result includes position + zIndex from styles (free, no renderer cost). For the rendered bounding box of any result, call get_computed_styles({ nodeIds: [\"<id>\"] }). Returns a list; when more than `limit` (default 30) match it returns { nodes, more: true } — narrow the query or raise limit. Pass an artboardId from a linked group and you'll get its siblings' layers too (they all share the same tree).",
     inputSchema: { query: z.string().optional(), tag: z.string().optional(), artboardId: z.string().optional(), limit: z.number().int().min(1).max(200).optional() },
     annotations: READ,
   }, async ({ query = "", tag, artboardId, limit = 30 }) => {
@@ -336,19 +372,25 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("get_screenshot", {
-    description: "PNG screenshot of one or more layers/artboards rendered exactly like the canvas/export (headless Chrome). Pass nodeId for one, nodeIds for batch capture, or omit for the user's selection / first artboard. Pass width or widths ([390, 834, 1440]) to test @media breakpoints at multiple viewports without duplicating layers, and diagnostics: true to also run DOM/layout/font/image health checks. nodeId / nodeIds take the hex ids from get_tree_summary or get_node_info — names like \"Headline\" won't match anything in the DOM.",
+    description: "PNG screenshot of one or more layers/artboards rendered exactly like the canvas/export (headless Chrome). Pass nodeId for one, nodeIds for batch capture, or omit for the user's selection / first artboard. Pass width or widths ([390, 834, 1440]) to test @media breakpoints at multiple viewports without duplicating layers, and diagnostics: true to also run DOM/layout/font/image health checks. Pass viewport: {x, y, width, height} to capture only an artboard-relative rectangle instead of the full target — much smaller PNG for inspecting a single region. nodeId / nodeIds take the hex ids from get_tree_summary or get_node_info — names like \"Headline\" won't match anything in the DOM.",
     inputSchema: {
       nodeId: z.string().optional(),
       nodeIds: z.array(z.string()).min(1).max(12).optional().describe("Batch capture multiple layers/artboards in one call"),
       scale: z.number().min(0.1).max(3).optional().describe("Default 1; large frames are capped at 1600px on the long edge"),
       width: z.number().int().min(200).max(4096).optional().describe("Viewport/artboard width override in px"),
       widths: z.array(z.number().int().min(200).max(4096)).min(1).max(6).optional().describe("Capture each target across multiple widths, e.g. [390, 834, 1440]"),
-      diagnostics: z.boolean().optional().describe("Attach DOM & rendering health diagnostics (broken images, overflows, missing fonts, tap targets)"),
+      viewport: z.object({
+        x: z.number(),
+        y: z.number(),
+        width: z.number().positive().max(4096),
+        height: z.number().positive().max(4096),
+      }).optional().describe("Artboard-relative rectangle to capture instead of the full target. width/height in px; output PNG is clipped to this rectangle so a small region yields a small payload. Coordinates may extend beyond the artboard bounds but the captured region is still clipped to the rendered DOM."),
+      diagnostics: z.boolean().optional().describe("Attach DOM & rendering health diagnostics (broken images, overflows, missing fonts, tap targets, sibling overlap, stacking)"),
       checkContrast: z.boolean().optional().describe("When diagnostics is true, also check WCAG text contrast ratios"),
       checkTapTargets: z.boolean().optional().describe("When diagnostics is true, override mobile (<44px) tap-target checking"),
     },
     annotations: READ,
-  }, async ({ nodeId, nodeIds, scale = 1, width, widths, diagnostics = false, checkContrast = false, checkTapTargets }) => {
+  }, async ({ nodeId, nodeIds, scale = 1, width, widths, viewport, diagnostics = false, checkContrast = false, checkTapTargets }) => {
     let targets;
     if (nodeIds?.length) {
       targets = [...new Set([...(nodeId ? [nodeId] : []), ...nodeIds])];
@@ -375,8 +417,8 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       const baseSize = ctx.artboardSize(ab);
       for (const w of widthList) {
         const size = w ? { width: w, height: baseSize.height, widthOverride: w } : baseSize;
-        const shot = await ctx.renderer.screenshot({ artboardId: ab, nodeId: id, ...size, scale, diagnostics, checkContrast, checkTapTargets });
-        const vpLabel = w ? ` @ ${w}px` : "";
+        const shot = await ctx.renderer.screenshot({ artboardId: ab, nodeId: id, ...size, scale, diagnostics, checkContrast, checkTapTargets, viewport });
+        const vpLabel = w ? ` @ ${w}px` : (viewport ? ` @ viewport ${viewport.width}×${viewport.height}` : "");
         content.push(
           { type: "image", data: shot.png.toString("base64"), mimeType: "image/png" },
           { type: "text", text: `${S().nodes[id].name} (${id})${vpLabel} · ${shot.width}×${shot.height}px at scale ${shot.scale}` },
@@ -391,7 +433,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("audit_artboard", {
-    description: "Run automated DOM & rendering diagnostics on one or more artboards (headless Chrome): broken images (naturalWidth === 0), horizontal overflow or clipped containers, unloaded custom webfonts, mobile (<44px) tap targets, and optional WCAG contrast checks. Defaults to the selection or all artboards on the current page.",
+    description: "Run automated DOM & rendering diagnostics on one or more artboards (headless Chrome): broken images (naturalWidth === 0), horizontal overflow or clipped containers, unloaded custom webfonts, mobile (<44px) tap targets, sibling overlap (rects sharing >100px²), z-index stacking (overlapping siblings with non-auto z-index), and optional WCAG contrast checks. Defaults to the selection or all artboards on the current page.",
     inputSchema: {
       nodeIds: z.array(z.string()).min(1).optional().describe("Artboard or layer IDs to audit (resolved to unique artboards)"),
       nodeId: z.string().optional().describe("Single artboard or layer ID to audit"),

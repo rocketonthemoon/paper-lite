@@ -107,8 +107,15 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
     const overflows = [];
     const tapTargets = [];
     const lowContrast = [];
+    const overlaps = [];
+    const stacking = [];
+    let overlapsTruncated = false;
+    let stackingTruncated = false;
     const fontRefs = new Map();
     const loadedFaces = new Map();
+    // Collected during the main loop; reused for the sibling-overlap pass below.
+    // Each entry: { nodeId, rect, zIndex, parentId }. Skips zero-area / fully transparent siblings.
+    const forOverlap = [];
     for (const face of document.fonts) {
       const fam = String(face.family || "").replace(/^['"]|['"]$/g, "").trim().toLowerCase();
       if (!fam) continue;
@@ -130,6 +137,27 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
 
       const rect = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
+      // Sibling-overlap needs every visible rect with its parent + z-index; collect now, pairwise check after the loop.
+      // Skip transparent / zero-area elements so a single invisible placeholder can't report a phantom overlap.
+      // getBoundingClientRect is layout-box, so a rotated or scaled element reports the axis-aligned bounding
+      // rect — overlaps detected here are visual rect intersections, which is what an agent debugging a layout
+      // actually wants to know about.
+      // Cap forOverlap at MAX_OVERLAP_LAYERS so a 100K-layer artboard doesn't allocate 100K rect objects just to
+      // skip most of them. Once the cap is hit we stop collecting and let the pairwise pass run on whatever we have.
+      if (rect.width >= 1 && rect.height >= 1 && cs.visibility !== "hidden" && Number(cs.opacity) > 0) {
+        if (forOverlap.length >= MAX_OVERLAP_LAYERS) {
+          overlapsTruncated = true;
+          stackingTruncated = true;
+        } else {
+        // Use the immediate parent's data-layer as the group key. If the immediate parent has no data-layer (rare
+        // in weft, which always assigns one), the element belongs to no group and is skipped — we never fall back
+        // to a higher ancestor, because that would mis-group an element with its grandparent's siblings rather
+        // than its actual siblings.
+        const pe = el.parentElement;
+        const parentId = pe?.getAttribute("data-layer") || null;
+        forOverlap.push({ nodeId, rect, zIndex: cs.zIndex, parentId });
+        }
+      }
       if (rect.width >= 1 || rect.height >= 1) {
         const checkBox = cs.display !== "inline" && tag !== "svg";
         // Text deliberately truncated with text-overflow: ellipsis reports scrollWidth > clientWidth by design
@@ -199,6 +227,59 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
       }
     }
 
+    // Sibling overlap pass. Group by parent id and check each pair's rectangles. We compare against siblings only
+    // (same parent in the DOM tree): a child intentionally overlapping its parent is nesting, not a bug. The
+    // intersection area threshold (100 px²) skips tiny anti-alias seams — two cards whose borders touch by a
+    // fraction of a pixel won't fire, but two cards whose bodies share any real estate will.
+    //
+    // The pairwise loop is O(n²) per parent. For an artboard with thousands of siblings (e.g. a procedurally
+    // generated table) the audit can take seconds; we cap siblings considered per parent at MAX_SIBS and the
+    // total findings at MAX_FINDINGS so a pathological canvas can't stall the page. When the cap fires we set
+    // overlapsTruncated/stackingTruncated so the caller knows the count is a lower bound.
+    const MAX_SIBS = 200;
+    const MAX_FINDINGS = 25;
+    const MAX_OVERLAP_LAYERS = 1000;
+    {
+      const byParent = new Map();
+      for (const r of forOverlap) {
+        if (!r.parentId) continue;
+        let arr = byParent.get(r.parentId);
+        if (!arr) byParent.set(r.parentId, arr = []);
+        arr.push(r);
+      }
+      const OVERLAP_THRESHOLD = 100;
+      for (const [, sibs] of byParent) {
+        if (sibs.length > MAX_SIBS) { overlapsTruncated = true; stackingTruncated = true; }
+        const n = Math.min(sibs.length, MAX_SIBS);
+        for (let i = 0; i < n; i++) {
+          const a = sibs[i];
+          for (let j = i + 1; j < n; j++) {
+            if (overlaps.length >= MAX_FINDINGS) { overlapsTruncated = true; stackingTruncated = true; break; }
+            const b = sibs[j];
+            const ax2 = a.rect.left + a.rect.width, ay2 = a.rect.top + a.rect.height;
+            const bx2 = b.rect.left + b.rect.width, by2 = b.rect.top + b.rect.height;
+            const ix1 = Math.max(a.rect.left, b.rect.left);
+            const iy1 = Math.max(a.rect.top, b.rect.top);
+            const ix2 = Math.min(ax2, bx2);
+            const iy2 = Math.min(ay2, by2);
+            const iw = Math.max(0, ix2 - ix1);
+            const ih = Math.max(0, iy2 - iy1);
+            const area = iw * ih;
+            if (area < OVERLAP_THRESHOLD) continue;
+            // "fully-overlapped" = at least one of the two rectangles is entirely inside the other;
+            // otherwise it's a partial intersection (corner / edge overlap).
+            const fullyContained = (a.rect.width - iw < 0.5 && a.rect.height - ih < 0.5) || (b.rect.width - iw < 0.5 && b.rect.height - ih < 0.5);
+            overlaps.push({ a: a.nodeId, b: b.nodeId, parentId, area: Math.round(area), type: fullyContained ? "fully-overlapped" : "partial" });
+            // Stacking: only worth flagging when at least one sibling actually has a non-auto z-index, otherwise
+            // it's just two transparent siblings coincidentally occupying the same cells.
+            if (a.zIndex !== "auto" || b.zIndex !== "auto") {
+              stacking.push({ a: a.nodeId, b: b.nodeId, parentId, area: Math.round(area), aZ: a.zIndex, bZ: b.zIndex });
+            }
+          }
+        }
+      }
+    }
+
     const missingFonts = [];
     if (fontRefs.size) {
       const ctx = document.createElement("canvas").getContext("2d");
@@ -231,8 +312,13 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
       missingFonts: missingFonts.length,
       tapTargets: tapTargets.length,
       lowContrast: lowContrast.length,
+      // overlaps + stacking are reported for the agent to act on but do NOT flip ok — overlapping siblings
+      // are sometimes intentional (decorative shapes, badges on top of cards, stacking-context z-index wars
+      // that resolve correctly). The hard checks are overflow / image / font / tap / contrast.
+      overlaps: overlaps.length,
+      stacking: stacking.length,
     };
-    const ok = Object.values(summary).every((n) => n === 0);
+    const ok = brokenImages.length === 0 && overflows.length === 0 && missingFonts.length === 0 && tapTargets.length === 0 && lowContrast.length === 0;
     return {
       ok,
       width: Math.round(rootRect.width),
@@ -243,6 +329,10 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
       missingFonts: missingFonts.slice(0, 25),
       tapTargets: tapTargets.slice(0, 25),
       lowContrast: lowContrast.slice(0, 25),
+      overlaps: overlaps.slice(0, 25),
+      stacking: stacking.slice(0, 25),
+      ...(overlapsTruncated ? { overlapsTruncated: true } : {}),
+      ...(stackingTruncated ? { stackingTruncated: true } : {}),
     };
   })()`;
 }
