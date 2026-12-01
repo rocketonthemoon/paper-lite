@@ -270,10 +270,24 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
 
   // ---------------------------------------------------------------- read
   server.registerTool("get_guide", {
-    description: "weft MCP usage guide: workflow, write_html rules, comments, checkpoints, styling and quality tips. Call once per session before other tools.",
-    inputSchema: {},
+    description: "weft MCP usage guide: workflow, write_html rules, comments, checkpoints, styling and quality tips. Call once per session before other tools — or pass topic to fetch just one section (~1–2 KB instead of ~9 KB): \"workspace\" | \"root-css\" | \"few-calls\" | \"workflow\" | \"html-rules\" | \"styling\" | \"quality\". Omit topic for the whole guide.",
+    inputSchema: {
+      topic: z.enum(["workspace", "root-css", "few-calls", "workflow", "html-rules", "styling", "quality"]).optional()
+        .describe("Section to return; omit for the whole guide."),
+    },
     annotations: READ,
-  }, async () => text(GUIDE));
+  }, async ({ topic }) => {
+    if (!topic) return text(GUIDE);
+    // Each section's slug is the title minus any parenthetical, lowercased and kebab-cased. Match either the
+    // explicit alias ("few-calls" → "Work in few, large calls") or the natural slug.
+    const slug = (header: string) => header.replace(/\s*\([^)]*\)\s*/g, "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const ALIASES: Record<string, string> = { "few-calls": "work-in-few-large-calls" };
+    const want = ALIASES[topic] ?? topic;
+    const blocks = GUIDE.split(/^## /m).slice(1); // drop the title; each block now starts with "<header>\n…"
+    const match = blocks.find((b) => slug(b.split("\n", 1)[0]) === want);
+    if (!match) throw new Error(`Unknown topic "${topic}" — sections: ${blocks.map((b) => slug(b.split("\n", 1)[0])).join(", ")}`);
+    return text(`## ${match}`);
+  });
 
   server.registerTool("get_basic_info", {
     description: "Overview: open project, its pages (current one marked), artboards on the current page (id, name, x, y, size, child count) — also exposed as `artboardsById: Record<id, artboard>` for cheap lookup, layer count, font library, root CSS variable and class names, the user's selection, openComments count, and nodes agents are working on.",
@@ -632,6 +646,32 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     return text(summary);
   });
 
+  server.registerTool("list_history", {
+    description: "List the open project's recent history steps newest-first (no patch data — pass a step's id to get_last_step to see exactly which fields it touched). Use this to recover a historyId the agent dropped, or to review what the previous batch of edits did. limit defaults to 20; the timeline holds up to 60 steps before the oldest scrolls off.",
+    inputSchema: {
+      limit: z.number().int().min(1).max(60).optional().describe("Max steps to return (default 20, max 60 — the timeline's bound)."),
+    },
+    annotations: READ,
+  }, async ({ limit = 20 }) => {
+    const { timeline, cursor } = getHistoryState();
+    const slice = timeline.slice(-limit).reverse();
+    return text(slice.map((e, i) => {
+      const real = timeline.length - 1 - i;
+      return {
+        id: e.id,
+        tool: e.tool,
+        target: e.target,
+        label: e.label,
+        source: e.source,
+        at: e.at,
+        layerCount: e.layerCount,
+        isCurrent: real === cursor,
+        isReverted: real > cursor || (Boolean(e.revertedBy) && !e.redoneBy),
+        ...(e.agentName ? { agentName: e.agentName } : {}),
+      };
+    }));
+  });
+
   server.registerTool("get_jsx", {
     description: "Code for a layer/artboard (or the whole page when nodeId is omitted): jsx = React components (declared components from create_component become <Name title=\"…\" /> with a prop per text slot; className for shared classes, inline style objects for overrides, the root CSS they use in a header comment), html = <style> with the used root CSS and .layer-<id> overrides + markup. The project .zip export links every screen to the root tokens.css (fonts, variables) and components.css (classes, layer styles), with every icon in icons.svg.",
     inputSchema: { nodeId: z.string().optional(), format: z.enum(["jsx", "html"]).optional() },
@@ -879,6 +919,22 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     });
     ctx.touch(created, "duplicate_nodes", targetName);
     return text(writeResult(created.map(summary)));
+  });
+
+  server.registerTool("delete_artboard", {
+    description: "Delete a top-level artboard and every layer inside it (one undo step). Refuses to delete a page or a layer that's nested inside an artboard — pass an artboard id (direct child of a page, the same id you'd see in get_basic_info's `artboards` list).",
+    inputSchema: { nodeId: z.string() },
+    annotations: { ...WRITE, destructiveHint: true },
+  }, async ({ nodeId }) => {
+    const n = S().nodes[nodeId];
+    if (!n) throw new Error(`Node "${nodeId}" not found`);
+    if (n.parentId === null || !ctx.isPage(n.parentId)) throw new Error(`Node "${nodeId}" is not an artboard (artboards are direct children of a page — see get_basic_info's artboards list)`);
+    const targetName = n.name || "Artboard";
+    const deleted = ctx.batch("mcp", () => ctx.deleteNode(nodeId, "mcp").deleted, {
+      tool: "delete_artboard",
+      target: targetName,
+    });
+    return text(writeResult({ deleted: deleted.length }));
   });
 
   server.registerTool("delete_nodes", {
