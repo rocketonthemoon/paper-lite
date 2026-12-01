@@ -111,6 +111,12 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
     const stacking = [];
     let overlapsTruncated = false;
     let stackingTruncated = false;
+    // Caps live here (not next to the pairwise pass) because the forOverlap-collection loop references
+    // MAX_OVERLAP_LAYERS — a `const` declared after its first reference is a temporal dead zone error in
+    // headless Chrome.
+    const MAX_SIBS = 200;
+    const MAX_FINDINGS = 25;
+    const MAX_OVERLAP_LAYERS = 1000;
     const fontRefs = new Map();
     const loadedFaces = new Map();
     // Collected during the main loop; reused for the sibling-overlap pass below.
@@ -236,9 +242,6 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
     // generated table) the audit can take seconds; we cap siblings considered per parent at MAX_SIBS and the
     // total findings at MAX_FINDINGS so a pathological canvas can't stall the page. When the cap fires we set
     // overlapsTruncated/stackingTruncated so the caller knows the count is a lower bound.
-    const MAX_SIBS = 200;
-    const MAX_FINDINGS = 25;
-    const MAX_OVERLAP_LAYERS = 1000;
     {
       const byParent = new Map();
       for (const r of forOverlap) {
