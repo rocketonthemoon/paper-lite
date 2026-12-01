@@ -118,12 +118,12 @@
     ondrop={(e) => onDrop(e, r)}
     ondragend={onDragEnd}
   >
-    <span class="tw {r.twist === 'open' ? 'open' : r.twist === 'none' ? 'none' : ''}" data-twist={filtered ? undefined : ""}><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4.75 3.5L7.25 6l-2.5 2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg></span><span class="ic">{@html r.icon}</span>{#if renaming === r.id}<input bind:value={draft} onkeydown={renameKeys} onblur={() => finishRename(true)} use:focusSelect>{:else}<span class="nm">{r.name}</span>{/if}{#if r.agent}<span class="mcp-badge">MCP</span>{/if}{#if r.comments}<span class="row-cmt" class:replied={r.comments.replied}><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 3.5h10a1 1 0 011 1v6a1 1 0 01-1 1H7l-3 2.5V11.5H3a1 1 0 01-1-1v-6a1 1 0 011-1z" fill={r.comments.replied ? "#fbe3d9" : "none"} stroke={r.comments.replied ? "#d97757" : "currentColor"} stroke-width="1.4" stroke-linejoin="round" /></svg>{r.comments.count}</span>{/if}{#if r.dim}<span class="dim">{r.dim}</span>{/if}
+    <span class="tw {r.twist === 'open' ? 'open' : r.twist === 'none' ? 'none' : ''}" data-twist={filtered ? undefined : ""}><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4.75 3.5L7.25 6l-2.5 2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg></span><span class="ic">{@html r.icon}</span>{#if renaming === r.id}<input bind:value={draft} onkeydown={renameKeys} onblur={() => finishRename(true)} use:focusSelect>{:else}<span class="nm">{r.name}</span>{/if}{#if r.agent}<span class="mcp-badge">MCP</span>{/if}{#if r.comments}<span class="row-cmt" class:replied={r.comments.replied}><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 3.5h10a1 1 0 011 1v6a1 1 0 01-1 1H7l-3 2.5V11.5H3a1 1 0 01-1-1v-6a1 1 0 011-1z" fill={r.comments.replied ? "var(--agent-badge)" : "none"} stroke={r.comments.replied ? "var(--agent)" : "currentColor"} stroke-width="1.4" stroke-linejoin="round" /></svg>{r.comments.count}</span>{/if}{#if r.dim}<span class="dim">{r.dim}</span>{/if}
   </div>
 {:else}
   {#if filtered}
     <div class="layers-empty">No matching layers.</div>
   {:else}
-    <div class="layers-empty-card"><svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="3" width="11" height="10" rx="2" stroke="#8a8a87" stroke-width="1.4" stroke-dasharray="2.5 2" /></svg><strong>No artboards yet</strong><span>Press F for frame, or click + to add a 390×844 or 1440×900 artboard.</span></div>
+    <div class="layers-empty-card"><svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="3" width="11" height="10" rx="2" stroke="#848a96" stroke-width="1.4" stroke-dasharray="2.5 2" /></svg><strong>No artboards yet</strong><span>Press F for frame, or click + to add a 390×844 or 1440×900 artboard.</span></div>
   {/if}
 {/each}

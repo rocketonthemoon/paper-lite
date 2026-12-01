@@ -122,7 +122,36 @@ export function connect() {
     const chip = $("#top-agent-chip");
     if (chip) {
       chip.hidden = ed.agentNodes.length === 0;
-      if (ed.agentNodes.length) chip.textContent = `Agent editing ${plural(ed.agentNodes.length, "layer")}`;
+      if (ed.agentNodes.length) {
+        const items = ed.agentCursors.length
+          ? ed.agentCursors.map((c) => ({
+              id: c.nodeIds?.[0] || ed.agentNodes[0]?.id || "",
+              name: c.name || "Agent",
+              color: c.color || "",
+              live: c.mode !== "look",
+              title: [c.name || "Agent", c.tool, c.detail].filter(Boolean).join(" · "),
+            }))
+          : [{
+              id: ed.agentNodes[0]?.id || "",
+              name: "Agent",
+              color: ed.agentNodes[0]?.color || "",
+              live: true,
+              title: `Agent editing ${plural(ed.agentNodes.length, "layer")}`,
+            }];
+        chip.replaceChildren(...items.map((item) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `agent-avatar${item.live ? " live" : ""}`;
+          if (item.color) btn.style.background = item.color;
+          btn.title = item.title;
+          btn.setAttribute("aria-label", item.title);
+          btn.textContent = item.name.trim()[0]?.toUpperCase() || "A";
+          btn.onclick = () => { if (item.id) focusAgentNode(item.id); };
+          return btn;
+        }));
+      } else {
+        chip.replaceChildren();
+      }
     }
     renderLayers();
     if (ed.S) renderRightHead();
@@ -230,7 +259,7 @@ export function weftBridge() {
     // Dashboard dialog and card menu (dashboard/DashDialog.svelte, DashMenu.svelte)
     dashModal: () => ed.dashModalOpts,
     closeDashModal: () => closeDashModal(),
-    overlay: (({ labels: [], ctx: null, agents: { boxes: [], cursors: [] }, crumbs: { page: "Page 1", artboard: "" } }) as import("./render.ts").Overlay),
+    overlay: (({ labels: [], ctx: null, agents: { boxes: [], cursors: [] }, crumbs: { page: "Page 1", artboard: "", badge: "", snapped: false } }) as import("./render.ts").Overlay),
     ctxAction: (act: string) => ctxAction(act),
     setViewportOverride: (id: string | null | undefined, w: number | string | null) => setViewportOverride(id, w),
     // Inspector and its header (inspector/Inspector.svelte, RightHead.svelte): field events and data-action buttons

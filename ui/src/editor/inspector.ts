@@ -33,7 +33,7 @@ export function rightHeadModel() {
   if (!S) return null;
   if (ed.multi.length) return { kind: "multi", name: `${ed.multi.length} layers`, agent: false };
   const n = ed.sel && S.nodes[ed.sel];
-  if (n) return { kind: n.parentId === S.rootId ? "artboard" : "layer", name: n.name, agent: ed.agentNodes.some((a) => a.id === n.id) };
+  if (n) return { kind: n.parentId === S.rootId ? "artboard" : "layer", name: n.name, pill: n.parentId === S.rootId ? "AB" : n.tag.toUpperCase(), agent: ed.agentNodes.some((a) => a.id === n.id) };
   const root = S.nodes[S.rootId];
   let layers = 0;
   const count = (id: string) => { layers += 1; (S.nodes[id]?.children || []).forEach(count); };

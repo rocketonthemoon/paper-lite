@@ -12,6 +12,7 @@
 {#if m && m.kind !== "page"}
   <div class="right-id" data-kind={m.kind}>
     <span class="right-title" title={m.name}>{m.name}</span>
+    {#if "pill" in m && m.pill}<span class="type-pill" class:ab={m.kind === "artboard"}>{m.pill}</span>{/if}
     {#if m.agent}<span class="mcp-badge" title="Edited via MCP">MCP</span>{/if}
   </div>
   <div class="right-acts">
