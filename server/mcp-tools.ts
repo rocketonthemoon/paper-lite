@@ -361,10 +361,10 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       limit: z.number().int().min(1).max(200).optional(),
     },
     annotations: READ,
-  }, async ({ query = "", name, text, tag, class: cls, component, artboardId, limit = 30 }) => {
+  }, async ({ query = "", name, text: textQ, tag, class: cls, component, artboardId, limit = 30 }) => {
     const q = query.toLowerCase();
     const nameQ = name?.toLowerCase();
-    const textQ = text?.toLowerCase();
+    const textQLower = textQ?.toLowerCase();
     const s = S();
     // Component filter: resolve the name once, fail fast (with a did-you-mean hint) if it doesn't match anything
     // — same contract as instantiate_component.
@@ -393,7 +393,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       // `name`/`text` filters match only the named field; `query` (kept for backward compat) ORs over name+text+id.
       // All active filters must pass.
       if (nameQ && !n.name.toLowerCase().includes(nameQ)) continue;
-      if (textQ && !n.text.toLowerCase().includes(textQ)) continue;
+      if (textQLower && !n.text.toLowerCase().includes(textQLower)) continue;
       if (q && !n.name.toLowerCase().includes(q) && !n.text.toLowerCase().includes(q) && n.id !== query) continue;
       if (linkedAb) {
         const ab = ctx.artboardOf(n.id);
