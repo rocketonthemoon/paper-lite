@@ -6,16 +6,6 @@ Use `audit_artboard` and the screenshot diagnostics to find most of these in the
 
 ---
 
-## PR #4 — `get_screenshot` diagnostics split
-
-Group: separate image and text from one tool into two.
-
-### `get_screenshot` `diagnostics` doubles the response cost
-- **What happens:** PNG + ~50 lines of JSON = 1 call, ~4k tokens. For an agent iterating on layout the diagnostic data is the interesting part; the PNG is for the user. Both in one response means either the agent pays for both or skips the call entirely.
-- **Fix:** split into `get_screenshot_diagnostics({ nodeId })` as a separate text-only call. Or add `diagnostics: "summary" | "full"` so the default returns just the summary block.
-
----
-
 ## PR #5 — `get_last_step` (new tool)
 
 ### No "what changed?" tool after edits
@@ -46,7 +36,6 @@ Group: separate image and text from one tool into two.
 |---|---|---|---|---|
 | 1 | Fix `get_tree_summary` crash | Bugs | removes fallback chain (1–3 calls) | S |
 | 2 | `get_screenshot` `nodeId OR viewport` error | Bugs | prevents silent wrong results | XS |
-| 3 | `get_screenshot` diagnostics split | #4 | halves response | M |
-| 4 | `get_last_step({ historyId })` | #5 | confirms batched edits | M |
+| 3 | `get_last_step({ historyId })` | #5 | confirms batched edits | M |
 
 S = small (one screen), XS = extra small (one line), M = medium (new tool or larger refactor).
