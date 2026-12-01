@@ -897,10 +897,21 @@ async function auditArtboards({ nodeIds, nodeId, width, checkContrast = false, c
       : getUiSelection().ids.filter((id) => state.nodes[id] && !isPage(id));
   const artboards: string[] = [];
   const seen: Set<string> = new Set();
+  // Linked artboards share a layer tree: when the user asks for one member's audit, walk the rest of the group too
+  // so a fix on desktop surfaces the same fix on mobile. `seen` de-dups so the audit doesn't run twice on the
+  // shared tree.
   const pushAb = (ab: string | null | undefined) => {
     if (ab && !seen.has(ab)) {
       seen.add(ab);
       artboards.push(ab);
+      const group = state.nodes[ab]?.linkedGroupId;
+      if (group) for (const n of Object.values(state.nodes)) {
+        if (isPage(n.id)) continue;
+        if (n.id !== ab && n.linkedGroupId === group && !seen.has(n.id)) {
+          seen.add(n.id);
+          artboards.push(n.id);
+        }
+      }
     }
   };
   if (rawIds.length) {
@@ -928,11 +939,27 @@ async function auditArtboards({ nodeIds, nodeId, width, checkContrast = false, c
       checkContrast,
       checkTapTargets,
     });
+    // Stamp artboardId before explainAudit so it can land on every overlap/stacking finding. explainAudit mutates
+    // the report in place — `audits.push({ artboardId, ...report })` would overwrite our stamp, so we keep the
+    // artboardId on the report itself.
+    report.artboardId = ab;
     explainAudit(report);
     for (const k of Object.keys(summary)) summary[k] += report.summary?.[k] || 0;
     audits.push({ artboardId: ab, name: state.nodes[ab].name, ...report });
   }
-  return { ok: audits.every((a) => a.ok), summary, audits };
+  const overlapsTruncated = audits.some((a) => a.overlapsTruncated);
+  const stackingTruncated = audits.some((a) => a.stackingTruncated);
+  return {
+    ok: audits.every((a) => a.ok),
+    summary,
+    audits,
+    // Top-level truncation flags — the per-artboard audits[i].overlapsTruncated exists too, but ORing across the
+    // batch up here saves the agent from re-walking `audits` when one bad artboard capped and the rest didn't.
+    // Omit the field entirely when no truncation occurred so the shape matches a per-artboard audit that didn't
+    // cap (the browser-side script uses the same "absent when false" convention).
+    ...(overlapsTruncated ? { overlapsTruncated: true } : {}),
+    ...(stackingTruncated ? { stackingTruncated: true } : {}),
+  };
 }
 
 // Make an audit report easy to act on: every finding names its layer, and a container that only overflows because a
@@ -945,6 +972,7 @@ function explainAudit(report: any) {
   // Defensive against malformed payloads (older clients, transport glitches): only map when the field is an array.
   const pairName = (pair: any) => ({
     ...pair,
+    artboardId: report.artboardId,
     aName: pair.a && state.nodes[pair.a] ? state.nodes[pair.a].name : undefined,
     bName: pair.b && state.nodes[pair.b] ? state.nodes[pair.b].name : undefined,
     parentName: pair.parentId && state.nodes[pair.parentId] ? state.nodes[pair.parentId].name : undefined,

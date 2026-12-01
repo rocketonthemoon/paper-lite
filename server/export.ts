@@ -166,6 +166,10 @@ function subtreeKeys(doc: Doc) {
     const hit = memo.get(id);
     if (hit !== undefined) return hit;
     const n = doc.nodes[id];
+    // Defense in depth: a dangling id (mid-update_component, detached child) can sneak into a children list.
+    // Return a stable sentinel key so the recursion terminates; callers guard too, but if this is reached
+    // through n.children.map(keyOf) below we still don't crash the whole zip export.
+    if (!n) return JSON.stringify([null, {}, "", {}, [], []]);
     const key = JSON.stringify([n.tag, n.attrs || {}, n.text || "", exportStyles(n, doc), n.classes || [], n.children.map(keyOf)]);
     memo.set(id, key);
     return key;
@@ -204,6 +208,7 @@ export function toHtml(nodeId?: string, { fontBase = deps.publicUrl, filesBase, 
   if (!markIds && canShareSvgs(doc)) {
     const walk = (id: string): void => {
       const n = doc.nodes[id];
+      if (!n) return;
       if (n.tag === "svg") svgCount.set(keyOf(id), (svgCount.get(keyOf(id)) || 0) + 1);
       else n.children.forEach(walk);
     };
@@ -213,6 +218,9 @@ export function toHtml(nodeId?: string, { fontBase = deps.publicUrl, filesBase, 
 
   const markup = (id: string, depth: number): string => {
     const n = doc.nodes[id];
+    // Same dangling-id defense as elsewhere: a child can be detached mid-update_component and we must not
+    // crash the export on its way out.
+    if (!n) return "";
     const pad = "  ".repeat(depth);
     const cls = [...layerClasses(n, doc), ownClass(n, id)].filter(Boolean).join(" ");
     const attrs = Object.entries(n.attrs || {}).map(([k, v]) => ` ${k}="${escHtml(v)}"`).join("");
@@ -258,6 +266,7 @@ function iconSprite(doc: Doc = deps.getState()): string | null {
   const fromSpec = (sp: any): Shape => ({ tag: sp.tag, attrs: sp.attrs || {}, styles: sp.styles || {}, text: sp.text || "", kids: (sp.children || []).map(fromSpec) });
   const fromNode = (id: string): Shape => {
     const n = doc.nodes[id];
+    if (!n) return { tag: "div", attrs: {}, styles: {}, text: "", kids: [] };
     return { tag: n.tag, attrs: n.attrs || {}, styles: exportStyles(n, doc), text: n.text || "", kids: n.children.filter((c) => doc.nodes[c]).map(fromNode) };
   };
   const shapeKey = (x: Shape): unknown[] => [x.tag, x.attrs, x.styles, x.text, x.kids.map(shapeKey)];
@@ -345,25 +354,43 @@ function jsxBuilder(doc: Doc, roots: string[], { sheet }: { sheet?: Sheet } = {}
   };
   const instanceOf = (id: string) => {
     const n = doc.nodes[id];
+    // Stale or foreign ids can sneak into doc.nodes[id]'s children list (e.g. a layer kept around mid-update_component
+    // that points at a child that was detached). Treat those as "not an instance" rather than crashing the whole zip
+    // export — they're not declared components anyway, so dropping them here only skips a non-fold.
+    if (!n) return null;
     const comp = n.componentId && !n.componentRootId && !roots.includes(id) ? doc.components?.[n.componentId] : null;
     if (!comp?.tree) return null;
     const props: Record<string, string> = {};
     return matchInstance(id, comp.tree, propsOf(comp), props) ? { comp, props } : null;
   };
-  const scan = (id: string): void => { const d = instanceOf(id); if (d) declared.set(id, d); else doc.nodes[id].children.forEach(scan); };
+  const scan = (id: string): void => {
+    const n = doc.nodes[id];
+    if (!n) return;
+    const d = instanceOf(id);
+    if (d) declared.set(id, d);
+    else n.children.forEach(scan);
+  };
   roots.forEach((r) => doc.nodes[r].children.forEach(scan));
 
   // Count every subtree under the roots, then walk again so a subtree inside a repeated one is only counted once
   // per distinct parent (icons inside three identical sidebars aren't "used three times"). Declared instances are
   // already components, so they aren't counted.
   const raw: Map<string, number> = new Map();
-  const countAll = (id: string): void => { if (declared.has(id)) return; raw.set(keyOf(id), (raw.get(keyOf(id)) || 0) + 1); doc.nodes[id].children.forEach(countAll); };
+  const countAll = (id: string): void => {
+    if (declared.has(id)) return;
+    const n = doc.nodes[id];
+    if (!n) return;
+    raw.set(keyOf(id), (raw.get(keyOf(id)) || 0) + 1);
+    n.children.forEach(countAll);
+  };
   roots.forEach((r) => doc.nodes[r].children.forEach(countAll));
   const uses: Map<string, number> = new Map();
   const firstId: Map<string, string> = new Map();
   const visit = (id: string): void => {
     if (declared.has(id)) return;
-    const k = keyOf(id), n = doc.nodes[id];
+    const n = doc.nodes[id];
+    if (!n) return;
+    const k = keyOf(id);
     if ((raw.get(k) ?? 0) > 1 && n.children.length) {
       const count = (uses.get(k) || 0) + 1;
       uses.set(k, count);
@@ -392,7 +419,9 @@ function jsxBuilder(doc: Doc, roots: string[], { sheet }: { sheet?: Sheet } = {}
   for (const [k, count] of uses) {
     if (count < 2) continue;
     const first = (firstId.get(k) as string);
-    const base = compBase(doc.nodes[first]);
+    const firstNode = doc.nodes[first];
+    if (!firstNode) continue;
+    const base = compBase(firstNode);
     let name = base, i = 2;
     while (names.has(name)) name = `${base}${i++}`;
     names.add(name);
@@ -429,6 +458,7 @@ function jsxBuilder(doc: Doc, roots: string[], { sheet }: { sheet?: Sheet } = {}
   };
   const render = (id: string, depth: number, used: Set<JsxComp>, self: string | null = null): string => {
     const n = doc.nodes[id];
+    if (!n) return "";
     const pad = "  ".repeat(depth);
     const inst = declared.get(id);
     if (inst) {
@@ -472,7 +502,9 @@ function jsxBuilder(doc: Doc, roots: string[], { sheet }: { sheet?: Sheet } = {}
     screen(id: string) {
       const used: Set<JsxComp> = new Set();
       const body = render(id, 2, used, id);
-      return { code: fn(componentName(doc.nodes[id].name), body), deps: used };
+      const n = doc.nodes[id];
+      if (!n) return { code: "", deps: used };
+      return { code: fn(componentName(n.name), body), deps: used };
     },
     components: () => [...comps.values()].filter((c) => c.body),
     component: (c: JsxComp, exported: boolean) => fn(c.name, c.body, exported, c.params || ""),
