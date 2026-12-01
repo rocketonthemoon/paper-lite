@@ -277,11 +277,11 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
     };
   })()`);
   assert.equal(theme.panel, "#ffffff");
-  assert.equal(theme.accent, "#4c7dff", "selection blue is the focus accent");
-  assert.equal(theme.agent, "#d97757", "agent orange");
+  assert.equal(theme.accent, "#3b66f5", "selection blue is the focus accent");
+  assert.equal(theme.agent, "#d96b43", "agent orange");
   assert.match(theme.title, /weft$/);
   assert.equal(theme.favicon, "/favicon.svg");
-  assert.equal(theme.stage, "#eef2f6");
+  assert.equal(theme.stage, "#f1f4f8");
   assert.equal(theme.hasFavicon, true);
   assert.equal(theme.hudVisible, true);
 

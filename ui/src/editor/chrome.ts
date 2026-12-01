@@ -2,7 +2,7 @@
 import { ed } from "./state.ts";
 import { $, closestTo, $input, api, app, plural, stage, world } from "./core.ts";
 import { renderLayers, updateOverlay } from "./render.ts";
-import { copyExport, downloadZip } from "./inspector.ts";
+import { copyExport, downloadZip, openPreview } from "./inspector.ts";
 import { createNode, setTool } from "./selection.ts";
 import { worldBounds, zoomCmd } from "./view.ts";
 import { openProjectMenu } from "./projects.ts";
@@ -46,14 +46,20 @@ export function exportAction(act: string, zipFmt?: string) {
 export function openExportMenu(open = exportMenu.hidden) {
   if (open) openProjectMenu(false);
   exportMenu.hidden = !open;
-  $("#export-btn").setAttribute("aria-expanded", String(open));
-  if (open) window.weft.events.dispatchEvent(new Event("export-menu"));
+  const btn = $("#export-btn");
+  btn.setAttribute("aria-expanded", String(open));
+  if (open) {
+    const r = btn.getBoundingClientRect();
+    exportMenu.style.top = `${Math.round(r.bottom + 8)}px`;
+    exportMenu.style.right = `${Math.max(12, Math.round(window.innerWidth - r.right))}px`;
+    window.weft.events.dispatchEvent(new Event("export-menu"));
+  }
 }
 // Hide UI keeps the canvas controls: the HUD button flips to "Show UI".
 export function setUiHidden(on = !app.classList.contains("ui-hidden")) {
   app.classList.toggle("ui-hidden", on);
   const b = $("#hud-hide-ui");
-  b.textContent = on ? "Show UI" : "Hide UI";
+  b.textContent = on ? "Show UI" : "Hide";
   b.classList.toggle("show-ui-btn", on);
   b.title = on ? "Show UI (Ctrl+\\)" : "Hide UI (Ctrl+\\)";
   setTimeout(updateOverlay);
@@ -74,6 +80,7 @@ export function setup() {
     if (b.dataset.cmd === "cmdk") return openCmdk(true);
     if (b.dataset.tool) setTool(b.dataset.tool);
   });
+  $("#top-preview-btn").addEventListener("click", () => openPreview(ed.sel || ed.S?.nodes[ed.S.rootId]?.children[0] || ""));
   $("#export-btn").addEventListener("click", () => openExportMenu());
   document.addEventListener("pointerdown", (e) => { if (!exportMenu.hidden && !closestTo(e, "#export-menu, #export-btn")) openExportMenu(false); });
   $("#layer-filter").addEventListener("keydown", (e) => {

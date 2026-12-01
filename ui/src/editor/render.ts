@@ -3,7 +3,7 @@
 // (labels, context bar, agents; ../components/canvas) plus the layer rows for the Layers panel.
 import { WeftRootCss } from "../../../shared/root-css.ts";
 import { ed } from "./state.ts";
-import { $, nodeOf, GRID, SVG_NS, SVG_TAGS, VOID_TAGS, app, commentsPanelEl, elOf, expanded, isArtboard, isDarkColor, isTextNode, markSelected, px, selectedIds, stage, viewKey, world } from "./core.ts";
+import { $, nodeOf, GRID, SVG_NS, SVG_TAGS, VOID_TAGS, app, commentsPanelEl, elOf, expanded, isArtboard, isDarkColor, isTextNode, markSelected, num, px, selectedIds, stage, viewKey, world } from "./core.ts";
 import { renderInspector } from "./inspector.ts";
 import { shareSelection, startEdit } from "./selection.ts";
 import { renderPages } from "./pages.ts";
@@ -15,7 +15,7 @@ export type OverlayCtx = { name: string, preview: boolean, canFlex: boolean, isF
 export type OverlayBox = { x: number, y: number, w: number, h: number, color: string };
 export type OverlayCursor = { nodeId: string, look: boolean, color: string, name: string, sub: string, x: number, y: number, flipX: boolean, flipY: boolean };
 export type Overlay = { labels: OverlayLabel[], ctx: OverlayCtx | null, agents: { boxes: OverlayBox[], cursors: OverlayCursor[] },
-  crumbs: { page: string, artboard: string } };
+  crumbs: { page: string, artboard: string, badge: string, snapped: boolean } };
 export type LayerRow = { id: string, name: string, depth: number, twist: string, draggable: boolean, artboard: boolean, sel: boolean,
   agent: boolean, icon: string, dim: string | null, comments: { count: number, replied: boolean } | null };
 
@@ -179,7 +179,8 @@ export function render() {
   }
   if (ed.sel && !S.nodes[ed.sel]) ed.sel = null;
   if (ed.hoverId && !S.nodes[ed.hoverId]) ed.hoverId = null;
-  stage.style.background = S.nodes[S.rootId].styles.backgroundColor || "";
+  const bg = S.nodes[S.rootId].styles.backgroundColor;
+  stage.style.background = !bg || bg.toLowerCase() === "#eef2f6" ? "" : bg;
   updateGrid();
   $("#stage-page-name").textContent = S.nodes[S.rootId].name || "Page 1";
   renderPages();
@@ -193,9 +194,11 @@ export function render() {
     if (vw) el.style.width = `${vw}px`;
     else el.style.removeProperty("width");
   }
+  const isEmpty = S.nodes[S.rootId].children.length === 0;
+  const prevBtn = document.getElementById("top-preview-btn") as HTMLButtonElement | null;
+  if (prevBtn) prevBtn.disabled = isEmpty;
   const onb = $("#empty-onboarding");
   if (onb) {
-    const isEmpty = S.nodes[S.rootId].children.length === 0;
     onb.hidden = !isEmpty;
     if (isEmpty) {
       const pgName = S.nodes[S.rootId].name || "Page 1";
@@ -233,7 +236,7 @@ function updateGrid() {
   const showMinor = GRID * z >= 6; // 8px cells closer than 6 screen px turn into noise
   st.setProperty("--grid-major", dark ? "rgba(255, 255, 255, 0.14)" : "rgba(10, 11, 13, 0.12)");
   st.setProperty("--grid-minor", showMinor ? (dark ? "rgba(255, 255, 255, 0.06)" : "rgba(10, 11, 13, 0.05)") : "transparent");
-  st.setProperty("--grid-ab-minor", showMinor ? "rgba(0, 0, 255, 0.07)" : "transparent");
+  st.setProperty("--grid-ab-minor", showMinor ? "rgba(59, 102, 245, 0.08)" : "transparent");
 }
 
 export function rectOnStage(el: Element) {
@@ -299,7 +302,7 @@ export function updateOverlay() {
     const vp = ed.viewportOverrides[id] || null;
     const wLabel = vp ? `${vp}px` : hug(st.width);
     const dim = r.w > 180 || vp ? `${wLabel} × ${hug(st.height)} · ${Math.round(ed.view.z * 100)}%` : "";
-    return [{ id, name: S.nodes[id].name, dim, vp, sel: selected.has(id), x: r.x, y: r.y - 20, maxW: Math.max(40, r.w) }];
+    return [{ id, name: S.nodes[id].name, dim, vp, sel: selected.has(id), x: r.x, y: r.y - 24, maxW: Math.max(40, r.w) }];
   });
   const selEl = ed.sel && elOf(ed.sel);
   // Several layers: the selection box goes around all of them (no resize handles), and each gets its own outline.
@@ -355,7 +358,7 @@ export function updateOverlay() {
     const cx = Math.max(12, Math.min(stage.clientWidth - 24, Math.max(...rs.map((r) => r.x + r.w)) - 6));
     const cy = Math.max(12, Math.min(stage.clientHeight - 24, Math.max(...rs.map((r) => r.y + r.h)) - 6));
     return [{
-      nodeId: c.nodeIds[0], look: c.mode === "look", color: c.color || "#d97757", name: c.name || "Agent",
+      nodeId: c.nodeIds[0], look: c.mode === "look", color: c.color || "#b84a27", name: c.name || "Agent",
       sub: [c.tool, c.detail].filter(Boolean).join(" · "),
       x: Math.round(cx), y: Math.round(cy), flipX: cx > stage.clientWidth - 210, flipY: cy > stage.clientHeight - 86,
     }];
@@ -371,7 +374,17 @@ export function updateOverlay() {
   let ab = nodeOf(ed.sel);
   while (ab && ab.parentId !== S.rootId) ab = nodeOf(ab.parentId);
   const abNode = ab || S.nodes[root.children[0]];
-  const crumbs = { page: root.name || "Page 1", artboard: abNode ? abNode.name : (root.children.length ? "" : "Empty canvas") };
+  const snapped = Boolean(ed.guides && (ed.guides.lines.length || ed.guides.gaps.length));
+  let badge = "";
+  if (!root.children.length) badge = "0 layers";
+  else if (snapped) badge = "Snapped";
+  else if (abNode) {
+    const vw = ed.viewportOverrides[abNode.id];
+    const abEl = elOf(abNode.id);
+    const w = vw ?? (abEl ? Math.round(layoutSize(abEl).w) : Math.round(num(abNode.styles.width, 0)));
+    if (w > 0) badge = `${w}px`;
+  }
+  const crumbs = { page: root.name || "Page 1", artboard: abNode ? abNode.name : (root.children.length ? "" : "Empty canvas"), badge, snapped };
   window.weft.overlay = { labels, ctx, agents: { boxes, cursors }, crumbs };
   window.weft.events.dispatchEvent(new Event("overlay"));
 
