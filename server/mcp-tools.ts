@@ -118,7 +118,16 @@ const capList = (list: unknown[], key: string) => (list.length > MAX_LISTED ? { 
 // get_last_step({ historyId }) to see exactly which fields changed. null means no entry was added (a no-op,
 // or a write that doesn't go through mutate/batch — switch_page, set_selection, finish_working_on_nodes, etc.).
 const lastHistoryId = () => getHistoryState().timeline.at(-1)?.id ?? null;
-const writeResult = <T extends Record<string, unknown>>(result: T): T & { historyId: string | null } => ({ ...result, historyId: lastHistoryId() });
+// Arrays keep their shape (and `.length`); the historyId is attached as an own property so destructuring
+// `const [a] = await duplicate_nodes(...)` still works, and `arr.length` reports the duplicate count.
+const writeResult = <T>(result: T): T & { historyId: string | null } => {
+  const historyId = lastHistoryId();
+  if (Array.isArray(result)) {
+    (result as unknown as Record<string, unknown>)["historyId"] = historyId;
+    return result as T & { historyId: string | null };
+  }
+  return { ...(result as Record<string, unknown>), historyId };
+};
 
 // Per-field diff between the before/after versions of a layer in a history patch. For records like `styles`
 // and `attrs`, only the keys that changed are echoed (not the unchanged ones) — agents reading the diff see
@@ -147,10 +156,9 @@ const layerDiff = (before: Layer | null, after: Layer | null): {
     }
     if (Object.keys(sub).length) diff[field] = sub;
   }
-  // Children list membership / order (an update_styles keeps children; write_html's replace mode shifts them).
-  if (b.children.length !== a.children.length || b.children.some((x, i) => x !== a.children[i])) {
-    diff.children = { before: b.children, after: a.children };
-  }
+  // Children list membership is intentionally omitted from the per-field diff: a created/deleted/updated
+  // entry already carries the new child (and `parentId` on it), so echoing the parent's `children` array
+  // would just duplicate the same change. Reorders within the same parent surface as `parentId`-only updates.
   return Object.keys(diff).length ? { status: "updated", diff } : { status: "unchanged" };
 };
 
