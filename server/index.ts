@@ -808,6 +808,11 @@ function outline(nodeId: string = state.rootId, depth: number = 4, { maxLines = 
   const walk = (id: string, lvl: number): void => {
     if (lines.length >= maxLines) { cut = true; return; }
     const n = state.nodes[id];
+    // Defense in depth: a dangling id (mid-update_component, detached child) can sneak into a children list.
+    // Same guard as server/export.ts (PR #91): without it the next access throws "Cannot read properties of
+    // undefined (reading 'styles')" and the whole outline call fails. Returning early keeps the outline usable
+    // for the surrounding tree.
+    if (!n) return;
     const size = n.styles.width || n.styles.height ? ` [${n.styles.width || "auto"} x ${n.styles.height || "auto"}]` : "";
     const txt = n.text ? ` "${n.text.length > 40 ? `${n.text.slice(0, 37)}...` : n.text}"` : "";
     const hidden = lvl >= depth && n.children.length ? ` (+${n.children.length} children)` : "";

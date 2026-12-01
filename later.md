@@ -6,18 +6,6 @@ Use `audit_artboard` and the screenshot diagnostics to find most of these in the
 
 ---
 
-## Bugs (one PR each)
-
-### `get_tree_summary` crashes with `Cannot read properties of undefined (reading 'styles')`
-- **What happens:** every call to `get_tree_summary` (any depth, with or without `nodeId`) returns the error string. The tool is effectively unusable; agents fall back to `get_children` chains, which costs 1–3 round-trips per layer tree.
-- **Fix:** in `server/mcp-tools.ts`, walk past the dangling node (`n` is undefined). Same dangling-id defense added in `server/export.ts` for PR #91 — apply the same guard here.
-
-### `get_screenshot({ nodeId, viewport })` silently picks viewport over nodeId
-- **What happens:** when both are passed, the viewport wins and `nodeId` is dropped without comment. An agent that passes both by reflex gets the cropped PNG and only realises later that it wasn't the layer it asked for.
-- **Fix:** error out with `"pass nodeId OR viewport, not both"`. The earlier `later.md` entry on this was marked done in PR #90, but the description still says both are accepted.
-
----
-
 ## PR #1 — Read-API token reduction
 
 Group: every read tool that returns a fat default payload when the agent only wants a slice.
