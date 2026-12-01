@@ -419,7 +419,9 @@ function jsxBuilder(doc: Doc, roots: string[], { sheet }: { sheet?: Sheet } = {}
   for (const [k, count] of uses) {
     if (count < 2) continue;
     const first = (firstId.get(k) as string);
-    const base = compBase(doc.nodes[first]);
+    const firstNode = doc.nodes[first];
+    if (!firstNode) continue;
+    const base = compBase(firstNode);
     let name = base, i = 2;
     while (names.has(name)) name = `${base}${i++}`;
     names.add(name);
@@ -456,6 +458,7 @@ function jsxBuilder(doc: Doc, roots: string[], { sheet }: { sheet?: Sheet } = {}
   };
   const render = (id: string, depth: number, used: Set<JsxComp>, self: string | null = null): string => {
     const n = doc.nodes[id];
+    if (!n) return "";
     const pad = "  ".repeat(depth);
     const inst = declared.get(id);
     if (inst) {
@@ -499,7 +502,9 @@ function jsxBuilder(doc: Doc, roots: string[], { sheet }: { sheet?: Sheet } = {}
     screen(id: string) {
       const used: Set<JsxComp> = new Set();
       const body = render(id, 2, used, id);
-      return { code: fn(componentName(doc.nodes[id].name), body), deps: used };
+      const n = doc.nodes[id];
+      if (!n) return { code: "", deps: used };
+      return { code: fn(componentName(n.name), body), deps: used };
     },
     components: () => [...comps.values()].filter((c) => c.body),
     component: (c: JsxComp, exported: boolean) => fn(c.name, c.body, exported, c.params || ""),
