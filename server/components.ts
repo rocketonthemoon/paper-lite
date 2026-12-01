@@ -457,8 +457,25 @@ export function createComponentEngine({
 
   function listComponents(doc: Doc = getState()) {
     const counts: Record<string, number> = {};
+    const perPage: Record<string, Record<string, number>> = {};
     for (const n of Object.values(doc.nodes)) {
-      if (n.componentId && !n.componentRootId) counts[n.componentId] = (counts[n.componentId] || 0) + 1;
+      if (!n.componentId) continue;
+      // Only roots count as "an instance" — descendants inside the tree share the same root and would inflate the
+      // count by the slot count.
+      if (n.componentRootId) continue;
+      counts[n.componentId] = (counts[n.componentId] || 0) + 1;
+      // pageId walk is cheap (parent chain until a page); group instances by the page they live on so an agent
+      // answering "where is this component used?" doesn't have to call find_nodes and dedupe by hand.
+      let pid = n.parentId;
+      while (pid) {
+        const p = doc.nodes[pid];
+        if (!p) break;
+        if (doc.pages.includes(pid)) break;
+        pid = p.parentId;
+      }
+      pid = (pid && doc.pages.includes(pid)) ? pid : (doc.pages[0] || null);
+      if (!pid) continue;
+      (perPage[n.componentId] ||= {})[pid] = (perPage[n.componentId][pid] || 0) + 1;
     }
     return Object.values(doc.components || {}).map((c) => ({
       id: c.id,
@@ -467,6 +484,7 @@ export function createComponentEngine({
       classes: c.tree.classes || [],
       slots: collectComponentSlots(c.tree),
       instanceCount: counts[c.id] || 0,
+      instanceCountByPage: perPage[c.id] || {},
     }));
   }
 

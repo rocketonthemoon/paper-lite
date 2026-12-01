@@ -1110,7 +1110,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
       if (body.error || body.result?.isError) throw new Error(body.error?.message || "MCP call failed");
     };
     await callAsAgent("agent-primary", "Claude", "update_styles", { updates: [{ nodeIds: [tid], styles: { opacity: 0.95 } }] });
-    await callAsAgent("agent-reader", "Reviewer", "get_node_info", { nodeId: tid });
+    await callAsAgent("agent-reader", "Reviewer", "get_node_info", { nodeIds: [tid] });
     await waitFor(() => ui.evalJs(`!document.getElementById("top-agent-chip").hidden && document.querySelectorAll("#agents .agent-cursor.look").length >= 1`), "agent chip & outline cursor visible");
 
     const curStyle = await ui.evalJs(`(() => {

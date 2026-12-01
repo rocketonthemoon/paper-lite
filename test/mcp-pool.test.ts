@@ -16,10 +16,10 @@ test("pooled MCP servers stay correct across many sequential and parallel reques
   const board = await mcpCall(srv.baseUrl, "create_artboard", { name: "Pool" });
   for (let i = 0; i < 20; i++) {
     await mcpCall(srv.baseUrl, "update_styles", { updates: [{ nodeIds: [board.id], styles: { opacity: String(i / 100) } }] });
-    assert.equal((await mcpCall(srv.baseUrl, "get_node_info", { nodeId: board.id })).styles.opacity, String(i / 100));
+    assert.equal((await mcpCall(srv.baseUrl, "get_node_info", { nodeIds: [board.id] })).styles.opacity, String(i / 100));
   }
   // An error in one request doesn't poison the server for the next.
-  await assert.rejects(mcpCall(srv.baseUrl, "get_node_info", { nodeId: "missing" }));
+  await assert.rejects(mcpCall(srv.baseUrl, "get_node_info", { nodeIds: ["missing"] }));
   assert.equal((await mcpCall(srv.baseUrl, "get_basic_info")).project.id, (await call("GET", "/api/state")).id);
 
   // Parallel requests from two different agents, more than the pool holds.

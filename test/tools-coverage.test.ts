@@ -262,6 +262,10 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(b.height, "844px");
     assert.equal(b.x, 880, "second board sits 80px right of the first");
     assert.equal(b.id, second.id);
+    // artboardsById: cheap lookup keyed by id, so an agent doesn't have to build the map themselves.
+    const info2 = await ok(B, "get_basic_info");
+    assert.equal(info2.artboardsById[a.id].name, "Desktop", "artboardsById is keyed by artboard id");
+    assert.equal(info2.artboardsById[b.id].width, "390px", "artboardsById returns the same shape as the list entries");
     await fails(B, "create_artboard", { pageId: "nope" }, /not found/);
   });
 
@@ -298,18 +302,18 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(kids.some((k) => k.tag === "script"), false, "<script> is stripped");
     assert.equal(kids.find((k) => k.name === "Bad link")?.tag ?? byTag("a")?.tag, "a");
 
-    const h1 = await ok(B, "get_node_info", { nodeId: title });
+    const h1 = await ok(B, "get_node_info", { nodeIds: [title] });
     assert.equal(h1.path, "Desktop / Hero");
     assert.equal(h1.artboardId, board);
     assert.equal(h1.attrs, undefined, "onclick is dropped");
     assert.deepEqual(h1.children.map((c) => c.tag), ["span", "strong", "span"], "mixed text keeps order");
 
     // `fields` filter: ask only for what you need; default still returns everything.
-    const justStyles = await ok(B, "get_node_info", { nodeId: title, fields: ["styles"] });
+    const justStyles = await ok(B, "get_node_info", { nodeIds: [title], fields: ["styles"] });
     assert.deepEqual(Object.keys(justStyles).sort(), ["styles"], "fields: [...] trims the response");
     assert.equal(justStyles.path, undefined, "path is omitted when not requested");
     assert.equal(justStyles.children, undefined, "children summary is omitted when not requested");
-    const full = await ok(B, "get_node_info", { nodeId: title });
+    const full = await ok(B, "get_node_info", { nodeIds: [title] });
     assert.ok(full.path, "default (no fields) still returns the path");
     assert.ok(full.children, "default (no fields) still returns the children summary");
 
@@ -320,7 +324,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
   await t.test("write_html without parentId creates a new artboard", async () => {
     const res = await ok(B, "write_html", { html: `<div data-name="Loose Board" style="padding:8px">x</div>` });
-    const info = await ok(B, "get_node_info", { nodeId: res.created[0].id });
+    const info = await ok(B, "get_node_info", { nodeIds: [res.created[0].id] });
     assert.equal(info.styles.position, "absolute");
     assert.equal(info.artboardId, res.created[0].id);
     await ok(B, "delete_nodes", { nodeIds: [res.created[0].id] });
@@ -407,23 +411,27 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(got.nodes[0].artboard, "Desktop");
     assert.deepEqual(await ok(B, "set_selection", { nodeIds: [button], zoom: false }), { selected: [button] });
     await fails(B, "set_selection", { nodeIds: ["ghost"] }, /not found/);
+
+    // get_node_info takes exactly one id now (was singular nodeId). Multiple is rejected up-front so the
+    // caller knows to use get_computed_styles / get_children for batch info.
+    await fails(B, "get_node_info", { nodeIds: [title, para] }, /exactly one/);
   });
 
   await t.test("editing tools: update_styles, update_node, set_text_content, rename_nodes", async () => {
     assert.deepEqual(await ok(B, "update_styles", { updates: [{ nodeIds: [title, para], styles: { letterSpacing: "-0.02em", margin: null } }] }), { updated: 2 });
-    const t1 = await ok(B, "get_node_info", { nodeId: title });
+    const t1 = await ok(B, "get_node_info", { nodeIds: [title] });
     assert.equal(t1.styles.letterSpacing, "-0.02em");
     assert.equal(t1.styles.margin, undefined, "null removes a style");
     await fails(B, "update_styles", { updates: [{ nodeIds: [title], styles: { color: "red; background:url(x)" } }] }, /Unsafe/);
     await fails(B, "update_styles", { updates: [{ nodeIds: [title], styles: { "font-size": "12px" } }] }, /camelCase/);
 
     await ok(B, "update_node", { nodeId: para, tag: "h2", styles: { fontSize: 24 } });
-    const p2 = await ok(B, "get_node_info", { nodeId: para });
+    const p2 = await ok(B, "get_node_info", { nodeIds: [para] });
     assert.equal(p2.tag, "h2");
     assert.equal(p2.styles.fontSize, "24px", "numbers become px");
     assert.equal(p2.styles.color, "#ffffff", "styles merge by default");
     await ok(B, "update_node", { nodeId: para, styles: { opacity: 0.5 }, replaceStyles: true });
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: para })).styles, { opacity: "0.5" });
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [para] })).styles, { opacity: "0.5" });
     await fails(B, "update_node", { nodeId: para, tag: "script" }, /not allowed/);
     await fails(B, "update_node", { nodeId: section, tag: "img" }, /can't contain child layers/);
     await fails(B, "update_node", { nodeId: section, tag: "svg" }, /HTML and SVG/);
@@ -432,16 +440,16 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     await fails(B, "update_node", { nodeId: para, attrs: { onclick: "x" } }, /not supported/);
 
     assert.deepEqual(await ok(B, "set_text_content", { updates: [{ nodeId: button, text: "Start now" }] }), { updated: 1 });
-    assert.equal((await ok(B, "get_node_info", { nodeId: button })).text, "Start now");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [button] })).text, "Start now");
     assert.deepEqual(await ok(B, "rename_nodes", { updates: [{ nodeId: button, name: "CTA" }] }), { renamed: 1 });
-    assert.equal((await ok(B, "get_node_info", { nodeId: button })).name, "CTA");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [button] })).name, "CTA");
 
     // Batch update_node + addClasses/removeClasses + update_nodes_matching in single undo steps.
     await ok(B, "update_root_css", { classes: { "p1-badge": { padding: "4px" }, "p1-active": { opacity: "0.9" }, "p1-extra": { gap: "6px" } } });
     await ok(B, "update_node", { nodeId: button, addClasses: ["p1-badge"] });
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: button })).classes, ["p1-badge"]);
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [button] })).classes, ["p1-badge"]);
     await ok(B, "update_node", { nodeId: button, addClasses: ["p1-active"], removeClasses: ["p1-badge"] });
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: button })).classes, ["p1-active"]);
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [button] })).classes, ["p1-active"]);
 
     const batchRes = await ok(B, "update_node", {
       updates: [
@@ -450,12 +458,12 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
       ],
     });
     assert.equal(batchRes.updated, 2);
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: title })).classes, ["p1-badge"]);
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: button })).classes, ["p1-active", "p1-extra"]);
-    assert.equal((await ok(B, "get_node_info", { nodeId: button })).text, "Launch");
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [title] })).classes, ["p1-badge"]);
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [button] })).classes, ["p1-active", "p1-extra"]);
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [button] })).text, "Launch");
     await ok(B, "undo");
-    assert.equal((await ok(B, "get_node_info", { nodeId: title })).classes, undefined, "batch update_node is one undo step");
-    assert.equal((await ok(B, "get_node_info", { nodeId: button })).text, "Start now");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [title] })).classes, undefined, "batch update_node is one undo step");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [button] })).text, "Start now");
 
     const matchRes = await ok(B, "update_nodes_matching", {
       artboardIds: [board],
@@ -464,9 +472,9 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
       removeClasses: ["p1-active"],
     });
     assert.deepEqual(matchRes, { matched: 1, updated: 1, nodeIds: [button] });
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: button })).classes, ["p1-extra"]);
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [button] })).classes, ["p1-extra"]);
     await ok(B, "undo");
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: button })).classes, ["p1-active"]);
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [button] })).classes, ["p1-active"]);
     await fails(B, "update_nodes_matching", { addClasses: ["p1-badge"] }, /Provide at least one filter/);
 
     await ok(B, "update_node", { nodeId: button, classes: [] });
@@ -531,7 +539,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     const del = await ok(B, "delete_nodes", { nodeIds: [dups[0].id, extra.id, dups[0].id] });
     assert.equal(del.deleted, 2, "already-deleted ids are skipped");
-    await fails(B, "get_node_info", { nodeId: extra.id }, /not found/);
+    await fails(B, "get_node_info", { nodeIds: [extra.id] }, /not found/);
   });
 
   await t.test("undo / redo share one history and survive batches", async () => {
@@ -555,18 +563,18 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     const own = await ok(B, "undo");
     assert.equal(own.mode, "selective");
     assert.match(own.step.label, /delete_nodes/);
-    assert.ok(await ok(B, "get_node_info", { nodeId: res.created[0].id }), "the agent's delete is taken back");
-    assert.equal((await ok(B, "get_node_info", { nodeId: title })).name, "Human edit", "the human's edit stays");
+    assert.ok(await ok(B, "get_node_info", { nodeIds: [res.created[0].id] }), "the agent's delete is taken back");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [title] })).name, "Human edit", "the human's edit stays");
     await ok(B, "delete_nodes", { nodeIds: [res.created[0].id] });
     await rename("Human edit 2");
     await ok(B, "undo", { includeUserEdits: true });
-    assert.equal((await ok(B, "get_node_info", { nodeId: title })).name, "Human edit");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [title] })).name, "Human edit");
     await rename("Title");
 
     // A failing batch must not leave partial changes or an undo entry.
-    const name = (await ok(B, "get_node_info", { nodeId: para })).name;
+    const name = (await ok(B, "get_node_info", { nodeIds: [para] })).name;
     await fails(B, "rename_nodes", { updates: [{ nodeId: para, name: "Partial" }, { nodeId: "ghost", name: "x" }] }, /not found/);
-    assert.equal((await ok(B, "get_node_info", { nodeId: para })).name, name, "batch is all-or-nothing");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [para] })).name, name, "batch is all-or-nothing");
   });
 
   await t.test("comments, checkpoints and session titles round-trip over MCP", async () => {
@@ -641,9 +649,9 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     await ok(B, "update_node", { nodeId: title, name: "Experiment" });
     await ok(B, "restore_checkpoint", { id: cp.id });
-    assert.equal((await ok(B, "get_node_info", { nodeId: title })).name, "Title", "restore brings the layer back");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [title] })).name, "Title", "restore brings the layer back");
     await ok(B, "undo");
-    assert.equal((await ok(B, "get_node_info", { nodeId: title })).name, "Experiment", "restore is one undoable step");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [title] })).name, "Experiment", "restore is one undoable step");
     await ok(B, "redo");
     await fails(B, "restore_checkpoint", { id: "ghost" }, /not found/);
 
@@ -758,9 +766,9 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     });
     const [one, two, note] = res.created.map((c) => c.id);
     const value = (await ok(B, "get_children", { nodeId: one }))[0].id;
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: one })).classes, ["stat-card"]);
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: value })).classes, ["stat-value"], "a class used only in a nested rule is defined");
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: two })).classes, ["stat-card"], "an undefined class is dropped");
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [one] })).classes, ["stat-card"]);
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [value] })).classes, ["stat-value"], "a class used only in a nested rule is defined");
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [two] })).classes, ["stat-card"], "an undefined class is dropped");
     assert.ok(res.warnings.some((w) => /\.ghost-class isn't in the root CSS/.test(w)), res.warnings.join("\n"));
     assert.ok(res.warnings.some((w) => /#0000FF is the root variable --color-primary; use var\(--color-primary\)/.test(w)), "raw value that duplicates a variable is flagged");
     assert.ok(res.warnings.some((w) => /var\(--nope\) isn't defined/.test(w)), "unknown variable is flagged");
@@ -773,7 +781,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     await fails(B, "create_node", { parentId: section, classes: ["nope"] }, /\.nope isn't defined in the root CSS/);
     await fails(B, "update_node", { nodeId: one, classes: ["Bad Name"] }, /start with a letter/);
     const extra = await ok(B, "create_node", { parentId: section, tag: "span", text: "Extra", classes: ["muted-text"] });
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: extra.id })).classes, ["muted-text"]);
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [extra.id] })).classes, ["muted-text"]);
     assert.equal((await ok(B, "get_root_css")).usage["muted-text"], 2);
     // Compact & scoped get_root_css (include, classes, format).
     const filtered = await ok(B, "get_root_css", { include: ["vars", "usage", "unused"] });
@@ -797,7 +805,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.deepEqual(Object.keys(cssOnly).sort(), ["css", "definedClasses", "rulesCount", "varsCount"]);
     assert.match(cssOnly.css, /\.stat-card/);
     await ok(B, "update_node", { nodeId: extra.id, classes: [] });
-    assert.equal((await ok(B, "get_node_info", { nodeId: extra.id })).classes, undefined, "[] clears the list");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [extra.id] })).classes, undefined, "[] clears the list");
     await ok(B, "delete_nodes", { nodeIds: [extra.id] });
 
     // Screenshots/computed styles use the same cascade: base class → layer's own styles → states/@media/nested on top.
@@ -839,9 +847,9 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     // Removing a class takes it off every layer, in the same undo step.
     await ok(B, "update_root_css", { classes: { "muted-text": null } });
-    assert.equal((await ok(B, "get_node_info", { nodeId: note })).classes, undefined);
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [note] })).classes, undefined);
     await ok(B, "undo");
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: note })).classes, ["muted-text"], "undo restores the class and its use");
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [note] })).classes, ["muted-text"], "undo restores the class and its use");
     sharedIds = [one, two, note];
   });
 
@@ -911,7 +919,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(onDisk.rules.filter((r) => r.selector === ".nf-hero" && r.media).length, 1, "@media rules merge canonically");
 
     const created = await ok(B, "write_html", { parentId: board, html: `<div class="nf-hero">Hero</div>` });
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: created.created[0].id })).classes, ["nf-hero"]);
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [created.created[0].id] })).classes, ["nf-hero"]);
     assert.equal((created.warnings || []).some((w) => /nf-hero/.test(w)), false);
     await ok(B, "delete_nodes", { nodeIds: [created.created[0].id] });
     await ok(B, "update_root_css", { replace: true, css: prev.css });
@@ -1021,11 +1029,11 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.ok(!res.warnings?.some((w) => /Attribute ".*" is not supported/.test(w)), (res.warnings || []).join("\n"));
     const row = res.created[0].id;
     const [btn, link] = await ok(B, "get_children", { nodeId: row });
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: btn.id })).attrs, { type: "button", role: "switch", "aria-label": "Dark mode", "aria-pressed": "false" });
-    assert.equal((await ok(B, "get_node_info", { nodeId: link.id })).attrs.rel, "noopener noreferrer");
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [btn.id] })).attrs, { type: "button", role: "switch", "aria-label": "Dark mode", "aria-pressed": "false" });
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [link.id] })).attrs.rel, "noopener noreferrer");
 
     await ok(B, "update_nodes_matching", { artboardIds: [board], tag: "button", query: "Attr Btn", attrs: { type: "submit" } });
-    assert.equal((await ok(B, "get_node_info", { nodeId: btn.id })).attrs.type, "submit");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [btn.id] })).attrs.type, "submit");
     await fails(B, "update_nodes_matching", { artboardIds: [board], tag: "button", query: "Attr Btn", attrs: { onclick: "x()" } }, /not supported/);
 
     const html = await ok(B, "get_jsx", { nodeId: row, format: "html" });
@@ -1048,18 +1056,18 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     // aria-label names the layer AND stays an attribute; tabindex is allowed.
     assert.equal(named.name, "Close dialog");
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: named.id })).attrs, { "aria-label": "Close dialog", tabindex: "0" });
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: focusable.id })).attrs, { tabindex: "-1" });
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [named.id] })).attrs, { "aria-label": "Close dialog", tabindex: "0" });
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [focusable.id] })).attrs, { tabindex: "-1" });
     assert.ok(!warnings.some((w) => /tabindex" is not supported/.test(w)), warnings.join("\n"));
 
     // A rejected aria-label leaves no markup in the layer name, and every dropped attribute is warned about.
     assert.doesNotMatch(unsafe.name, /[<>]/);
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: unsafe.id })).attrs || {}, {});
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [unsafe.id] })).attrs || {}, {});
     assert.ok(warnings.some((w) => /Unsafe value for aria-label/.test(w)), warnings.join("\n"));
     assert.ok(warnings.some((w) => /"onclick" isn't allowed; dropped/.test(w)), warnings.join("\n"));
     assert.ok(warnings.some((w) => /"onmouseover" isn't allowed; dropped/.test(w)), warnings.join("\n"));
     assert.ok(warnings.some((w) => /Unsafe value for tabindex/.test(w)), warnings.join("\n"));
-    assert.deepEqual((await ok(B, "get_node_info", { nodeId: big.id })).attrs || {}, {});
+    assert.deepEqual((await ok(B, "get_node_info", { nodeIds: [big.id] })).attrs || {}, {});
 
     const jsx = await ok(B, "get_jsx", { nodeId: row, format: "jsx" });
     assert.match(jsx, /<button aria-label="Close dialog" tabIndex="0">/);
@@ -1155,7 +1163,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
   });
 
   await t.test("rendering: get_screenshot and get_computed_styles", { skip: !browser && "no Chrome/Chromium available" }, async () => {
-    const shot = await call(B, "get_screenshot", { nodeId: section, scale: 1 });
+    const shot = await call(B, "get_screenshot", { nodeIds: [section], scale: 1 });
     assert.equal(shot.isError, false, shot.text);
     const img = shot.result.content.find((c) => c.type === "image");
     assert.equal(img.mimeType, "image/png");
@@ -1171,22 +1179,22 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     // get_node_info stamps box.source so an agent can budget loop turns: "tab" is free (live editor answers),
     // "headless" means a Chrome load was paid. The source is one of those two when a box is returned at all.
-    const info = await ok(B, "get_node_info", { nodeId: section });
+    const info = await ok(B, "get_node_info", { nodeIds: [section] });
     assert.ok(info.box, "section is measurable, so box is present");
     assert.ok(["tab", "headless"].includes(info.box.source), `box.source is one of the documented paths (got ${info.box.source})`);
 
-    const small = await call(B, "get_screenshot", { nodeId: board, scale: 0.5 });
+    const small = await call(B, "get_screenshot", { nodeIds: [board], scale: 0.5 });
     assert.match(small.text, /at scale 0\.5/);
 
     // Multi-viewport responsive screenshot captures on one artboard without duplicating DOM.
-    const multi = await call(B, "get_screenshot", { nodeId: board, widths: [390, 834], scale: 1 });
+    const multi = await call(B, "get_screenshot", { nodeIds: [board], widths: [390, 834], scale: 1 });
     assert.equal(multi.isError, false, multi.text);
     const imgs = multi.result.content.filter((c) => c.type === "image");
     const caps = multi.result.content.filter((c) => c.type === "text");
     assert.equal(imgs.length, 2, "one PNG per requested viewport width");
     assert.match(caps[0].text, /@ 390px · 390×\d+px/);
     assert.match(caps[1].text, /@ 834px · 834×\d+px/);
-    assert.equal((await ok(B, "get_node_info", { nodeId: board })).styles.width, "800px", "saved artboard width unchanged");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [board] })).styles.width, "800px", "saved artboard width unchanged");
 
     const batchShots = await call(B, "get_screenshot", { nodeIds: [board, section], scale: 0.5 });
     assert.equal(batchShots.isError, false, batchShots.text);
@@ -1196,12 +1204,8 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(captions.length, 2);
     assert.match(captions[0].text, new RegExp(board));
     assert.match(captions[1].text, new RegExp(section));
-    await fails(B, "get_screenshot", { nodeId: "ghost" }, /not found/);
+    await fails(B, "get_screenshot", { nodeIds: ["ghost"] }, /not found/);
     await fails(B, "get_screenshot", { nodeIds: [board, "ghost"] }, /not found/);
-
-    // nodeId + viewport is ambiguous (viewport is artboard-relative, so nodeId is silently redundant) —
-    // reject the combination rather than dropping nodeId on the floor.
-    await fails(B, "get_screenshot", { nodeId: section, viewport: { x: 0, y: 0, width: 100, height: 100 } }, /pass either nodeId OR viewport/);
   });
 
   await t.test("diagnostics: audit_artboard and get_screenshot({ diagnostics: true })", { skip: !browser && "no Chrome/Chromium available" }, async () => {
@@ -1239,11 +1243,11 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(audit.audits[0].artboardId, sickAb);
 
     // Responsive width override
-    const wideAudit = await ok(B, "audit_artboard", { nodeId: cleanAb, width: 390 });
+    const wideAudit = await ok(B, "audit_artboard", { nodeIds: [cleanAb], width: 390 });
     assert.equal(wideAudit.audits[0].width, 390);
 
     // Attached diagnostics on get_screenshot
-    const diagShot = await call(B, "get_screenshot", { nodeId: sickAb, diagnostics: true, checkContrast: true });
+    const diagShot = await call(B, "get_screenshot", { nodeIds: [sickAb], diagnostics: true, checkContrast: true });
     assert.equal(diagShot.isError, false, diagShot.text);
     const diagText = diagShot.result.content.filter((c) => c.type === "text").at(-1)?.text;
     const diagJson = JSON.parse(diagText);
@@ -1263,7 +1267,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
       parentId: desktop,
       html: `<div style="padding:16px;background:#ffffff"><p style="margin:0;color:#0a0b0d">Shared text</p></div>`,
     });
-    const linkedAudit = await ok(B, "audit_artboard", { nodeId: desktop });
+    const linkedAudit = await ok(B, "audit_artboard", { nodeIds: [desktop] });
     assert.equal(linkedAudit.audits.length, 2, "linked sibling is audited too");
     const ids = linkedAudit.audits.map((a) => a.artboardId).sort();
     assert.deepEqual(ids, [desktop, mobile].sort(), "both linked artboards appear in the batch");
@@ -1282,7 +1286,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.deepEqual((await ok(B, "get_basic_info")).artboards, []);
 
     const ab = await ok(B, "create_artboard", { name: "On page two" });
-    assert.equal((await ok(B, "get_node_info", { nodeId: ab.id })).pageId, page2.id);
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [ab.id] })).pageId, page2.id);
     assert.equal((await ok(B, "find_nodes", { query: "Title" })).nodes.some((n) => n.page === info0.page.name), true, "find_nodes searches all pages");
 
     assert.deepEqual(await ok(B, "update_page", { pageId: page2.id, name: "Mobile flows", index: 0 }), { id: page2.id, name: "Mobile flows" });
@@ -1291,7 +1295,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal((await ok(B, "get_basic_info")).page.id, first);
 
     await ok(B, "delete_page", { pageId: page2.id });
-    await fails(B, "get_node_info", { nodeId: ab.id }, /not found/);
+    await fails(B, "get_node_info", { nodeIds: [ab.id] }, /not found/);
     await fails(B, "delete_page", { pageId: first }, /at least one page/);
     await fails(B, "switch_page", { pageId: "ghost" }, /not found/);
     await ok(B, "undo");
@@ -1335,15 +1339,21 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     const inst2Children = await ok(B, "get_children", { nodeId: inst2Id });
     const inst1TitleId = inst1Children[1].id;
     const inst2TitleId = inst2Children[1].id;
-    assert.equal((await ok(B, "get_node_info", { nodeId: inst1TitleId })).text, "Stranger Things");
-    assert.equal((await ok(B, "get_node_info", { nodeId: inst2TitleId })).text, "Dark");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst1TitleId] })).text, "Stranger Things");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst2TitleId] })).text, "Dark");
 
     // Manual edit via set_text_content tracks override too
     await ok(B, "set_text_content", { updates: [{ nodeId: inst2TitleId, text: "Dark (S3)" }] });
 
     // Duplicate an instance -> also stays linked
     const [dupInst] = await ok(B, "duplicate_nodes", { nodeIds: [inst1.id] });
-    assert.equal((await ok(B, "list_components")).find((c) => c.id === "nf-card").instanceCount, 3);
+    const nfCard = (await ok(B, "list_components")).find((c) => c.id === "nf-card");
+    assert.equal(nfCard.instanceCount, 3);
+    // instanceCountByPage groups instances by page so an agent answering "where is this component used?"
+    // doesn't have to call find_nodes and dedupe by hand. All three instances are on the current page here.
+    const pageId = (await ok(B, "get_basic_info")).pages.find((p) => p.current).id;
+    assert.equal(nfCard.instanceCountByPage[pageId], 3, "all instances are counted under the current page");
+    assert.equal((Object.values(nfCard.instanceCountByPage) as number[]).reduce((a, b) => a + b, 0), nfCard.instanceCount, "page counts sum to the total");
 
     // Master update propagates class, tag, and a newly appended badge slot across ALL 3 instances while preserving overrides!
     const up = await ok(B, "update_component", {
@@ -1354,34 +1364,34 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(up.updatedInstances, 3);
     assert.equal(up.createdNodes, 3);
 
-    const inst1Info = await ok(B, "get_node_info", { nodeId: inst1.id });
+    const inst1Info = await ok(B, "get_node_info", { nodeIds: [inst1.id] });
     assert.equal(inst1Info.tag, "article");
     assert.deepEqual(inst1Info.classes, ["nf-card", "nf-card-lg"]);
     assert.equal(inst1Info.children.length, 3, "new badge slot added to instance");
-    assert.equal((await ok(B, "get_node_info", { nodeId: inst1TitleId })).text, "Stranger Things", "override preserved after master update");
-    assert.equal((await ok(B, "get_node_info", { nodeId: inst1Children[0].id })).attrs.src, "https://example.com/st.jpg", "poster override preserved");
-    assert.equal((await ok(B, "get_node_info", { nodeId: inst2TitleId })).text, "Dark (S3)", "manual edit override preserved");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst1TitleId] })).text, "Stranger Things", "override preserved after master update");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst1Children[0].id] })).attrs.src, "https://example.com/st.jpg", "poster override preserved");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst2TitleId] })).text, "Dark (S3)", "manual edit override preserved");
 
-    const dupInfo = await ok(B, "get_node_info", { nodeId: dupInst.id });
+    const dupInfo = await ok(B, "get_node_info", { nodeIds: [dupInst.id] });
     assert.equal(dupInfo.tag, "article");
     assert.equal(dupInfo.children.length, 3, "duplicated instance also received new badge slot");
 
     // Undo restores previous master & removes added badge slots atomically
     await ok(B, "undo");
-    assert.equal((await ok(B, "get_node_info", { nodeId: inst1.id })).tag, "div");
-    assert.equal((await ok(B, "get_node_info", { nodeId: inst1.id })).children.length, 2);
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst1.id] })).tag, "div");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst1.id] })).children.length, 2);
     await ok(B, "redo");
-    assert.equal((await ok(B, "get_node_info", { nodeId: inst1.id })).children.length, 3);
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst1.id] })).children.length, 3);
 
     // Create component from existing node + detach + delete component
     const customBox = await ok(B, "create_node", { parentId: desktopBoard.id, name: "Banner", tag: "div", styles: { padding: 8 } });
     const compFromNode = await ok(B, "create_component", { name: "banner-box", nodeId: customBox.id });
     assert.equal(compFromNode.linkedSource, true);
-    assert.equal((await ok(B, "get_node_info", { nodeId: customBox.id })).component.id, "banner-box");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [customBox.id] })).component.id, "banner-box");
 
     const delComp = await ok(B, "delete_component", { component: "nf-card" });
     assert.equal(delComp.detachedInstances, 3);
-    assert.equal((await ok(B, "get_node_info", { nodeId: inst1.id })).component, undefined, "layers stay on canvas detached");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [inst1.id] })).component, undefined, "layers stay on canvas detached");
 
     await ok(B, "delete_component", { component: "banner-box" });
     await ok(B, "delete_nodes", { nodeIds: [mobileBoard.id, desktopBoard.id] });
@@ -1451,7 +1461,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
       html: `<div data-name='${XSS.replace(/'/g, "&#39;")}' style="padding:4px">${XSS.replace(/</g, "&lt;")}</div>`,
     });
     const id = res.created[0].id;
-    assert.equal((await ok(B, "get_node_info", { nodeId: id })).name.includes("</style>"), true, "the name itself is stored verbatim");
+    assert.equal((await ok(B, "get_node_info", { nodeIds: [id] })).name.includes("</style>"), true, "the name itself is stored verbatim");
 
     const render = await (await fetch(`${B}/render/${board}`)).text();
     for (const url of [`${B}/preview/${id}`, `${B}/preview/${id}/frame`]) {
@@ -1558,7 +1568,7 @@ test("persistence: projects and edits survive a restart", { timeout: 60_000 }, a
   assert.deepEqual(root.classes, { saved: { color: "var(--brand)" } });
   assert.deepEqual(root.rules, [{ selector: ".saved:hover", styles: { color: "#000" } }, { selector: ".saved", media: "(max-width: 600px)", styles: { color: "red" } }], "states and @media survive a restart");
   const [shared] = (await ok(B2, "find_nodes", { query: "Shared text" })).nodes;
-  assert.deepEqual((await ok(B2, "get_node_info", { nodeId: shared.id })).classes, ["saved"]);
+  assert.deepEqual((await ok(B2, "get_node_info", { nodeIds: [shared.id] })).classes, ["saved"]);
 });
 
 test("startup survives a corrupt project file and reports it clearly", { timeout: 60_000 }, async (t) => {

@@ -113,7 +113,7 @@ jobs:
               await mcp("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "ci", version: "1.0.0" } }, 1);
               const ab = JSON.parse((await mcp("tools/call", { name: "create_artboard", arguments: { name: "CI Check", width: 320, height: 200 } }, 2)).content[0].text);
               await mcp("tools/call", { name: "write_html", arguments: { parentId: ab.id, html: "<h1 style=\"color:#4c7dff\">CI</h1>" } }, 3);
-              const shot = await mcp("tools/call", { name: "get_screenshot", arguments: { nodeId: ab.id, scale: 0.5 } }, 4);
+              const shot = await mcp("tools/call", { name: "get_screenshot", arguments: { nodeIds: [ab.id], scale: 0.5 } }, 4);
               const img = shot.content.find(c => c.type === "image");
               if (!img || !img.data) throw new Error("Expected PNG screenshot from chrome-headless-shell");
               console.log("Container MCP screenshot OK (" + img.mimeType + ")");
