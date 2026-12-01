@@ -166,6 +166,10 @@ function subtreeKeys(doc: Doc) {
     const hit = memo.get(id);
     if (hit !== undefined) return hit;
     const n = doc.nodes[id];
+    // Defense in depth: a dangling id (mid-update_component, detached child) can sneak into a children list.
+    // Return a stable sentinel key so the recursion terminates; callers guard too, but if this is reached
+    // through n.children.map(keyOf) below we still don't crash the whole zip export.
+    if (!n) return JSON.stringify([null, {}, "", {}, [], []]);
     const key = JSON.stringify([n.tag, n.attrs || {}, n.text || "", exportStyles(n, doc), n.classes || [], n.children.map(keyOf)]);
     memo.set(id, key);
     return key;
@@ -204,6 +208,7 @@ export function toHtml(nodeId?: string, { fontBase = deps.publicUrl, filesBase, 
   if (!markIds && canShareSvgs(doc)) {
     const walk = (id: string): void => {
       const n = doc.nodes[id];
+      if (!n) return;
       if (n.tag === "svg") svgCount.set(keyOf(id), (svgCount.get(keyOf(id)) || 0) + 1);
       else n.children.forEach(walk);
     };
@@ -213,6 +218,9 @@ export function toHtml(nodeId?: string, { fontBase = deps.publicUrl, filesBase, 
 
   const markup = (id: string, depth: number): string => {
     const n = doc.nodes[id];
+    // Same dangling-id defense as elsewhere: a child can be detached mid-update_component and we must not
+    // crash the export on its way out.
+    if (!n) return "";
     const pad = "  ".repeat(depth);
     const cls = [...layerClasses(n, doc), ownClass(n, id)].filter(Boolean).join(" ");
     const attrs = Object.entries(n.attrs || {}).map(([k, v]) => ` ${k}="${escHtml(v)}"`).join("");
@@ -258,6 +266,7 @@ function iconSprite(doc: Doc = deps.getState()): string | null {
   const fromSpec = (sp: any): Shape => ({ tag: sp.tag, attrs: sp.attrs || {}, styles: sp.styles || {}, text: sp.text || "", kids: (sp.children || []).map(fromSpec) });
   const fromNode = (id: string): Shape => {
     const n = doc.nodes[id];
+    if (!n) return { tag: "div", attrs: {}, styles: {}, text: "", kids: [] };
     return { tag: n.tag, attrs: n.attrs || {}, styles: exportStyles(n, doc), text: n.text || "", kids: n.children.filter((c) => doc.nodes[c]).map(fromNode) };
   };
   const shapeKey = (x: Shape): unknown[] => [x.tag, x.attrs, x.styles, x.text, x.kids.map(shapeKey)];
@@ -367,13 +376,21 @@ function jsxBuilder(doc: Doc, roots: string[], { sheet }: { sheet?: Sheet } = {}
   // per distinct parent (icons inside three identical sidebars aren't "used three times"). Declared instances are
   // already components, so they aren't counted.
   const raw: Map<string, number> = new Map();
-  const countAll = (id: string): void => { if (declared.has(id)) return; raw.set(keyOf(id), (raw.get(keyOf(id)) || 0) + 1); doc.nodes[id].children.forEach(countAll); };
+  const countAll = (id: string): void => {
+    if (declared.has(id)) return;
+    const n = doc.nodes[id];
+    if (!n) return;
+    raw.set(keyOf(id), (raw.get(keyOf(id)) || 0) + 1);
+    n.children.forEach(countAll);
+  };
   roots.forEach((r) => doc.nodes[r].children.forEach(countAll));
   const uses: Map<string, number> = new Map();
   const firstId: Map<string, string> = new Map();
   const visit = (id: string): void => {
     if (declared.has(id)) return;
-    const k = keyOf(id), n = doc.nodes[id];
+    const n = doc.nodes[id];
+    if (!n) return;
+    const k = keyOf(id);
     if ((raw.get(k) ?? 0) > 1 && n.children.length) {
       const count = (uses.get(k) || 0) + 1;
       uses.set(k, count);
