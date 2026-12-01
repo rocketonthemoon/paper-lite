@@ -172,7 +172,7 @@ export type McpContext = {
   projects: Record<"list" | "create" | "open" | "rename" | "duplicate" | "remove", Op>,
   pages: Record<"create" | "open" | "update" | "remove", Op>,
   fonts: { list: () => (import("./types.ts").Font & { cssFamily: string })[], add: Op, remove: Op },
-  assets: { list: () => import("./types.ts").Asset[], add: Op, remove: Op, library: any, publicUrl: (file: string) => string },
+  assets: { list: (opts?: { kind?: "asset" | "reference" }) => import("./types.ts").Asset[], add: Op, remove: Op, library: any, publicUrl: (file: string) => string },
   checkpoints: Record<"list" | "save" | "restore", Op>,
   git: Record<"status" | "push" | "pull", Op>,
   comments: Record<"openCount" | "list" | "reply" | "resolve", Op>,
@@ -272,14 +272,21 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("get_node_info", {
-    description: "Everything about one layer: name, tag, text, shared classes, its own camelCase styles, attributes, parent, artboard, ancestor path, child summaries, and a rendered bounding box ({x, y, width, height} relative to its artboard) when the artboard can be measured (live editor tab or headless Chrome). Falls back gracefully without box when the renderer is unavailable.",
-    inputSchema: { nodeId: z.string() },
+    description: "Everything about one layer: name, tag, text, shared classes, its own camelCase styles, attributes, parent, artboard, ancestor path, child summaries, and a rendered bounding box ({x, y, width, height} relative to its artboard) when the artboard can be measured (live editor tab or headless Chrome). Falls back gracefully without box when the renderer is unavailable. Pass fields: [...] to pick only what you need (cheaper when you already have the id and just want classes / styles / box) — e.g. fields: [\"classes\", \"styles\", \"box\"].",
+    inputSchema: {
+      nodeId: z.string(),
+      fields: z.array(z.enum(["id", "name", "tag", "text", "classes", "styles", "attrs", "parentId", "pageId", "artboardId", "box", "component", "path", "children"])).min(1).optional().describe("Subset of fields to return (default: all)"),
+    },
     annotations: READ,
-  }, async ({ nodeId }) => {
+  }, async ({ nodeId, fields }) => {
     const n = ctx.getNode(nodeId);
     if (!ctx.isPage(n.id)) ctx.look([n.id], "get_node_info", n.name);
-    const path = [];
-    for (let p = S().nodes[n.parentId ?? ""]; p && !ctx.isPage(p.id); p = S().nodes[p.parentId ?? ""]) path.unshift(p.name);
+    const want = (k: string) => !fields || fields.includes(k as any);
+    // Build the path only when asked — the parent-chain walk is a few cycles but the joined string is wasted tokens
+    // for an agent that already has the id.
+    const path = want("path")
+      ? (() => { const out = []; for (let p = S().nodes[n.parentId ?? ""]; p && !ctx.isPage(p.id); p = S().nodes[p.parentId ?? ""]) out.unshift(p.name); return out.join(" / "); })()
+      : undefined;
     // Best-effort bounding box: try the live editor tab (cheap, free), fall back to headless Chrome (paid but always
     // works). Only attempt this for layers that live under an artboard — page-level and root-css callers don't have
     // a box to measure. Omit box + return a hint when neither path is available, so the agent can call
@@ -296,7 +303,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       if (width < 1 || height < 1) return undefined;
       return { x, y, width, height };
     };
-    if (!ctx.isPage(n.id)) {
+    if (want("box") && !ctx.isPage(n.id)) {
       try {
         const ab = ctx.artboardOf(n.id);
         try {
@@ -313,15 +320,31 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
         }
       } catch { /* orphan node — artboardOf threw (mid-edit, broken chain) — return without box */ }
     }
-    return text({
-      id: n.id, name: n.name, tag: n.tag, text: n.text || undefined, classes: n.classes?.length ? n.classes : undefined, styles: n.styles, attrs: Object.keys(n.attrs || {}).length ? n.attrs : undefined,
-      parentId: n.parentId, pageId: ctx.pageOf(n.id), artboardId: ctx.isPage(n.id) ? undefined : ctx.artboardOf(n.id),
-      ...(box ? { box } : (!ctx.isPage(n.id) ? { hint: "box unavailable — get_computed_styles({ nodeIds: [\"<id>\"] }) for a one-off measurement" } : {})),
-      ...(n.componentId ? { component: { id: n.componentId, key: n.componentKey, rootId: n.componentRootId, overrides: n.componentOverrides } } : {}),
-      path: path.join(" / "),
-      children: n.children.slice(0, 50).map(summary),
-      ...(n.children.length > 50 ? { childrenTotal: n.children.length, more: `get_children({ nodeId: "${n.id}", offset: 50 }) for the rest` } : {}),
-    });
+    const out: Record<string, unknown> = {};
+    if (want("id")) out.id = n.id;
+    if (want("name")) out.name = n.name;
+    if (want("tag")) out.tag = n.tag;
+    if (want("text")) { const t = n.text || undefined; if (t) out.text = t; }
+    if (want("classes") && n.classes?.length) out.classes = n.classes;
+    if (want("styles")) out.styles = n.styles;
+    if (want("attrs") && Object.keys(n.attrs || {}).length) out.attrs = n.attrs;
+    if (want("parentId")) out.parentId = n.parentId;
+    if (want("pageId")) out.pageId = ctx.pageOf(n.id);
+    if (want("artboardId") && !ctx.isPage(n.id)) out.artboardId = ctx.artboardOf(n.id);
+    if (want("box") && box) out.box = box;
+    if (want("component") && n.componentId) out.component = { id: n.componentId, key: n.componentKey, rootId: n.componentRootId, overrides: n.componentOverrides };
+    if (want("path") && path) out.path = path;
+    if (want("children")) {
+      out.children = n.children.slice(0, 50).map(summary);
+      if (n.children.length > 50) {
+        out.childrenTotal = n.children.length;
+        out.more = `get_children({ nodeId: "${n.id}", offset: 50 }) for the rest`;
+      }
+    }
+    if (want("box") && !box && !ctx.isPage(n.id)) {
+      out.hint = "box unavailable — get_computed_styles({ nodeIds: [\"<id>\"] }) for a one-off measurement";
+    }
+    return text(out);
   });
 
   server.registerTool("find_nodes", {
@@ -471,7 +494,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     inputSchema: {
       include: z.array(z.enum(["vars", "classes", "rules", "definedClasses", "css", "usage", "unused", "unusedClasses", "unusedVars"])).min(1).optional().describe("Subset of fields to return"),
       classes: z.array(z.string()).min(1).optional().describe("Scope to these classes and their referenced variables"),
-      format: z.enum(["summary", "css", "full"]).optional().describe("summary = compact counts/names; css = scoped CSS string + counts; full = full object (default)"),
+      format: z.enum(["summary", "names", "css", "full"]).optional().describe("names = counts + name lists only (cheapest); summary = compact counts/names + per-class usage map; css = scoped CSS string + counts; full = full object (default)"),
     },
     annotations: READ,
   }, async (args) => text(ctx.rootCss.get(args || {})));
@@ -753,10 +776,15 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("get_comments", {
-    description: "Read reviewer comment threads pinned to layers (excludes private comments marked hidden from agents). Marks unread threads as read.",
-    inputSchema: { status: z.enum(["open", "read", "replied", "resolved"]).optional(), nodeId: z.string().optional() },
-    annotations: WRITE,
-  }, async ({ status, nodeId }) => text(ctx.comments.list({ status, nodeId })));
+    description: "Read reviewer comment threads pinned to layers (excludes private comments marked hidden from agents). Pass status as a string OR an array (e.g. [\"open\", \"replied\"]) to filter; summaryOnly: true returns per-thread metadata without message bodies (cheap); markRead: true (default false) bumps open threads' readAt — read-only agent loops usually want it off.",
+    inputSchema: {
+      status: z.union([z.enum(["open", "read", "replied", "resolved"]), z.array(z.enum(["open", "read", "replied", "resolved"])).min(1)]).optional(),
+      nodeId: z.string().optional(),
+      summaryOnly: z.boolean().optional().describe("Return per-thread metadata only (no message bodies). Cheap when there are many threads."),
+      markRead: z.boolean().optional().describe("Mark open threads as read (default false). Pass true when the agent is genuinely reading them."),
+    },
+    annotations: READ,
+  }, async ({ status, nodeId, summaryOnly, markRead }) => text(ctx.comments.list({ status, nodeId, summaryOnly, markRead })));
 
   server.registerTool("reply_to_comment", {
     description: "Reply to a comment thread. By default links your most recent canvas edit step so the reviewer can inspect or undo it directly. A thread the user resolved stays resolved unless you pass reopen: true.",
@@ -784,10 +812,14 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   }, async ({ name }) => text(ctx.checkpoints.save(name)));
 
   server.registerTool("list_checkpoints", {
-    description: "List saved checkpoints (manual and auto) for the open project.",
-    inputSchema: {},
+    description: "List saved checkpoints (manual and auto) for the open project. limit (default 10) caps how many come back; since (ISO timestamp) keeps only checkpoints newer than the cutoff; kind: \"auto\" | \"manual\" filters out the agent-run noise.",
+    inputSchema: {
+      limit: z.number().int().min(1).max(200).optional().describe("Max checkpoints to return (default 10)"),
+      since: z.string().optional().describe("ISO timestamp; only return checkpoints with `at` >= since"),
+      kind: z.enum(["auto", "manual"]).optional().describe("Filter by checkpoint kind"),
+    },
     annotations: READ,
-  }, async () => text(ctx.checkpoints.list()));
+  }, async ({ limit, since, kind }) => text(ctx.checkpoints.list({ limit, since, kind })));
 
   server.registerTool("restore_checkpoint", {
     description: "Restore the open project's pages, layers and root CSS to a saved checkpoint as one undoable step. This rolls back everyone's work since the checkpoint, so it is refused while the user or another agent has edited since, unless force is true. To take back only your own changes, use undo.",
@@ -922,21 +954,24 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
 
   // ---------------------------------------------------------------- assets (uploaded images and files)
   server.registerTool("list_assets", {
-    description: "List uploaded assets (id, name, format, bytes, uploadedAt, url). The url is what you put in <img src=\"…\"> and href=\"…\".",
-    inputSchema: {}, annotations: READ,
-  }, async () => text(ctx.assets.list().map((a) => ({ ...a, url: ctx.assets.publicUrl(a.file) }))));
+    description: "List uploaded assets (id, name, format, bytes, uploadedAt, kind, url). The url is what you put in <img src=\"…\"> and href=\"…\". Pass kind: \"asset\" for designed images (safe to <img> in the canvas) or \"reference\" for documentation the agent should treat as background.",
+    inputSchema: {
+      kind: z.enum(["asset", "reference"]).optional().describe("Filter by kind (default: both)"),
+    }, annotations: READ,
+  }, async ({ kind }) => text(ctx.assets.list(kind ? { kind } : undefined).map((a) => ({ ...a, url: ctx.assets.publicUrl(a.file) }))));
 
   server.registerTool("upload_asset", {
-    description: "Upload an image or other file to the project asset library. Pass either filePath (a path the server can read, like add_font) or fileName + dataBase64 (the file bytes base64-encoded). Returns { id, name, file, format, url } — put `url` in <img src=\"…\"> or href=\"…\". Stored under DATA_DIR/assets/files/ and bundled into project .zip exports.",
+    description: "Upload an image or other file to the project asset library. Pass either filePath (a path the server can read, like add_font) or fileName + dataBase64 (the file bytes base64-encoded). Returns { id, name, file, format, url, kind } — put `url` in <img src=\"…\"> or href=\"…\". Stored under DATA_DIR/assets/files/ and bundled into project .zip exports. Pass kind: \"reference\" for documentation uploads (PDFs, screenshots) so list_assets({ kind: \"asset\" }) can skip them.",
     inputSchema: {
       filePath: z.string().optional().describe("Local path the server can read; gets uploaded to the project asset library"),
       fileName: z.string().optional().describe("File name including extension, e.g. \"hero.png\"; required with dataBase64"),
       dataBase64: z.string().optional().describe("Base64-encoded file bytes; required with fileName"),
       mime: z.string().optional().describe("MIME type override for non-image files"),
+      kind: z.enum(["asset", "reference"]).optional().describe("\"asset\" (default) = designed image safe to embed; \"reference\" = background docs"),
     },
     annotations: { ...WRITE, openWorldHint: true },
-  }, async ({ filePath, fileName, dataBase64, mime }) => {
-    const a = await ctx.assets.add({ filePath, fileName, dataBase64, mime });
+  }, async ({ filePath, fileName, dataBase64, mime, kind }) => {
+    const a = await ctx.assets.add({ filePath, fileName, dataBase64, mime, kind });
     return text({ ...a, url: ctx.assets.publicUrl(a.file) });
   });
 

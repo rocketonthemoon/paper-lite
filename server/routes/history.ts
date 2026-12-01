@@ -10,7 +10,7 @@ export type HistoryRouteDeps = {
   findHistoryIndex: (id: string) => number,
   jumpHistory: (source: string, index: number) => unknown,
   undoLastAgentRun: (source: string) => unknown,
-  publicCheckpoints: () => Checkpoint[],
+  publicCheckpoints: (opts?: { limit?: number, since?: string, kind?: "auto" | "manual" }) => Checkpoint[],
   createCheckpoint: (name: string, opts?: { auto?: boolean, kind?: string }) => Checkpoint,
   restoreCheckpointById: (id: string, source?: string) => Promise<unknown>,
   gitApi: {

@@ -99,8 +99,21 @@ function docSnapshot(doc: Doc = deps.getState()) {
   });
 }
 
-export function publicCheckpoints(list = projectCheckpoints) {
-  return list.map(({ id, name, auto, kind, at, historyId, layerCount, commit }) => ({ id, name, auto, kind, at, historyId, layerCount, commit: commit || null }));
+export function publicCheckpoints({ limit, since, kind }: { limit?: number, since?: string, kind?: "auto" | "manual" } = {}, list = projectCheckpoints) {
+  // Filter first, then sort newest-first, then trim. Without the limit a long session could return 40+ entries.
+  const sinceMs = since ? Date.parse(since) : NaN;
+  const sinceOk = !Number.isNaN(sinceMs);
+  const filtered = list.filter((cp) => {
+    if (sinceOk) {
+      const atMs = Date.parse(cp.at);
+      if (Number.isNaN(atMs) || atMs < sinceMs) return false;
+    }
+    if (kind && cp.kind !== kind) return false;
+    return true;
+  });
+  const sorted = filtered.slice().sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const cap = typeof limit === "number" && limit > 0 ? limit : 10;
+  return sorted.slice(0, cap).map(({ id, name, auto, kind, at, historyId, layerCount, commit }) => ({ id, name, auto, kind, at, historyId, layerCount, commit: commit || null }));
 }
 
 export function historyPayload(): HistoryState {

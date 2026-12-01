@@ -54,8 +54,8 @@ export class AssetLibrary {
     return this.saving;
   }
 
-  list() {
-    return [...this.assets];
+  list({ kind }: { kind?: "asset" | "reference" } = {}) {
+    return kind ? this.assets.filter((a) => (a.kind || "asset") === kind) : [...this.assets];
   }
 
   /** Look up an asset by its stored filename (the segment of the public URL). */
@@ -68,13 +68,14 @@ export class AssetLibrary {
   }
 
   /** Add an upload from a local path or base64 data, return the new asset (and its public URL). */
-  async addUpload({ fileName, data, mime }: { fileName?: string, data: Buffer | string, mime?: string } = {} as any): Promise<Asset> {
+  async addUpload({ fileName, data, mime, kind }: { fileName?: string, data: Buffer | string, mime?: string, kind?: "asset" | "reference" } = {} as any): Promise<Asset> {
     const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data || ""), "base64");
     if (!buf.length) throw new HttpError(400, "Asset file is empty");
     if (buf.length > MAX_BYTES) throw new HttpError(413, `Asset file is larger than ${Math.round(MAX_BYTES / 1024 / 1024)} MB`);
     const name = path.basename(String(fileName || "asset")).replace(/[^\w.\-]/g, "_").slice(0, 200) || "asset";
     const ext = (path.extname(name).slice(1) || "").toLowerCase();
     const format = IMAGE_EXT[ext] ? ext : (ext || null);
+    const cleanKind: Asset["kind"] = kind === "reference" ? "reference" : "asset";
     const id = newId();
     const file = `${id}.${ext || "bin"}`;
     await fs.writeFile(path.join(this.filesDir, file), buf);
@@ -84,17 +85,18 @@ export class AssetLibrary {
       ...(mime && !IMAGE_EXT[ext] ? { mime } : {}),
       bytes: buf.length,
       uploadedAt: new Date().toISOString(),
+      kind: cleanKind,
     };
     this.assets = [...this.assets, asset];
     await this.save();
     return asset;
   }
 
-  async addFromPath(filePath: string): Promise<Asset> {
+  async addFromPath(filePath: string, opts: { kind?: "asset" | "reference" } = {}): Promise<Asset> {
     const stat = await fs.stat(filePath).catch(() => null);
     if (!stat?.isFile()) throw new HttpError(404, `Asset file not found: ${filePath}`);
     if (stat.size > MAX_BYTES) throw new HttpError(413, `Asset file is larger than ${Math.round(MAX_BYTES / 1024 / 1024)} MB`);
-    return this.addUpload({ fileName: path.basename(filePath), data: await fs.readFile(filePath) });
+    return this.addUpload({ fileName: path.basename(filePath), data: await fs.readFile(filePath), kind: opts.kind });
   }
 
   async remove(id: string) {
