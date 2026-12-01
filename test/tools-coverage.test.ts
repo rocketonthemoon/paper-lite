@@ -1353,7 +1353,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     // doesn't have to call find_nodes and dedupe by hand. All three instances are on the current page here.
     const pageId = (await ok(B, "get_basic_info")).pages.find((p) => p.current).id;
     assert.equal(nfCard.instanceCountByPage[pageId], 3, "all instances are counted under the current page");
-    assert.equal(Object.values(nfCard.instanceCountByPage).reduce((a, b) => a + b, 0), nfCard.instanceCount, "page counts sum to the total");
+    assert.equal(Object.values(nfCard.instanceCountByPage).reduce((a, b: number) => a + b, 0), nfCard.instanceCount, "page counts sum to the total");
 
     // Master update propagates class, tag, and a newly appended badge slot across ALL 3 instances while preserving overrides!
     const up = await ok(B, "update_component", {
