@@ -91,7 +91,7 @@ export function replyComment(id: string, { text, author = "you", linkStep = fals
   deps.persist({ touchUpdatedAt: false });
   deps.sendEvent("comments", {
     comments: doc().comments,
-    ...(isAgent ? { replyNotification: { commentId: thread.id, nodeId: thread.nodeId, author: cleanName(author, "Claude"), text: cleanText } } : {}),
+    ...(isAgent ? { replyNotification: { commentId: thread.id, nodeId: thread.nodeId, author: cleanName(author, "Agent"), text: cleanText } } : {}),
   });
   return {
     ...thread,

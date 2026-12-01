@@ -147,7 +147,7 @@ export function connect() {
     if (ed.activeThreadId) renderCommentThread();
     if (data.replyNotification) {
       const rn = data.replyNotification;
-      toast(`${rn.author || "Claude"} replied to your comment`, {
+      toast(`${rn.author || "Agent"} replied to your comment`, {
         agent: true,
         action: "View",
         onAction: () => openCommentThread(rn.commentId),

@@ -112,7 +112,7 @@ export function commentThread() {
       const isAi = m.author !== "you";
       return {
         isAi,
-        initial: isAi ? (m.author || "C")[0].toUpperCase() : "Y",
+        initial: isAi ? (m.author || "A")[0].toUpperCase() : "Y",
         author: isAi ? m.author : "You",
         clock: clock(m.at),
         text: m.text,
@@ -160,7 +160,7 @@ export function commentRows() {
     const linkedCount = (c.messages || []).filter((m) => m.linkedStep).length;
     const resolvedClock = c.resolvedAt || lastMsg?.at || c.createdAt;
     const statusText = c.status === "replied"
-      ? `${lastMsg?.author || "Claude"} replied`
+      ? `${lastMsg?.author || "Agent"} replied`
       : c.status === "read"
         ? `Read ${clock(c.readAt ?? "")}`
         : c.status === "resolved"
