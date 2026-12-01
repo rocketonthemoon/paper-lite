@@ -112,6 +112,20 @@ export function getRootCss(opts: { include?: string[], classes?: string[], forma
     };
   }
 
+  // Truly compact — counts + names only, no per-class usage map (which can be 149 entries × N layers). Most
+  // agents asking "is `dash-card` defined?" don't need the usage array; pass include: ["usage"] for that.
+  if (format === "names") {
+    return {
+      varsCount: Object.keys(scopedVars).length,
+      rulesCount: scopedRules.length,
+      varNames: Object.keys(scopedVars),
+      definedClasses: scopedDefined,
+      classesCount: Object.keys(scopedUsage).length,
+      unusedClassesCount: unusedClasses.length,
+      unusedVarsCount: unusedVars.length,
+    };
+  }
+
   if (format === "css") {
     return {
       css: cssText,

@@ -215,6 +215,9 @@ export type Asset = {
   mime?: string;
   bytes?: number;
   uploadedAt?: string;
+  /** "asset" = designed for <img src=…> / href=…; "reference" = uploaded doc (PDF, screenshot, marketing page) the
+   *  agent should treat as background, not a design asset. Defaults to "asset" when the field is missing on disk. */
+  kind?: "asset" | "reference";
 };
 
 /** An activity session: a run of edits by you or one agent, shown (and revertible) on the dashboard. */

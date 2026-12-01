@@ -304,6 +304,15 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(h1.attrs, undefined, "onclick is dropped");
     assert.deepEqual(h1.children.map((c) => c.tag), ["span", "strong", "span"], "mixed text keeps order");
 
+    // `fields` filter: ask only for what you need; default still returns everything.
+    const justStyles = await ok(B, "get_node_info", { nodeId: title, fields: ["styles"] });
+    assert.deepEqual(Object.keys(justStyles).sort(), ["styles"], "fields: [...] trims the response");
+    assert.equal(justStyles.path, undefined, "path is omitted when not requested");
+    assert.equal(justStyles.children, undefined, "children summary is omitted when not requested");
+    const full = await ok(B, "get_node_info", { nodeId: title });
+    assert.ok(full.path, "default (no fields) still returns the path");
+    assert.ok(full.children, "default (no fields) still returns the children summary");
+
     await fails(B, "write_html", { parentId: board, html: "   " }, /No elements/);
     await fails(B, "write_html", { parentId: "missing", html: "<div>x</div>" }, /not found/);
     await fails(B, "write_html", { mode: "replace", html: "<div>x</div>" }, /targetNodeId/);
@@ -528,8 +537,27 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     const open = await ok(B, "get_comments", { status: "open" });
     assert.ok(open.some((c) => c.id === thread.id && c.layerName === "Title"), "agent sees the open thread with its layer name");
     assert.ok(!open.some((c) => c.id === hidden.id), "threads hidden from agents are not returned");
-    const after = await ok(B, "get_comments", {});
-    assert.equal(after.find((c) => c.id === thread.id).status, "read", "reading marks the thread read");
+    // markRead is opt-in (default false) so read-only agent loops don't silently bump readAt; pass true when the agent
+    // is actually reading the threads.
+    const peeked = await ok(B, "get_comments", {});
+    assert.equal(peeked.find((c) => c.id === thread.id).status, "open", "default get_comments leaves the thread open");
+    const after = await ok(B, "get_comments", { markRead: true });
+    assert.equal(after.find((c) => c.id === thread.id).status, "read", "markRead: true bumps open threads to read");
+
+    // status: string[] — multi-select (open + replied) returns both in one call.
+    await ok(B, "reply_to_comment", { id: thread.id, text: "Again" });
+    const multi = await ok(B, "get_comments", { status: ["open", "replied"] });
+    assert.ok(multi.some((c) => c.id === thread.id), "multi-select status matches replied threads");
+
+    // summaryOnly: per-thread metadata, no message bodies — readAt is still untouched.
+    const sumOnly = await ok(B, "get_comments", { summaryOnly: true });
+    const sum = sumOnly.find((c) => c.id === thread.id);
+    assert.ok(sum, "summaryOnly returns the thread");
+    assert.ok(!("messages" in sum), "summaryOnly omits message bodies");
+    assert.ok(typeof sum.unread === "boolean", "summaryOnly includes an unread flag");
+    assert.equal(typeof sum.lastMessageAt, "string", "summaryOnly includes lastMessageAt");
+    const afterSum = await ok(B, "get_comments", {});
+    assert.equal(afterSum.find((c) => c.id === thread.id).status, "replied", "summaryOnly does not touch readAt");
 
     await ok(B, "update_styles", { updates: [{ nodeIds: [title], styles: { fontSize: 40 } }] });
     const replied = await ok(B, "reply_to_comment", { id: thread.id, text: "Bumped to 40px" });
@@ -553,6 +581,23 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.ok(cp.id);
     const list = await ok(B, "list_checkpoints");
     assert.ok((Array.isArray(list) ? list : list.checkpoints).some((c) => c.id === cp.id && c.name === "Before experiment"));
+
+    // Filter knobs: limit caps, kind filters out auto checkpoints, since trims older ones.
+    const manualCp = await ok(B, "save_checkpoint", { name: "Manual one" });
+    const listWithKind = await ok(B, "list_checkpoints");
+    const manualEntry = listWithKind.find((c) => c.id === manualCp.id);
+    assert.equal(manualEntry.kind, "manual", "manual saves default to kind: manual");
+    const manualOnly = await ok(B, "list_checkpoints", { kind: "manual" });
+    assert.ok(manualOnly.every((c) => c.kind === "manual"), "kind filter drops non-matching checkpoints");
+    assert.ok(manualOnly.some((c) => c.id === manualCp.id), "kind: manual includes the manual save");
+    const autoOnly = await ok(B, "list_checkpoints", { kind: "auto" });
+    assert.ok(autoOnly.every((c) => c.kind === "auto"), "kind: auto only returns auto checkpoints");
+    assert.equal(autoOnly.some((c) => c.id === manualCp.id), false, "kind: auto excludes the manual save");
+    const capped = await ok(B, "list_checkpoints", { limit: 1 });
+    assert.equal(capped.length, 1, "limit caps the response");
+    const recent = await ok(B, "list_checkpoints", { since: new Date(Date.now() - 60_000).toISOString() });
+    assert.ok(recent.length >= 1, "since keeps only checkpoints newer than the cutoff");
+
     await ok(B, "update_node", { nodeId: title, name: "Experiment" });
     await ok(B, "restore_checkpoint", { id: cp.id });
     assert.equal((await ok(B, "get_node_info", { nodeId: title })).name, "Title", "restore brings the layer back");
@@ -700,6 +745,13 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(summaryCss.css, undefined);
     assert.equal(summaryCss.varsCount, 5);
     assert.deepEqual(summaryCss.definedClasses.sort(), ["muted-text", "stat-card", "stat-value"]);
+    // "names" is the truly compact form: counts + name lists only, no per-class usage map.
+    const namesOnly = await ok(B, "get_root_css", { format: "names" });
+    assert.equal(namesOnly.usage, undefined, "format: names omits the per-class usage map");
+    assert.equal(namesOnly.css, undefined);
+    assert.equal(namesOnly.varsCount, 5);
+    assert.deepEqual(namesOnly.definedClasses.sort(), ["muted-text", "stat-card", "stat-value"]);
+    assert.equal(typeof namesOnly.classesCount, "number");
     const cssOnly = await ok(B, "get_root_css", { classes: ["stat-card"], format: "css" });
     assert.deepEqual(Object.keys(cssOnly).sort(), ["css", "definedClasses", "rulesCount", "varsCount"]);
     assert.match(cssOnly.css, /\.stat-card/);
@@ -1327,6 +1379,28 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     await fails(B, "remove_font", { fontId: "builtin-geist" }, /Built-in/);
     await fails(B, "remove_font", { fontId: "ghost" }, /not found/);
     assert.deepEqual((await ok(B, "list_fonts")).map((f) => f.id), fontsBefore.map((f) => f.id));
+  });
+
+  // ---------------------------------------------------------------- assets
+  await t.test("assets: list_assets / upload_asset with kind filter (asset vs reference)", async () => {
+    // Tiny 1×1 PNG, base64 (smallest valid PNG).
+    const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    const refB64 = "JVBERi0xLjQKJeLjz9MKMSAwIG9iago8PC9MZW5ndGggMz4+PnN0cmVhbQp4nDPQM1Qo5ypUMAB4ehkKZWdlAOKhCjEKuAplbmRzdHJlYW0KZW5kb2JqCnRyYWlsZXIKPDwKL1NpemUgMTIKL1Jvb3QgMSAwIFIKPj4Kc3RhcnR4cmVmCjEzCiUlRU9GCg=="; // tiny "PDF" placeholder
+    const designed = await ok(B, "upload_asset", { fileName: "hero.png", dataBase64: pngB64 });
+    assert.equal(designed.kind, "asset", "default upload is kind: asset");
+    const doc = await ok(B, "upload_asset", { fileName: "weft-studio.pdf", dataBase64: refB64, kind: "reference" });
+    assert.equal(doc.kind, "reference", "kind: reference is stored on the upload");
+
+    const all = await ok(B, "list_assets");
+    assert.ok(all.some((a) => a.id === designed.id));
+    assert.ok(all.some((a) => a.id === doc.id));
+    const onlyAssets = await ok(B, "list_assets", { kind: "asset" });
+    assert.ok(onlyAssets.every((a) => a.kind !== "reference"), "kind: asset drops reference docs");
+    const onlyRefs = await ok(B, "list_assets", { kind: "reference" });
+    assert.equal(onlyRefs.length, 1);
+    assert.equal(onlyRefs[0].id, doc.id);
+    await ok(B, "remove_asset", { assetId: designed.id });
+    await ok(B, "remove_asset", { assetId: doc.id });
   });
 
   // ---------------------------------------------------------------- safety

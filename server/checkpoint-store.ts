@@ -203,7 +203,8 @@ export class CheckpointRepo {
     });
   }
 
-  // Checkpoints on `main`, oldest first.
+  // Checkpoints on `main`, oldest first. The MCP layer (server/history.ts publicCheckpoints) applies limit / since
+  // / kind filters; this just returns the full list so the in-memory cache stays authoritative.
   list() {
     return this.run(async () => {
       if (!(await this.head())) return [];

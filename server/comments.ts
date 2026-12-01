@@ -34,11 +34,12 @@ function latestMcpStep(): CommentMessage["linkedStep"] | null {
   return null;
 }
 
-export function listComments({ status, nodeId, agentView = false }: { status?: string, nodeId?: string, agentView?: boolean } = {}) {
+export function listComments({ status, nodeId, agentView = false }: { status?: string | string[], nodeId?: string, agentView?: boolean } = {}) {
+  const statuses = status === undefined ? null : Array.isArray(status) ? (status.length ? new Set(status) : null) : new Set([status]);
   return threads().filter((c) => {
     if (agentView && c.agentsCanSee === false) return false;
     if (nodeId && c.nodeId !== nodeId) return false;
-    if (status && c.status !== status) return false;
+    if (statuses && !statuses.has(c.status)) return false;
     return true;
   });
 }
@@ -124,22 +125,42 @@ export function deleteComment(id: string) {
 }
 
 // get_comments: what agents may see. Reading marks open threads read, so the editor shows the agent has seen them.
-export function mcpGetComments({ status, nodeId }: { status?: string, nodeId?: string } = {}) {
+// `status` accepts a string or an array of strings (OR'd together); "summaryOnly" returns per-thread metadata without
+// message bodies (one call, hundreds of threads ≈ 200 tokens vs ≈ 8k); `markRead` defaults to false so read-only
+// agent loops don't silently bump every thread's readAt.
+export function mcpGetComments({ status, nodeId, summaryOnly, markRead }: { status?: string | string[], nodeId?: string, summaryOnly?: boolean, markRead?: boolean } = {}) {
   const list = listComments({ status, nodeId, agentView: true });
-  const now = new Date().toISOString();
-  let changed = false;
-  for (const c of list) {
-    if (c.status === "open") {
-      c.status = "read";
-      c.readAt = now;
-      changed = true;
-    } else if (!c.readAt && c.status !== "resolved") {
-      c.readAt = now;
-      changed = true;
+  if (markRead) {
+    const now = new Date().toISOString();
+    let changed = false;
+    for (const c of list) {
+      if (c.status === "open") {
+        c.status = "read";
+        c.readAt = now;
+        changed = true;
+      } else if (!c.readAt && c.status !== "resolved") {
+        c.readAt = now;
+        changed = true;
+      }
     }
+    if (changed) saved();
   }
-  if (changed) saved();
   const nodes = doc().nodes;
+  if (summaryOnly) {
+    return list.map((c) => ({
+      id: c.id,
+      nodeId: c.nodeId,
+      pageId: c.pageId,
+      layerName: nodes[c.nodeId]?.name || null,
+      layerDeleted: !nodes[c.nodeId],
+      status: c.status,
+      lastMessageAt: c.messages.length ? c.messages[c.messages.length - 1].at : c.createdAt,
+      messageCount: c.messages.length,
+      unread: c.status === "open" || (!c.readAt && c.status !== "resolved"),
+      createdAt: c.createdAt,
+      ...(c.resolvedAt ? { resolvedAt: c.resolvedAt } : {}),
+    }));
+  }
   return list.map((c) => ({
     ...c,
     layerName: nodes[c.nodeId]?.name || null,

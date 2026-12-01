@@ -6,32 +6,6 @@ Use `audit_artboard` and the screenshot diagnostics to find most of these in the
 
 ---
 
-## PR #1 — Read-API token reduction
-
-Group: every read tool that returns a fat default payload when the agent only wants a slice.
-
-### `get_root_css` "summary" still returns full CSS rules
-- **What happens:** `format: "summary"` is supposed to be compact, but with no `include` filter it dumps 45 vars + 149 classes with full rule text + per-class usage counts. For an agent that just wants to know "is `dash-card` defined?", that's thousands of tokens per call.
-- **Fix:** when `format === "summary"`, default to names + counts only. Require `include: ["vars"]` or `include: ["classes"]` to expand. Or add a new `format: "names"` that's truly compact (just the names list + totals).
-
-### `get_comments` returns every thread and every message body
-- **What happens:** a single call on a project with 19 active threads returned 6–8k tokens — the `status` param is one-of (`open|read|replied/resolved`), so "open + replied" needs two calls. The first call also marks every thread as read (`readAt` updates), which is a side effect the agent may not want.
-- **Fix:** accept `status: string[]` (multi-select) and add a `summaryOnly: true` mode returning `{id, nodeId, status, lastMessageAt, layerName, unread}` per thread without message bodies. Gate the `readAt` side effect behind `markRead: true` (default off for read-only agents).
-
-### `list_checkpoints` returns every entry with no filter
-- **What happens:** after a long editing session, this project has 41 checkpoints; each entry is 6 fields. Most agents want "the last 3" or "since I last worked." The auto `"Before agent run"` checkpoints (16 of 41 here) are pure noise once the agent has read them.
-- **Fix:** add `limit` (default 10), `since` (ISO timestamp), and `kind: "auto" | "manual"` filters.
-
-### `list_assets` doesn't separate design assets from documentation
-- **What happens:** this project has 8 PNGs in the asset library — 6 are reference screenshots (`weft-studio.png`, `weft-dashboard.png`, `weft-agent-activity.png`, etc., 100–320 KB each), the rest are documentation. There's no way for `list_assets` to tell an agent "which of these am I allowed to `<img src=...>`?" The agent can't see the difference without reading file names.
-- **Fix:** on upload, accept an optional `kind: "asset" | "reference"` (default `"asset"`). `list_assets` accepts a `kind` filter. Or expose `unused: true` to list assets that aren't referenced from any layer.
-
-### `get_node_info` always returns `path` and `children` summary
-- **What happens:** for an agent that already has a `nodeId` and just wants to inspect classes/styles/box, the `path: "Editor — Empty / Frame"` (built by walking parent chain) and the per-child summary are wasted tokens. `path` alone is ~30 chars; `children` summary is 50–200 chars per call.
-- **Fix:** add a `fields: string[]` param (e.g. `["classes", "styles", "box"]`) so the agent picks what it needs. Keep the current default for backward compatibility.
-
----
-
 ## PR #2 — `find_nodes` enhancements
 
 Group: make `find_nodes` answer the common "find every X" questions without follow-up calls.
@@ -124,22 +98,17 @@ Group: separate image and text from one tool into two.
 |---|---|---|---|---|
 | 1 | Fix `get_tree_summary` crash | Bugs | removes fallback chain (1–3 calls) | S |
 | 2 | `get_screenshot` `nodeId OR viewport` error | Bugs | prevents silent wrong results | XS |
-| 3 | `get_root_css` summary defaults to names only | #1 | ~3–5k → ~100 | S |
-| 4 | `get_comments` multi-status + summaryOnly | #1 | ~8k → ~200 | S |
-| 5 | `list_checkpoints` `limit`/`since`/`kind` | #1 | ~250 → ~30 | S |
-| 6 | `list_assets` filter by kind | #1 | fewer noise URLs | S |
-| 7 | `get_node_info` `fields` filter | #1 | 1k → 100 | S |
-| 8 | `find_nodes` include classes | #2 | saves N round-trips | S |
-| 9 | `find_nodes` split `name` vs `text` | #2 | fewer false matches | S |
-| 10 | `find_nodes` `component` filter | #2 | saves N round-trips | S |
-| 11 | `find_nodes` `class` filter docs | #2 | surfaces existing feature | XS |
-| 12 | `nodeId`/`nodeIds` standardize | #3 | fewer confused calls | S |
-| 13 | camelCase / kebab-case note | #3 | fewer silent no-ops | XS |
-| 14 | `update_nodes_matching` cross-reference | #3 | saves N round-trips | XS |
-| 15 | `get_basic_info` `artboardsById` | #3 | 1 line per project | XS |
-| 16 | `list_components` `instanceCountByPage` | #3 | saves dedupe call | XS |
-| 17 | `get_jsx` default format `jsx` | #3 | one less param | XS |
-| 18 | `get_screenshot` diagnostics split | #4 | halves response | M |
-| 19 | `get_last_step({ historyId })` | #5 | confirms batched edits | M |
+| 3 | `find_nodes` include classes | #2 | saves N round-trips | S |
+| 4 | `find_nodes` split `name` vs `text` | #2 | fewer false matches | S |
+| 5 | `find_nodes` `component` filter | #2 | saves N round-trips | S |
+| 6 | `find_nodes` `class` filter docs | #2 | surfaces existing feature | XS |
+| 7 | `nodeId`/`nodeIds` standardize | #3 | fewer confused calls | S |
+| 8 | camelCase / kebab-case note | #3 | fewer silent no-ops | XS |
+| 9 | `update_nodes_matching` cross-reference | #3 | saves N round-trips | XS |
+| 10 | `get_basic_info` `artboardsById` | #3 | 1 line per project | XS |
+| 11 | `list_components` `instanceCountByPage` | #3 | saves dedupe call | XS |
+| 12 | `get_jsx` default format `jsx` | #3 | one less param | XS |
+| 13 | `get_screenshot` diagnostics split | #4 | halves response | M |
+| 14 | `get_last_step({ historyId })` | #5 | confirms batched edits | M |
 
 S = small (one screen), XS = extra small (one line), M = medium (new tool or larger refactor).
