@@ -90,7 +90,7 @@ If your client only supports stdio, start the server first, then use the relay:
 | Category | Tools |
 | --- | --- |
 | Projects & pages | `list_projects`, `create_project`, `open_project`, `rename_project`, `duplicate_project`, `delete_project`, `create_page`, `switch_page`, `update_page`, `delete_page` |
-| Authoring | `create_artboard`, `write_html`, `create_node`, `update_styles`, `update_node`, `update_nodes_matching`, `set_text_content`, `rename_nodes`, `duplicate_nodes`, `move_nodes`, `delete_nodes` |
+| Authoring | `create_artboard`, `delete_artboard`, `write_html`, `create_node`, `update_styles`, `update_node`, `update_nodes_matching`, `set_text_content`, `rename_nodes`, `duplicate_nodes`, `move_nodes`, `delete_nodes` |
 | Inspection & selection | `get_guide`, `get_basic_info`, `get_selection`, `set_selection`, `get_tree_summary`, `get_children`, `get_node_info`, `find_nodes`, `get_computed_styles` |
 | Review | `get_screenshot` (one or many widths, optional diagnostics), `audit_artboard` (broken images, overflow, fonts, tap targets, contrast), `get_last_step` (per-node field diff for any past history step) |
 | Components | `list_components`, `create_component`, `instantiate_component`, `update_component`, `delete_component` |
@@ -98,7 +98,7 @@ If your client only supports stdio, start the server first, then use the relay:
 | Icons | `register_icons`, `list_icons`, `delete_icon` |
 | Assets | `list_assets`, `upload_asset`, `remove_asset` |
 | Comments & collaboration | `get_comments`, `reply_to_comment`, `resolve_comment`, `finish_working_on_nodes`, `set_session_title` |
-| Checkpoints & history | `save_checkpoint`, `list_checkpoints`, `restore_checkpoint`, `undo`, `redo` |
+| Checkpoints & history | `save_checkpoint`, `list_checkpoints`, `restore_checkpoint`, `list_history`, `undo`, `redo` |
 | Git remote | `git_status`, `git_push`, `git_pull` |
 | Fonts & export | `list_fonts`, `add_font`, `remove_font`, `get_jsx` |
 

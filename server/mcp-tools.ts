@@ -13,6 +13,10 @@ Work in few, large calls: every tool call costs a full round trip. Write a whole
 
 const GUIDE = `# weft MCP guide
 
+> Tip: pass \`topic\` to fetch one section instead of the whole doc (~1–2 KB instead of ~9 KB):
+> "workspace" | "root-css" | "few-calls" | "workflow" | "html-rules" | "styling" | "quality".
+
+
 ## Workspace
 - Projects (files) hold pages; pages hold artboards; artboards hold layers. One project is open at a time and the user's UI
   shows the same project and page you work on. list_projects / create_project / open_project / rename_project /
