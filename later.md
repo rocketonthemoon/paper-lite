@@ -6,28 +6,6 @@ Use `audit_artboard` and the screenshot diagnostics to find most of these in the
 
 ---
 
-## PR #2 — `find_nodes` enhancements
-
-Group: make `find_nodes` answer the common "find every X" questions without follow-up calls.
-
-### `find_nodes` doesn't return `classes` or `styles`
-- **What happens:** when you search for `dash-card`, the result shape is `{id, name, tag, children, artboard, page}` — no `classes`. To know "is this the dash-card or the dash-card-new?" an agent needs a follow-up `get_node_info` per result. Multiplied across 30 results = 30 round-trips.
-- **Fix:** include `classes: string[]` (cheap — already in state) by default, or behind an `include: ["classes"]` param.
-
-### `find_nodes` conflates layer name and visible text
-- **What happens:** `query: "Hero"` matches "Hero Section" text AND "Editor — Hero Section selected" artboard name AND "weft editing Hero Section" div name. An agent looking for the artboard can't filter to names only.
-- **Fix:** split into `name` (layer name) and `text` (visible content); keep `query` as OR over both for backward compat. The common case "find the button labeled Save" is hard today.
-
-### `find_nodes` has no `component` filter
-- **What happens:** an agent looking for "every instance of `weft-button` component" can't search by component relationship. They have to fall back to searching by layer name and dedupe by hand.
-- **Fix:** add `component: "<componentName>"` filter that uses `state.nodes[id].componentId`. Pair with `list_components` so the agent can discover valid component names.
-
-### `find_nodes` `class` filter is undocumented
-- **What happens:** the schema describes `tag` but doesn't mention the `class` filter — it works, but agents miss it. The whole point (per PR #90's notes) was to avoid re-walking `find_nodes` results to filter by class.
-- **Fix:** add one line to the tool description showing `class: "dash-card"` as an example alongside `tag`.
-
----
-
 ## PR #3 — MCP API consistency fixes
 
 Group: small, mostly one-line changes that tighten the contract across tools.
@@ -98,17 +76,13 @@ Group: separate image and text from one tool into two.
 |---|---|---|---|---|
 | 1 | Fix `get_tree_summary` crash | Bugs | removes fallback chain (1–3 calls) | S |
 | 2 | `get_screenshot` `nodeId OR viewport` error | Bugs | prevents silent wrong results | XS |
-| 3 | `find_nodes` include classes | #2 | saves N round-trips | S |
-| 4 | `find_nodes` split `name` vs `text` | #2 | fewer false matches | S |
-| 5 | `find_nodes` `component` filter | #2 | saves N round-trips | S |
-| 6 | `find_nodes` `class` filter docs | #2 | surfaces existing feature | XS |
-| 7 | `nodeId`/`nodeIds` standardize | #3 | fewer confused calls | S |
-| 8 | camelCase / kebab-case note | #3 | fewer silent no-ops | XS |
-| 9 | `update_nodes_matching` cross-reference | #3 | saves N round-trips | XS |
-| 10 | `get_basic_info` `artboardsById` | #3 | 1 line per project | XS |
-| 11 | `list_components` `instanceCountByPage` | #3 | saves dedupe call | XS |
-| 12 | `get_jsx` default format `jsx` | #3 | one less param | XS |
-| 13 | `get_screenshot` diagnostics split | #4 | halves response | M |
-| 14 | `get_last_step({ historyId })` | #5 | confirms batched edits | M |
+| 3 | `nodeId`/`nodeIds` standardize | #3 | fewer confused calls | S |
+| 4 | camelCase / kebab-case note | #3 | fewer silent no-ops | XS |
+| 5 | `update_nodes_matching` cross-reference | #3 | saves N round-trips | XS |
+| 6 | `get_basic_info` `artboardsById` | #3 | 1 line per project | XS |
+| 7 | `list_components` `instanceCountByPage` | #3 | saves dedupe call | XS |
+| 8 | `get_jsx` default format `jsx` | #3 | one less param | XS |
+| 9 | `get_screenshot` diagnostics split | #4 | halves response | M |
+| 10 | `get_last_step({ historyId })` | #5 | confirms batched edits | M |
 
 S = small (one screen), XS = extra small (one line), M = medium (new tool or larger refactor).

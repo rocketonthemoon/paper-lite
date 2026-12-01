@@ -3,6 +3,7 @@
 // → review (screenshot) → reply_to_comment / finish_working_on_nodes. Every write is one undoable step and shows live in the UI.
 import * as z from "zod";
 import type { Doc } from "./types.ts";
+import { didYouMean } from "./model.ts";
 
 export const SERVER_INSTRUCTIONS = `weft is a live HTML/CSS design canvas. Layers are real DOM nodes styled by the project's shared root CSS (variables + classes) plus camelCase inline overrides.
 Start every session with get_guide (once) and get_basic_info (open project, pages, artboards, fonts, openComments). Use get_selection to see what the user is focused on, and get_comments to check reviewer notes.
@@ -193,7 +194,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     // a parent uses flex/grid to lay children out), call get_computed_styles({ nodeIds: [id] }) — it returns box.
     // Defensive against missing styles object (older model state, mid-edit): fall back to undefined for each prop.
     const s = n.styles || {};
-    return { id, name: n.name, tag: n.tag, text: trunc(n.text), width: s.width, height: s.height, position: s.position, zIndex: s.zIndex, children: n.children.length || undefined };
+    return { id, name: n.name, tag: n.tag, text: trunc(n.text), width: s.width, height: s.height, position: s.position, zIndex: s.zIndex, classes: n.classes?.length ? n.classes : undefined, children: n.children.length || undefined };
   };
   // Linked artboards share a tree: list the other members of the same group as `artboardId`.
   const linkedSiblings = (state: Doc, artboardId: string): string[] => {
@@ -348,12 +349,31 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("find_nodes", {
-    description: "Search layers in the open project (all pages, in document order) by name or text (case-insensitive), optionally filtered by tag, class, and artboard. Each result includes position + zIndex from styles (free, no renderer cost). For the rendered bounding box of any result, call get_computed_styles({ nodeIds: [\"<id>\"] }). Always returns { nodes, more } — `more: true` means results were capped at `limit` (default 30), narrow the query or raise limit. Pass an artboardId from a linked group and you'll get its siblings' layers too (they all share the same tree).",
-    inputSchema: { query: z.string().optional(), tag: z.string().optional(), class: z.string().optional().describe("Filter by shared class name (matches if the layer's class list contains this class; case-sensitive)"), artboardId: z.string().optional(), limit: z.number().int().min(1).max(200).optional() },
+    description: "Search layers in the open project (all pages, in document order) by name, text, or component (case-insensitive substring on name and text), optionally filtered by tag, class, and artboard. name matches only the layer name (not the visible text); text matches only the visible text; query matches name OR text OR id (kept for backward compat — prefer name/text when you want a precise filter). component: \"<componentName>\" returns every instance of that component (discover valid names with list_components). class: \"<sharedClassName>\" matches if the layer's class list contains the class (case-sensitive, exact). Each result includes position + zIndex + classes from styles (free, no renderer cost). For the rendered bounding box of any result, call get_computed_styles({ nodeIds: [\"<id>\"] }). All provided filters AND together. Always returns { nodes, more } — `more: true` means results were capped at `limit` (default 30), narrow the query or raise limit. Pass an artboardId from a linked group and you'll get its siblings' layers too (they all share the same tree).",
+    inputSchema: {
+      query: z.string().optional().describe("Case-insensitive substring; matches name OR text OR id. Kept for backward compat — prefer name or text for precise filters."),
+      name: z.string().optional().describe("Case-insensitive substring match on the layer name only (e.g. name: \"Hero\")."),
+      text: z.string().optional().describe("Case-insensitive substring match on the layer's visible text only."),
+      tag: z.string().optional(),
+      class: z.string().optional().describe("Filter by shared class name (matches if the layer's class list contains this class; case-sensitive, exact token). E.g. class: \"dash-card\"."),
+      component: z.string().optional().describe("Component name (case-sensitive); returns every instance of that component. Discover valid names with list_components."),
+      artboardId: z.string().optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+    },
     annotations: READ,
-  }, async ({ query = "", tag, class: cls, artboardId, limit = 30 }) => {
+  }, async ({ query = "", name, text, tag, class: cls, component, artboardId, limit = 30 }) => {
     const q = query.toLowerCase();
+    const nameQ = name?.toLowerCase();
+    const textQ = text?.toLowerCase();
     const s = S();
+    // Component filter: resolve the name once, fail fast (with a did-you-mean hint) if it doesn't match anything
+    // — same contract as instantiate_component.
+    let componentId: string | undefined;
+    if (component) {
+      const comp = Object.values(s.components || {}).find((c) => c.name === component);
+      if (!comp) throw new Error(`Component "${component}" not found${didYouMean("component", component, Object.values(s.components || {}))}`);
+      componentId = comp.id;
+    }
     const out = [];
     let more = false;
     // Document order (pages, then each tree depth-first), so results read top to bottom like the layers panel.
@@ -369,6 +389,11 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       // Class filter: a layer matches if its class list contains the requested class (case-sensitive, exact
       // token match — passing "btn" matches ".btn" but not ".btn-large"). Empty class list skips early.
       if (cls && !(n.classes || []).includes(cls)) continue;
+      if (componentId && n.componentId !== componentId) continue;
+      // `name`/`text` filters match only the named field; `query` (kept for backward compat) ORs over name+text+id.
+      // All active filters must pass.
+      if (nameQ && !n.name.toLowerCase().includes(nameQ)) continue;
+      if (textQ && !n.text.toLowerCase().includes(textQ)) continue;
       if (q && !n.name.toLowerCase().includes(q) && !n.text.toLowerCase().includes(q) && n.id !== query) continue;
       if (linkedAb) {
         const ab = ctx.artboardOf(n.id);

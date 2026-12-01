@@ -358,6 +358,47 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.deepEqual(classMiss.nodes, []);
     assert.equal(classMiss.more, false);
 
+    // Classes are now returned in the result shape so an agent can tell "is this dash-card or dash-card-new?"
+    // without a follow-up get_node_info per hit.
+    assert.deepEqual(classHit.nodes[0].classes, ["ignored"], "find_nodes results include the layer's classes");
+
+    // name filter: matches only the layer name (not the visible text).
+    const byName = await ok(B, "find_nodes", { name: "Title" });
+    assert.equal(byName.nodes.length, 1);
+    assert.equal(byName.nodes[0].id, title, "name matches the h1's layer name");
+    const byNameHero = await ok(B, "find_nodes", { name: "Hero" });
+    assert.equal(byNameHero.nodes.length, 1);
+    assert.equal(byNameHero.nodes[0].id, section, "name matches the section's layer name");
+
+    // text filter: matches only the visible text (not the layer name).
+    const byText = await ok(B, "find_nodes", { text: "Body copy" });
+    assert.equal(byText.nodes.length, 1);
+    assert.equal(byText.nodes[0].id, para, "text matches the paragraph's visible text");
+
+    // query keeps the loose OR behaviour (name OR text OR id) for backward compat.
+    const byQuery = await ok(B, "find_nodes", { query: "Body copy" });
+    assert.equal(byQuery.nodes.length, 1);
+    assert.equal(byQuery.nodes[0].id, para);
+
+    // name + text AND together: nothing in this project matches both "Hero" name and "Body copy" text.
+    const byBoth = await ok(B, "find_nodes", { name: "Hero", text: "Body copy" });
+    assert.equal(byBoth.nodes.length, 0, "name and text AND together");
+
+    // component filter: discover names with list_components, then filter by name. Use delete_component at the end
+    // so this doesn't bleed into the rest of the suite.
+    await ok(B, "create_component", { name: "HeroCard", html: `<div data-name="Hero Card" style="padding:8px; background:#eee">Hero copy</div>` });
+    const compList = await ok(B, "list_components");
+    assert.ok(compList.some((c) => c.name === "HeroCard"), "list_components shows the new component");
+    const inst1 = (await ok(B, "instantiate_component", { component: "HeroCard", parentId: board })).id;
+    const inst2 = (await ok(B, "instantiate_component", { component: "HeroCard", parentId: board })).id;
+    const compHits = await ok(B, "find_nodes", { component: "HeroCard" });
+    assert.equal(compHits.nodes.length, 2, "component filter returns every instance");
+    const hitIds = compHits.nodes.map((n) => n.id).sort();
+    assert.deepEqual(hitIds, [inst1, inst2].sort(), "every hit is an instance of the named component");
+    await fails(B, "find_nodes", { component: "NoSuchComponent" }, /not found/);
+    // delete_component removes the instances too, leaving the board in the same shape it was before the test.
+    await ok(B, "delete_component", { component: "HeroCard" });
+
     assert.deepEqual((await ok(B, "get_selection")).nodes, []);
     const sel = await fetch(`${B}/api/selection`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: [title, "ghost"] }) });
     assert.equal(sel.status, 200);
