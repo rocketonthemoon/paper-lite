@@ -51,6 +51,14 @@
     ["center", "M2.5 4h11M4.5 8h7M3.5 12h9"],
     ["right", "M2.5 4h11M6.5 8h7M4 12h9.5"],
   ];
+  const alignOps = [
+    ["left", "Align left to parent", "M2.5 2.5v11", [4.5, 4, 8, 3], [4.5, 9, 5, 3]],
+    ["center", "Center horizontally in parent", "M8 2.5v11", [3.5, 4, 9, 3], [5, 9, 6, 3]],
+    ["right", "Align right to parent", "M13.5 2.5v11", [3.5, 4, 8, 3], [6.5, 9, 5, 3]],
+    ["top", "Align top to parent", "M2.5 2.5h11", [4, 4.5, 3, 8], [9, 4.5, 3, 5]],
+    ["middle", "Center vertically in parent", "M2.5 8h11", [4, 3.5, 3, 9], [9, 5, 3, 6]],
+    ["bottom", "Align bottom to parent", "M2.5 13.5h11", [4, 3.5, 3, 8], [9, 6.5, 3, 5]],
+  ] as const;
 </script>
 
 <Section key="node-layout" title={ab ? "Frame" : "Layout"} collapsible={false}>
@@ -66,7 +74,20 @@
   {:else}
     <div class="grid2"><label class="fld wide"><span>Position</span><select data-style="position">{#each ["static", "relative", "absolute"] as p (p)}<option selected={(st.position || "static") === p}>{p}</option>{/each}</select></label></div>
     <div class="grid2"><label class="fld wide"><span>Display</span><select data-style="display">{#each displays as [v, l] (v)}<option value={v} selected={(st.display || "") === v}>{l}</option>{/each}</select></label></div>
+    <div class="sub-h"><span>Align to parent</span></div>
+    <div class="align-bar" role="group" aria-label="Align to parent">
+      {#each alignOps as [op, title, bar, r1, r2] (op)}
+        <button type="button" class="align-btn" data-action="align-op" data-op={op} disabled={!m.canAlign} title={m.canAlign ? title : "Set Position to absolute to align"} aria-label={title}>
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d={bar} stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+            <rect x={r1[0]} y={r1[1]} width={r1[2]} height={r1[3]} rx="0.8" fill="currentColor" />
+            <rect x={r2[0]} y={r2[1]} width={r2[2]} height={r2[3]} rx="0.8" fill="currentColor" opacity="0.65" />
+          </svg>
+        </button>
+      {/each}
+    </div>
   {/if}
+  <label class="check"><input type="checkbox" data-ui="smart-guides" checked={m.smartGuides}> Smart guides <span>Alt+Shift+G</span></label>
 </Section>
 
 <Section key="node-flex" title="Auto layout" collapsible={false}>

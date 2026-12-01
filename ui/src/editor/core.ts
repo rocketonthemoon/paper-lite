@@ -1,5 +1,5 @@
 // Shared basics: tag sets, DOM handles and helpers ($, px, num, elOf…), formatting (clock, ago, plural), the
-// server API wrapper (api, patch) with its error toasts, and the snap-to-grid toggle.
+// server API wrapper (api, patch) with its error toasts, and the snap-to-grid / smart-guides toggles.
 import { ed } from "./state.ts";
 
 const CLIENT = Math.random().toString(36).slice(2);
@@ -115,7 +115,7 @@ export async function api(method: string, url: string, body?: unknown, { onError
 export const patch = (id: string, body: Record<string, unknown>) => api("PATCH", `/api/nodes/${encodeURIComponent(id)}`, body);
 export const patchStyles = (id: string, styles: Record<string, unknown>) => patch(id, { styles });
 
-// Snap state synced with Floating HUD button
+// Snap & Smart Guides state synced with Floating HUD buttons
 export const snapInput = $input("#snap"), snapBtn = $("#snap-btn");
 export function setSnap(on: boolean) {
   snapInput.checked = Boolean(on);
@@ -125,8 +125,20 @@ export function setSnap(on: boolean) {
   localStorage.setItem("weft:snap", snapInput.checked ? "1" : "0");
 }
 
+export const smartGuidesInput = $input("#smart-guides"), guidesBtn = $("#guides-btn");
+export function setSmartGuides(on: boolean) {
+  smartGuidesInput.checked = Boolean(on);
+  ed.smartGuides = smartGuidesInput.checked;
+  guidesBtn.classList.toggle("snap-on", ed.smartGuides);
+  guidesBtn.setAttribute("aria-pressed", String(ed.smartGuides));
+  localStorage.setItem("weft:smart-guides", ed.smartGuides ? "1" : "0");
+  if (ed.S) window.weft?.events.dispatchEvent(new CustomEvent("inspector", { detail: { force: false } }));
+}
+
 // Listeners and initial state; ./index.ts runs each module's setup() once, in startup order.
 export function setup() {
   setSnap(migrateLSKey("weft:snap", "paper-lite:snap") === "1");
   snapBtn.addEventListener("click", () => { setSnap(!snapInput.checked); toast(snapInput.checked ? "Snap 8px on" : "Snap 8px off"); });
+  setSmartGuides(localStorage.getItem("weft:smart-guides") !== "0");
+  guidesBtn.addEventListener("click", () => { setSmartGuides(!ed.smartGuides); toast(ed.smartGuides ? "Smart guides on" : "Smart guides off"); });
 }

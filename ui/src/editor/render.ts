@@ -8,9 +8,10 @@ import { renderInspector } from "./inspector.ts";
 import { shareSelection, startEdit } from "./selection.ts";
 import { renderPages } from "./pages.ts";
 import { renderCommentPins, renderCommentsPanel, updateCommentsBadge } from "./comments.ts";
+import { alignContextModel, renderGuidesOverlay } from "./guides.ts";
 import type { Layer, Comment } from "../../../server/types.ts";
 export type OverlayLabel = { id: string, name: string, dim: string, vp: number | null, sel: boolean, x: number, y: number, maxW: number };
-export type OverlayCtx = { name: string, preview: boolean, canFlex: boolean, isFlex: boolean };
+export type OverlayCtx = { name: string, preview: boolean, canFlex: boolean, isFlex: boolean, multiCount: number, canAlign: boolean, canDistribute: boolean, canTidy: boolean, canWrapFlex: boolean };
 export type OverlayBox = { x: number, y: number, w: number, h: number, color: string };
 export type OverlayCursor = { nodeId: string, look: boolean, color: string, name: string, sub: string, x: number, y: number, flipX: boolean, flipY: boolean };
 export type Overlay = { labels: OverlayLabel[], ctx: OverlayCtx | null, agents: { boxes: OverlayBox[], cursors: OverlayCursor[] },
@@ -310,13 +311,37 @@ export function updateOverlay() {
   const selRect = multiRects.length ? unionOf(multiRects) : selEl ? rectOnStage(selEl) : null;
   const selNode = nodeOf(ed.sel);
   const onStage = selRect && selRect.x + selRect.w > 0 && selRect.x < stage.clientWidth && selRect.y + selRect.h > 44 && selRect.y < stage.clientHeight;
-  const showCtx = Boolean(onStage && selNode && !ed.multi.length && !ed.busy && !ed.editingId && ed.tool === "select");
-  const ctx = showCtx && selNode ? {
-    name: selNode.name,
-    preview: Boolean(isArtboard(selNode.id)), // screens only; layers preview from the inspector header or P
-    canFlex: !VOID_TAGS.has(selNode.tag) && !SVG_TAGS.has(selNode.tag),
-    isFlex: selNode.styles.display === "flex" || selNode.styles.display === "inline-flex",
-  } : null;
+  const isMultiCtx = multiRects.length >= 2;
+  const showCtx = Boolean(onStage && (selNode || isMultiCtx) && !ed.busy && !ed.editingId && ed.tool === "select");
+  let ctx: OverlayCtx | null = null;
+  if (showCtx) {
+    const am = alignContextModel();
+    if (isMultiCtx) {
+      ctx = {
+        name: `${am.count} layers`,
+        preview: false,
+        canFlex: am.canWrapFlex,
+        isFlex: false,
+        multiCount: am.count,
+        canAlign: am.canAlign,
+        canDistribute: am.canDistribute,
+        canTidy: am.canTidy,
+        canWrapFlex: am.canWrapFlex,
+      };
+    } else if (selNode) {
+      ctx = {
+        name: selNode.name,
+        preview: Boolean(isArtboard(selNode.id)), // screens only; layers preview from the inspector header or P
+        canFlex: !VOID_TAGS.has(selNode.tag) && !SVG_TAGS.has(selNode.tag),
+        isFlex: selNode.styles.display === "flex" || selNode.styles.display === "inline-flex",
+        multiCount: 0,
+        canAlign: am.canAlign,
+        canDistribute: false,
+        canTidy: false,
+        canWrapFlex: false,
+      };
+    }
+  }
   const boxes = ed.agentNodes.flatMap(({ id, color }) => {
     const el = elOf(id);
     if (!el) return [];
@@ -363,7 +388,7 @@ export function updateOverlay() {
   const ctxBar = $("#ctx-bar");
   if (showCtx && selRect) {
     ctxBar.style.display = "flex";
-    const abOffset = isArtboard(ed.sel) ? 24 : 8;
+    const abOffset = !isMultiCtx && isArtboard(ed.sel) ? 24 : 8;
     const bw = ctxBar.offsetWidth || 260, bh = ctxBar.offsetHeight || 30;
     ctxBar.style.left = `${Math.max(12, Math.min(Math.max(12, stage.clientWidth - bw - 12), selRect.x))}px`;
     ctxBar.style.top = `${Math.max(48, Math.min(Math.max(48, stage.clientHeight - bh - 68), selRect.y - bh - abOffset))}px`;
@@ -373,6 +398,7 @@ export function updateOverlay() {
   renderCommentPins();
   const hovEl = ed.hoverId && ed.hoverId !== ed.sel && elOf(ed.hoverId);
   placeBox($("#hover-box"), hovEl ? rectOnStage(hovEl) : null);
+  renderGuidesOverlay();
 }
 
 export const ICONS = {

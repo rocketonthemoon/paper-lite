@@ -3,7 +3,9 @@
 // below (inspectorChange, inspectorKeydown, inspectorAction, …).
 import { WeftRootCss } from "../../../shared/root-css.ts";
 import { ed } from "./state.ts";
-import { $, errMsg, api, elOf, inspector, inspectorFoot, num, patch, patchStyles, px, toast } from "./core.ts";
+import { $, errMsg, api, elOf, inspector, inspectorFoot, num, patch, patchStyles, px, setSmartGuides, toast } from "./core.ts";
+import { alignContextModel, alignScopeEffective, runAlignAction, wrapSelectionInFlex } from "./guides.ts";
+import type { AlignAction } from "./align.ts";
 import { classUsage, definedClassList, rootOf, setViewportOverride } from "./render.ts";
 import { duplicateSelected, removeSelected } from "./selection.ts";
 import { zoomCmd } from "./view.ts";
@@ -98,13 +100,29 @@ export function inspectorModel() {
   if (!S) return null;
   if (ed.multi.length) {
     // Several layers: their names and what can be done to all of them (the fields belong to one layer at a time).
-    const nodes = ed.multi.map((id) => S.nodes[id]);
-    return { multi: { count: nodes.length, names: nodes.map((n) => n.name), movable: nodes.filter((n) => n.styles.position === "absolute").length } };
+    const nodes = ed.multi.map((id) => S.nodes[id]).filter(Boolean);
+    const am = alignContextModel();
+    return {
+      multi: {
+        count: nodes.length,
+        names: nodes.map((n) => n.name),
+        movable: nodes.filter((n) => n.styles.position === "absolute" || n.parentId === S.rootId).length,
+        canAlign: am.canAlign,
+        canDistribute: am.canDistribute,
+        canTidy: am.canTidy,
+        canWrapFlex: am.canWrapFlex,
+        scope: alignScopeEffective(),
+        smartGuides: ed.smartGuides,
+      },
+    };
   }
   const n = ed.sel ? S.nodes[ed.sel] : null;
+  const artboard = Boolean(n && n.parentId === S.rootId);
   return {
     node: n || null,
-    artboard: Boolean(n && n.parentId === S.rootId),
+    artboard,
+    canAlign: Boolean(n && !artboard && n.styles.position === "absolute"),
+    smartGuides: ed.smartGuides,
     page: S.nodes[S.rootId],
     cssJsonOpen: ed.cssJsonOpen,
     fontLib: ed.fontLib,
@@ -261,6 +279,7 @@ export function inspectorChange(e: Event) {
   const S = ed.S;
   if (!S) return;
   if (t.dataset.page) return patchStyles(S.rootId, { backgroundColor: t.value || null });
+  if (t.dataset.ui === "smart-guides") { setSmartGuides(t.checked); toast(t.checked ? "Smart guides on" : "Smart guides off"); return; }
   if (t.id === "root-css") return;
   if (!ed.sel) return;
   if (t.dataset.classAdd !== undefined) {
@@ -369,8 +388,18 @@ export async function inspectorAction(b: HTMLElement) {
   }
   if (act === "add-image-url") { return promptAndAddImageFromUrl(); }
   if (act === "add-image-file") { return pickAndAddImages(); }
+  if (act === "toggle-smart-guides") { setSmartGuides(!ed.smartGuides); toast(ed.smartGuides ? "Smart guides on" : "Smart guides off"); return; }
+  if (act === "align-scope") {
+    const next = b.dataset.scope === "parent" ? "parent" : "selection";
+    ed.alignScope = next;
+    localStorage.setItem("weft:align-scope", next);
+    return renderInspector(true);
+  }
   const S = ed.S;
-  if (!ed.sel || !S) return;
+  if (!S) return;
+  if (act === "align-op" && b.dataset.op) return runAlignAction(b.dataset.op as AlignAction);
+  if (act === "wrap-flex") return wrapSelectionInFlex();
+  if (!ed.sel) return;
   if (act === "fetch-image-url") { return promptAndFetchImageToAsset(ed.sel); }
   if (act === "zoom-sel") return zoomCmd("selection");
   if (act === "preview") return openPreview(ed.sel);
@@ -404,10 +433,21 @@ export async function inspectorAction(b: HTMLElement) {
 
 // The context bar's buttons (../components/canvas/ContextBar.svelte), on the selected layer.
 export function ctxAction(act: string) {
+  if (!ed.sel && !ed.multi.length) return;
+  if (act === "wrap-flex") return wrapSelectionInFlex();
+  if (act === "align-left") return runAlignAction("left");
+  if (act === "align-center") return runAlignAction("center");
+  if (act === "align-right") return runAlignAction("right");
+  if (act === "align-top") return runAlignAction("top");
+  if (act === "align-middle") return runAlignAction("middle");
+  if (act === "align-bottom") return runAlignAction("bottom");
+  if (act === "distribute-h") return runAlignAction("distribute-h");
+  if (act === "distribute-v") return runAlignAction("distribute-v");
+  if (act === "tidy") return runAlignAction("tidy");
+  if (act === "duplicate") return duplicateSelected();
   if (!ed.sel) return;
   if (act === "copy") return copyExport("html", ed.sel);
   if (act === "preview") return openPreview(ed.sel);
-  if (act === "duplicate") return duplicateSelected();
   if (act === "flex") return toggleFlex(ed.sel);
   if (act === "comment") return openNewComment(ed.sel);
 }

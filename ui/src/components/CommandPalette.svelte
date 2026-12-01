@@ -30,7 +30,7 @@
       const hay = it.search || `${it.label} ${it.dim || ""} ${it.group} ${it.kbd}`.toLowerCase();
       return terms.every((t) => hay.includes(t));
     }).slice(0, 30)
-    : entries.slice(0, 14));
+    : entries.slice(0, 20));
   const active = $derived(Math.min(idx, Math.max(0, items.length - 1)));
 
   // Keep the highlighted row in view.

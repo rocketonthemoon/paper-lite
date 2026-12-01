@@ -353,6 +353,39 @@
   #ctx-bar button:hover { background: var(--fill); }
   #ctx-bar button.primary-act { background: var(--ink); color: #fff; font-weight: 600; }
   #ctx-bar button.primary-act:hover { background: #3a3a3c; }
+  #ctx-bar button.ctx-ic { width: 26px; padding: 0; justify-content: center; color: var(--text-2); }
+  #ctx-bar button.ctx-ic:hover:not(:disabled) { color: var(--text); }
+  #ctx-bar button:disabled { opacity: 0.35; cursor: default; }
+
+  #guides-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 12; display: none; overflow: hidden; }
+  #guides-svg { width: 100%; height: 100%; display: block; }
+  #guides-badges { position: absolute; inset: 0; pointer-events: none; }
+  .guide-pill {
+    position: absolute; transform: translate(-50%, -50%);
+    font-family: var(--font-mono); font-size: 10px; font-weight: 700; line-height: 16px;
+    padding: 0 6px; border-radius: 999px; white-space: nowrap; font-variant-numeric: tabular-nums;
+  }
+  .guide-pill.center { background: var(--live-fill); color: var(--live-text); border: 1px solid var(--live); }
+  .guide-pill.gap { background: var(--panel); color: var(--accent-text); border: 1px solid var(--accent); }
+  .guide-pill.dist { background: var(--panel); color: var(--agent-text); border: 1px solid var(--agent); }
+  .guide-hud {
+    position: absolute; transform: translate(-50%, -100%);
+    background: var(--ink); color: #fff; font-family: var(--font-mono); font-size: 10px; font-weight: 600;
+    line-height: 18px; padding: 1px 8px; border-radius: 6px; white-space: nowrap;
+    font-variant-numeric: tabular-nums; box-shadow: var(--shadow-float);
+  }
+  .guide-hud-centered { color: var(--live); font-weight: 700; }
+
+  .align-bar { display: flex; align-items: center; gap: 2px; background: var(--fill); border-radius: 8px; padding: 3px; }
+  .align-btn {
+    flex: 1; height: 26px; border: 1px solid transparent; background: none; color: var(--text-2);
+    border-radius: 6px; cursor: pointer; display: grid; place-items: center; padding: 0;
+  }
+  .align-btn:hover:not(:disabled) { background: var(--panel); border-color: var(--line-2); color: var(--text); }
+  .align-btn:disabled { opacity: 0.35; cursor: default; }
+  .align-row { display: flex; align-items: center; gap: 6px; }
+  .align-row .align-bar { flex: 1; min-width: 0; }
+  .align-scope { height: 24px; padding: 0 8px; font-size: 11px; }
 
   .agent-box { position: absolute; border: 1.5px dashed var(--agent); border-radius: 10px; }
 
@@ -1116,6 +1149,7 @@
     <div id="grid" aria-hidden="true"></div>
     <div id="world"></div>
     <div id="overlay">
+      <div id="guides-overlay" aria-hidden="true"><svg id="guides-svg"></svg><div id="guides-badges"></div></div>
       <div id="labels"></div>
       <div id="multi-boxes" aria-hidden="true"></div>
       <div id="hover-box" class="box"></div>
@@ -1143,6 +1177,9 @@
       <span class="hud-sep"></span>
       <input type="checkbox" id="snap" hidden>
       <button type="button" class="hud-btn" id="snap-btn" title="Show the 8px grid and snap moves and resizes to it (Shift+G)">Snap 8px</button>
+      <span class="hud-sep"></span>
+      <input type="checkbox" id="smart-guides" hidden checked>
+      <button type="button" class="hud-btn snap-on" id="guides-btn" aria-pressed="true" title="Toggle magnetic smart alignment guides (Alt+Shift+G)">Guides</button>
       <span class="hud-sep"></span>
       <div style="position:relative">
         <button type="button" class="hud-btn hud-zoom" id="zoom-btn" aria-haspopup="menu" aria-expanded="false" title="Zoom">100%</button>

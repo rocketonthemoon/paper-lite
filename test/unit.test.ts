@@ -726,3 +726,123 @@ test("root CSS: width-only @media rules keep source order so the cascade matches
   assert.equal(hoisted.rules[0].media, undefined, "base rule hoists above the @media block that follows it in source");
   assert.equal(hoisted.rules[1].media, "(max-width: 640px)", "the @media block stays in its original source position");
 });
+
+test("auto-alignment math: page-center priority, sibling edges, equal gaps, hysteresis, bypass, resize & align/distribute", async () => {
+  const { computeSnapGuides, computeDistanceGuides, computeAlignUpdates } = await import("../ui/src/editor/align.ts");
+  const parentRect = { x: 0, y: 0, w: 400, h: 600 };
+
+  // 1. Page center priority over nearby sibling edge
+  const centerRes = computeSnapGuides(
+    { x: 152, y: 80, w: 100, h: 40 }, // centerX = 202 (2px from parent center 200)
+    {
+      parentRect,
+      siblings: [{ id: "s1", rect: { x: 148, y: 200, w: 80, h: 40 } }], // left = 148 (4px from 152)
+    },
+    { zoom: 1 },
+  );
+  assert.equal(centerRes.rect.x, 150, "page-center wins over slightly further/lower-priority sibling edge");
+  assert.equal(centerRes.centeredX, true);
+  assert.ok(centerRes.lines.some((l) => l.axis === "x" && l.kind === "page-center" && l.coord === 200));
+
+  // 2. Sibling edge alignment + ticks
+  const edgeRes = computeSnapGuides(
+    { x: 43, y: 120, w: 80, h: 40 },
+    { parentRect, siblings: [{ id: "s1", rect: { x: 40, y: 20, w: 100, h: 40 } }] },
+    { zoom: 1 },
+  );
+  assert.equal(edgeRes.rect.x, 40);
+  const edgeLine = edgeRes.lines.find((l) => l.axis === "x" && l.coord === 40);
+  assert.ok(edgeLine && edgeLine.ticks && edgeLine.ticks.length >= 2);
+
+  // 3. Equal-gap insertion between two siblings
+  const gapRes = computeSnapGuides(
+    { x: 123, y: 60, w: 60, h: 40 },
+    {
+      parentRect: null,
+      siblings: [
+        { id: "a", rect: { x: 0, y: 60, w: 100, h: 40 } },
+        { id: "b", rect: { x: 200, y: 60, w: 100, h: 40 } },
+      ],
+    },
+    { zoom: 1 },
+  );
+  assert.equal(gapRes.rect.x, 120, "snaps cleanly to 20px gap on both left and right");
+  assert.equal(gapRes.gaps.length, 2);
+  assert.deepEqual(gapRes.gaps.map((g) => g.size), [20, 20]);
+
+  // 4. Parent padding snapping
+  const padRes = computeSnapGuides(
+    { x: 27, y: 100, w: 80, h: 40 },
+    { parentRect, parentPadding: { top: 24, right: 24, bottom: 24, left: 24 }, siblings: [] },
+    { zoom: 1 },
+  );
+  assert.equal(padRes.rect.x, 24);
+  assert.ok(padRes.lines.some((l) => l.kind === "padding" && l.coord === 24));
+
+  // 5. Zoom-normalized threshold & sticky hysteresis exit
+  const zoomLocked = computeSnapGuides(
+    { x: 158, y: 50, w: 100, h: 40 }, // 8px from 150 -> snapped at 50% zoom (threshold = 12px)
+    { parentRect, siblings: [] },
+    { zoom: 0.5 },
+  );
+  assert.equal(zoomLocked.rect.x, 150);
+  const stayLocked = computeSnapGuides(
+    { x: 157, y: 50, w: 100, h: 40 }, // 7px from lock (> 6px enter threshold, <= 8.1px exitThreshold at 100% zoom)
+    { parentRect, siblings: [] },
+    { zoom: 1, prevLock: { x: { snapped: 150, kind: "page-center" } } },
+  );
+  assert.equal(stayLocked.rect.x, 150, "hysteresis holds snap within exit threshold");
+  const released = computeSnapGuides(
+    { x: 162, y: 50, w: 100, h: 40 }, // 12px away > exitThreshold (8.1px)
+    { parentRect, siblings: [] },
+    { zoom: 1, prevLock: { x: { snapped: 150, kind: "page-center" } } },
+  );
+  assert.equal(released.rect.x, 162);
+
+  // 6. Ctrl bypass & grid fallback
+  const bypassed = computeSnapGuides({ x: 152, y: 83, w: 100, h: 40 }, { parentRect, siblings: [] }, { bypass: true, snapGrid: true, gridSize: 8 });
+  assert.deepEqual(bypassed.rect, { x: 152, y: 83, w: 100, h: 40 });
+  assert.equal(bypassed.lines.length, 0);
+
+  const gridOnly = computeSnapGuides({ x: 152, y: 83, w: 100, h: 40 }, { parentRect, siblings: [] }, { smartGuides: false, snapGrid: true, gridSize: 8 });
+  assert.deepEqual(gridOnly.rect, { x: 152, y: 80, w: 100, h: 40 });
+  assert.equal(gridOnly.lines.length, 0);
+
+  // 7. Resize right-edge snapping to sibling edge
+  const resizeRes = computeSnapGuides(
+    { x: 40, y: 40, w: 98, h: 40 }, // right = 138, 2px from sibling right 140
+    { parentRect, siblings: [{ id: "s1", rect: { x: 40, y: 120, w: 100, h: 40 } }] },
+    { edges: { right: true }, zoom: 1 },
+  );
+  assert.equal(resizeRes.rect.w, 100);
+
+  // 8. Alt distance guides
+  const dists = computeDistanceGuides(
+    { x: 140, y: 100, w: 60, h: 40 },
+    { parentRect, siblings: [{ id: "left", rect: { x: 20, y: 100, w: 80, h: 40 } }] },
+  );
+  assert.equal(dists.find((d) => d.axis === "x" && d.target === "sibling")?.size, 40);
+  assert.equal(dists.find((d) => d.axis === "x" && d.target === "parent")?.size, 200);
+  assert.equal(dists.find((d) => d.axis === "y" && d.from === 0)?.size, 100);
+
+  // 9. Align / Distribute / Tidy helpers
+  const items = [
+    { id: "a", rect: { x: 10, y: 20, w: 50, h: 30 }, movable: true },
+    { id: "b", rect: { x: 100, y: 28, w: 60, h: 40 }, movable: true },
+    { id: "c", rect: { x: 260, y: 14, w: 40, h: 30 }, movable: true },
+    { id: "d", rect: { x: 500, y: 500, w: 40, h: 40 }, movable: false },
+  ];
+  assert.deepEqual(computeAlignUpdates(items, "top", { x: 0, y: 0, w: 400, h: 300 }), [
+    { id: "a", top: 0 },
+    { id: "b", top: 0 },
+    { id: "c", top: 0 },
+  ]);
+  assert.deepEqual(computeAlignUpdates(items, "distribute-h"), [
+    { id: "b", left: 130 },
+  ]);
+  assert.deepEqual(computeAlignUpdates(items, "tidy"), [
+    { id: "a", top: 14 },
+    { id: "b", left: 132, top: 14 },
+    { id: "c", left: 264 },
+  ]);
+});
