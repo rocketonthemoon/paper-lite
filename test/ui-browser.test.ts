@@ -248,7 +248,7 @@ test("browser E2E: Light Precision UI, Command Palette (250+ layers), HUD, Conte
     </div>`,
   });
   const found = await mcpCall(srv.baseUrl, "find_nodes", { query: "Deep Target Label" });
-  const deepId = found[0].id;
+  const deepId = found.nodes[0].id;
   await mcpCall(srv.baseUrl, "update_styles", {
     updates: [{ nodeIds: [deepId], styles: { borderRadius: 6 } }],
   });
@@ -505,7 +505,7 @@ test("browser: edits arrive as patches and only changed canvas elements are rebu
     parentId: ab.id,
     html: `<div data-name="List" style="display:flex;flex-direction:column;gap:4px">${Array.from({ length: 40 }, (_, i) => `<p data-name="Item ${i}">Item ${i}</p>`).join("")}</div>`,
   });
-  const list = (await mcpCall(srv.baseUrl, "find_nodes", { query: "List" })).find((n) => n.name === "List").id;
+  const list = (await mcpCall(srv.baseUrl, "find_nodes", { query: "List" })).nodes.find((n) => n.name === "List").id;
   const items = (await rest("GET", "/api/state")).nodes[list].children;
 
   await cdp.send("Page.navigate", { url: srv.baseUrl });
