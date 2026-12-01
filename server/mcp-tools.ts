@@ -429,7 +429,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("get_screenshot", {
-    description: "PNG screenshot of one or more layers/artboards rendered exactly like the canvas/export (headless Chrome). Pass nodeIds: [<id>] for one or many, or omit for the user's selection / first artboard. Pass width or widths ([390, 834, 1440]) to test @media breakpoints at multiple viewports without duplicating layers, and diagnostics: true to also run DOM/layout/font/image health checks. Pass viewport: {x, y, width, height} to capture only an artboard-relative rectangle instead of the full target — much smaller PNG for inspecting a single region; the same region is captured for every nodeId in the batch. nodeIds take the hex ids from get_tree_summary or get_node_info — names like \"Headline\" won't match anything in the DOM.",
+    description: "PNG screenshot of one or more layers/artboards rendered exactly like the canvas/export (headless Chrome). Pass nodeIds: [<id>] for one or many, or omit for the user's selection / first artboard. Pass width or widths ([390, 834, 1440]) to test @media breakpoints at multiple viewports without duplicating layers. Pass viewport: {x, y, width, height} to capture only an artboard-relative rectangle instead of the full target — much smaller PNG for inspecting a single region; the same region is captured for every nodeId in the batch. By default each PNG is paired with a one-line audit summary (broken images / overflows / missing fonts / tap targets / contrast / overlap / stacking) so layout issues show up alongside the image without paying for the full report — pass diagnostics: \"full\" to also get the full diagnostics JSON, or omit the audit entirely with diagnostics: \"off\". For a diagnostics-only run with no PNG (faster, no render), use audit_artboard. nodeIds take the hex ids from get_tree_summary or get_node_info — names like \"Headline\" won't match anything in the DOM.",
     inputSchema: {
       nodeIds: z.array(z.string()).min(1).max(12).optional().describe("One or more layers/artboards to capture (default: user's selection or first artboard on the current page)"),
       scale: z.number().min(0.1).max(3).optional().describe("Default 1; large frames are capped at 1600px on the long edge"),
@@ -441,12 +441,12 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
         width: z.number().positive().max(4096),
         height: z.number().positive().max(4096),
       }).optional().describe("Artboard-relative rectangle to capture instead of the full target. width/height in px; output PNG is clipped to this rectangle so a small region yields a small payload. Coordinates may extend beyond the artboard bounds but the captured region is still clipped to the rendered DOM."),
-      diagnostics: z.boolean().optional().describe("Attach DOM & rendering health diagnostics (broken images, overflows, missing fonts, tap targets, sibling overlap, stacking)"),
-      checkContrast: z.boolean().optional().describe("When diagnostics is true, also check WCAG text contrast ratios"),
-      checkTapTargets: z.boolean().optional().describe("When diagnostics is true, override mobile (<44px) tap-target checking"),
+      diagnostics: z.enum(["off", "summary", "full"]).optional().describe("Audit attachment: 'summary' (default) appends a one-line findings count; 'full' appends the complete diagnostics JSON (~50 lines); 'off' skips the audit entirely. The audit runs in the same Chrome session as the screenshot, so summary/full add no extra render cost — only off skips the work. For diagnostics without a PNG, use audit_artboard."),
+      checkContrast: z.boolean().optional().describe("Include WCAG text contrast ratios in the audit (default off)"),
+      checkTapTargets: z.boolean().optional().describe("Override mobile (<44px) tap-target checking — when unset, the audit enables it for widths <= 480px"),
     },
     annotations: READ,
-  }, async ({ nodeIds, scale = 1, width, widths, viewport, diagnostics = false, checkContrast = false, checkTapTargets }) => {
+  }, async ({ nodeIds, scale = 1, width, widths, viewport, diagnostics = "summary", checkContrast = false, checkTapTargets }) => {
     let targets;
     if (nodeIds?.length) {
       targets = [...new Set(nodeIds)];
@@ -473,7 +473,11 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       const baseSize = ctx.artboardSize(ab);
       for (const w of widthList) {
         const size = w ? { width: w, height: baseSize.height, widthOverride: w } : baseSize;
-        const shot = await ctx.renderer.screenshot({ artboardId: ab, nodeId: id, ...size, scale, diagnostics, checkContrast, checkTapTargets, viewport });
+        // The MCP-facing `diagnostics` enum is richer than the renderer primitive's boolean — translate it here.
+        // "off" skips the audit work entirely (cheapest); "summary"/"full" run the audit in the same Chrome
+        // session as the screenshot (no extra render cost), then decide how much of the result to attach.
+        const rendererDiag = diagnostics !== "off";
+        const shot = await ctx.renderer.screenshot({ artboardId: ab, nodeId: id, ...size, scale, diagnostics: rendererDiag, checkContrast, checkTapTargets, viewport });
         const vpLabel = w ? ` @ ${w}px` : (viewport ? ` @ viewport ${viewport.width}×${viewport.height}` : "");
         content.push(
           { type: "image", data: shot.png.toString("base64"), mimeType: "image/png" },
@@ -481,7 +485,23 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
         );
         if (shot.diagnostics) {
           ctx.explainAudit(shot.diagnostics);
-          content.push({ type: "text", text: JSON.stringify({ diagnostics: shot.diagnostics }, null, 2) });
+          if (diagnostics === "summary") {
+            // One-line findings count: skip zero counts and pluralize. A clean audit produces no extra content
+            // (no "audit: clean" line) so existing PNG-only callers see zero change when their artboards are healthy.
+            const summary = shot.diagnostics.summary;
+            const parts: string[] = [];
+            const add = (n: number, label: string) => { if (n > 0) parts.push(`${n} ${label}${n === 1 ? "" : "s"}`); };
+            add(summary.brokenImages, "broken image");
+            add(summary.overflows, "overflow");
+            add(summary.missingFonts, "missing font");
+            add(summary.tapTargets, "small tap target");
+            add(summary.lowContrast, "low-contrast text");
+            add(summary.overlaps, "overlapping pair");
+            add(summary.stacking, "stacking issue");
+            if (parts.length) content.push({ type: "text", text: `audit: ${parts.join(", ")}` });
+          } else {
+            content.push({ type: "text", text: JSON.stringify({ diagnostics: shot.diagnostics }, null, 2) });
+          }
         }
       }
     }

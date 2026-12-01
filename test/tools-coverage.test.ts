@@ -1208,7 +1208,7 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     await fails(B, "get_screenshot", { nodeIds: [board, "ghost"] }, /not found/);
   });
 
-  await t.test("diagnostics: audit_artboard and get_screenshot({ diagnostics: true })", { skip: !browser && "no Chrome/Chromium available" }, async () => {
+  await t.test("diagnostics: audit_artboard and get_screenshot({ diagnostics })", { skip: !browser && "no Chrome/Chromium available" }, async () => {
     const cleanAb = (await ok(B, "create_artboard", { name: "Healthy", width: 800, height: "fit-content" })).id;
     await ok(B, "write_html", {
       parentId: cleanAb,
@@ -1246,13 +1246,33 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     const wideAudit = await ok(B, "audit_artboard", { nodeIds: [cleanAb], width: 390 });
     assert.equal(wideAudit.audits[0].width, 390);
 
-    // Attached diagnostics on get_screenshot
-    const diagShot = await call(B, "get_screenshot", { nodeIds: [sickAb], diagnostics: true, checkContrast: true });
-    assert.equal(diagShot.isError, false, diagShot.text);
-    const diagText = diagShot.result.content.filter((c) => c.type === "text").at(-1)?.text;
-    const diagJson = JSON.parse(diagText);
-    assert.equal(diagJson.diagnostics.ok, false);
-    assert.equal(diagJson.diagnostics.summary.brokenImages, 1);
+    // Default (diagnostics: "summary"): one-line text content with a findings count, no JSON dump.
+    const summaryShot = await call(B, "get_screenshot", { nodeIds: [sickAb], checkContrast: true });
+    assert.equal(summaryShot.isError, false, summaryShot.text);
+    const summaryTexts = summaryShot.result.content.filter((c) => c.type === "text").map((c) => c.text);
+    const summaryLine = summaryTexts.find((t) => t.startsWith("audit: "));
+    assert.ok(summaryLine, `expected an "audit: ..." text content, got: ${JSON.stringify(summaryTexts)}`);
+    assert.match(summaryLine, /\b1 broken image\b/);
+    assert.match(summaryLine, /\b1 missing font\b/);
+    assert.match(summaryLine, /\b1 low-contrast text\b/);
+    // summary mode: no JSON dump attached
+    assert.ok(!summaryTexts.some((t) => t.trim().startsWith("{")), "summary mode should not include the diagnostics JSON dump");
+
+    // "full" mode: the JSON dump is the last text content.
+    const fullShot = await call(B, "get_screenshot", { nodeIds: [sickAb], diagnostics: "full", checkContrast: true });
+    assert.equal(fullShot.isError, false, fullShot.text);
+    const fullTexts = fullShot.result.content.filter((c) => c.type === "text").map((c) => c.text);
+    const fullLast = fullTexts.at(-1);
+    const fullJson = JSON.parse(fullLast);
+    assert.equal(fullJson.diagnostics.ok, false);
+    assert.equal(fullJson.diagnostics.summary.brokenImages, 1);
+
+    // "off" mode: PNG only, no audit content at all.
+    const offShot = await call(B, "get_screenshot", { nodeIds: [cleanAb], diagnostics: "off" });
+    assert.equal(offShot.isError, false, offShot.text);
+    const offTexts = offShot.result.content.filter((c) => c.type === "text").map((c) => c.text);
+    assert.equal(offTexts.length, 1, "off mode only has the dimensions text, no audit content");
+    assert.ok(!offTexts[0].startsWith("audit: "));
 
     await fails(B, "audit_artboard", { nodeIds: ["ghost"] }, /not found/);
     await ok(B, "delete_nodes", { nodeIds: [cleanAb, sickAb] });
