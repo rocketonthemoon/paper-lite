@@ -126,7 +126,7 @@ const writeResult = <T>(result: T): T & { historyId: string | null } => {
     (result as unknown as Record<string, unknown>)["historyId"] = historyId;
     return result as T & { historyId: string | null };
   }
-  return { ...(result as Record<string, unknown>), historyId };
+  return { ...(result as Record<string, unknown>), historyId } as T & { historyId: string | null };
 };
 
 // Per-field diff between the before/after versions of a layer in a history patch. For records like `styles`

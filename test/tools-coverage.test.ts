@@ -571,9 +571,10 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     // Clean up the fresh node we created so the rest of the suite sees the same state.
     await ok(B, "delete_nodes", { nodeIds: [freshId] });
-    // The update_root_css test above added a scratch variable; undo it so the next subtest's empty-root
-    // assertion still holds.
-    await ok(B, "undo");
+    // The update_root_css test above added a scratch variable; remove it explicitly (not via undo, which
+    // would only unwind one step) so the next subtest's empty-root assertion holds regardless of how many
+    // history steps sit above it.
+    await ok(B, "update_root_css", { vars: { "--color-test": null } });
   });
 
   await t.test("structure tools: create_node, duplicate_nodes, move_nodes, delete_nodes", async () => {
