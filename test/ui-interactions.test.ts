@@ -1208,7 +1208,8 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     assert.match(await ui.evalJs(`document.querySelector("#inspector .sec-h")?.textContent || ""`), /2 layers selected/);
     assert.equal(await ui.evalJs(`document.querySelector("#right-head .right-title").textContent`), "2 layers");
     assert.equal(await ui.evalJs(`document.querySelector('#right-head [data-action="preview"]')`), null, "no Preview for several layers");
-    assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("ctx-bar")).display`), "none");
+    assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("ctx-bar")).display`), "flex");
+    assert.equal(await ui.evalJs(`Boolean(document.querySelector('#ctx-bar [data-ctx="align-left"]'))`), true, "multi-select ctx-bar shows align tools");
 
     // Dragging one of them moves both, as one undo step.
     // Counted by id: the history is capped, so its length can stay the same when a step is added.
@@ -1264,6 +1265,81 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const ab2 = await nodeRect(ab.id);
     await ui.drag(ab2.x - 30, ab2.y + ab2.h + 30, ab2.x + 40, ab2.y + ab2.h - 40);
     await waitFor(async () => (await multi()).includes(ab.id) || (await uiSel()) === ab.id, "artboard selected by a marquee from empty canvas");
+    await ui.key("Escape");
+    await mcp(B, "delete_nodes", { nodeIds: [ab.id] });
+  });
+
+  await t.test("smart guides & auto-alignment: HUD toggle, center snap, Ctrl bypass, align/distribute & undo", async () => {
+    const ab = await mcp(B, "create_artboard", { name: "Align Test", x: 1800, y: 0, width: 400, height: 300 });
+    const made = await mcp(B, "write_html", {
+      parentId: ab.id,
+      html: [
+        `<div style="position:absolute;left:20px;top:40px;width:80px;height:40px;background:#e2e8f0">C1</div>`,
+        `<div style="position:absolute;left:147px;top:120px;width:100px;height:40px;background:#cbd5e1">C2</div>`,
+        `<div style="position:absolute;left:300px;top:64px;width:80px;height:40px;background:#94a3b8">C3</div>`,
+      ].join(""),
+    });
+    const [c1, c2, c3] = made.created.map((x) => x.id);
+    const styles = async (id) => (await nodeBy((n) => n.id === id)).styles;
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${c3}"]'))`), "align test layers on canvas");
+    await pick(ab.id);
+    await ui.key("2", 8); // Shift+2 zoom to artboard
+    await settle();
+
+    // HUD Guides toggle + Alt+Shift+G
+    assert.equal(await ui.evalJs(`document.getElementById("guides-btn").classList.contains("snap-on")`), true);
+    await ui.evalJs(`document.getElementById("guides-btn").click()`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("guides-btn").classList.contains("snap-on")`), "guides toggled off");
+    await ui.key("g", 9); // Alt (1) + Shift (8) + G
+    await waitFor(() => ui.evalJs(`document.getElementById("guides-btn").classList.contains("snap-on")`), "guides toggled back on with Alt+Shift+G");
+
+    // Drag C2 near parent center (left 147 -> +3 -> 150) and inspect SVG guide overlay mid-drag
+    await pick(c2);
+    const z = await ui.evalJs("view.z");
+    let r2 = await nodeRect(c2);
+    await ui.move(r2.cx, r2.cy);
+    await ui.mouse("mousePressed", r2.cx, r2.cy);
+    await ui.move(r2.cx + 3 * z, r2.cy, 1);
+    await sleep(60);
+    const overlayState = await ui.evalJs(`(() => ({
+      display: getComputedStyle(document.getElementById("guides-overlay")).display,
+      lines: document.querySelectorAll("#guides-svg line").length,
+      centerText: document.querySelector("#guides-badges .guide-pill.center")?.textContent || "",
+    }))()`);
+    assert.equal(overlayState.display, "block", "smart guide overlay shown while dragging");
+    assert.ok(overlayState.lines >= 1, "SVG snap line rendered");
+    assert.equal(overlayState.centerText, "Page center");
+    await ui.mouse("mouseReleased", r2.cx + 3 * z, r2.cy);
+    await waitFor(async () => (await styles(c2)).left === "150px", "C2 snapped to parent horizontal center");
+
+    // Ctrl+drag bypasses snapping (press first, then hold Ctrl during drag)
+    r2 = await nodeRect(c2);
+    await ui.move(r2.cx, r2.cy);
+    await ui.mouse("mousePressed", r2.cx, r2.cy);
+    for (let i = 1; i <= 4; i++) {
+      await ui.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: r2.cx + (3 * z * i) / 4, y: r2.cy, button: "left", buttons: 1, modifiers: 2 });
+      await sleep(16);
+    }
+    await ui.mouse("mouseReleased", r2.cx + 3 * z, r2.cy, { modifiers: 2 });
+    await waitFor(async () => (await styles(c2)).left === "153px", "Ctrl+drag bypassed center snap");
+
+    // Multi-select C1, C2, C3 -> Context Bar Align Top & Distribute H + Undo
+    await pick(c1);
+    await ui.key("a", 2);
+    await waitFor(() => ui.evalJs(`document.querySelectorAll("#world .is-selected").length === 3`), "3 layers selected");
+    await ui.evalJs(`document.querySelector('#ctx-bar [data-ctx="align-top"]').click()`);
+    await waitFor(async () => (await styles(c2)).top === "40px" && (await styles(c3)).top === "40px", "all aligned to top");
+    await ui.evalJs(`document.querySelector('#ctx-bar [data-ctx="distribute-h"]').click()`);
+    await waitFor(async () => (await styles(c2)).left === "150px", "evenly distributed horizontally");
+    await ui.key("z", 2); // Ctrl+Z undoes distribute in 1 step
+    await waitFor(async () => (await styles(c2)).left === "153px", "one undo restores pre-distribute position");
+
+    // Inspector Artboard scope -> Align Middle
+    await ui.evalJs(`document.querySelector('#inspector [data-action="align-scope"][data-scope="parent"]').click()`);
+    await waitFor(() => ui.evalJs(`document.querySelector('#inspector [data-action="align-scope"][data-scope="parent"]').classList.contains("on")`), "scope switched to Artboard");
+    await ui.evalJs(`document.querySelector('#inspector [data-action="align-op"][data-op="middle"]').click()`);
+    await waitFor(async () => (await styles(c1)).top === "130px" && (await styles(c2)).top === "130px" && (await styles(c3)).top === "130px", "aligned middle to artboard");
+
     await ui.key("Escape");
     await mcp(B, "delete_nodes", { nodeIds: [ab.id] });
   });

@@ -1,6 +1,7 @@
 // Editor state shared by the modules in this folder: one object, so any module can update it (an imported `let`
 // can't be assigned). State only one module uses stays in that module.
 import type { Doc, Comment, Font as FontEntry } from "../../../server/types.ts";
+import type { DistanceGuide, GapGuide, SnapLine } from "./align.ts";
 export type { Doc, Comment, FontEntry };
 export type ProjectRow = import("../../../server/types.ts").ProjectMeta & { active?: boolean, agentEditing?: boolean };
 export type AgentNode = { id: string, label: string, color: string };
@@ -8,6 +9,15 @@ export type AgentCursor = { id: string, name: string, color: string, nodeIds: st
 export type ToastModel = { msg: string, agent: boolean, action: string | null, onAction: (() => unknown) | null };
 export type DashModalOpts = { title: string, message?: string, value?: string, okText?: string, danger?: boolean, input?: boolean,
   onOk?: (value: string | true) => unknown };
+export type ActiveGuideState = {
+  originEl: HTMLElement | null,
+  isWorld: boolean,
+  lines: SnapLine[],
+  gaps: GapGuide[],
+  distances: DistanceGuide[],
+  hud: { x: number, y: number, text: string, centered?: boolean } | null,
+} | null;
+
 export const ed = {
   // Canvas state from the server. Null until the first project state arrives; code that can run before then checks it.
   S: ((null) as Doc | null),
@@ -33,6 +43,12 @@ export const ed = {
   // on (interact.js grabs it on pointerdown, before busy is set), so live updates wait until release.
   pointerHeld: false,
   spaceDown: false,
+  shiftDown: false,
+  modDown: false,
+  altDown: false,
+  smartGuides: localStorage.getItem("weft:smart-guides") !== "0",
+  alignScope: (localStorage.getItem("weft:align-scope") === "parent" ? "parent" : "selection") as "parent" | "selection",
+  guides: (null) as ActiveGuideState,
   inspectorDirty: false,
   cssJsonOpen: false, // UX #03: collapsed raw CSS JSON by default
   comments: ([]) as Comment[], // thread comments synced via SSE

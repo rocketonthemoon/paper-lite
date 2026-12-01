@@ -1,7 +1,8 @@
 // Command palette (Ctrl/Cmd+K): opening and closing it, and the entries it lists (layers, pages, projects,
 // comments, commands). Its UI is ../components/CommandPalette.svelte.
 import { ed } from "./state.ts";
-import { $, api, app, setSnap, snapInput, toast } from "./core.ts";
+import { $, api, app, setSmartGuides, setSnap, snapInput, toast } from "./core.ts";
+import { alignContextModel, runAlignAction, wrapSelectionInFlex } from "./guides.ts";
 import { ICONS, commentPinMap, iconFor, pageCommentsList } from "./render.ts";
 import { copyExport, downloadZip, openPreview, screenOf } from "./inspector.ts";
 import { select, setTool } from "./selection.ts";
@@ -61,6 +62,26 @@ export function buildCmdkEntries() {
     entries.push({ group: "Quick actions", icon: CMDK_ICONS.comment, label: "Comment on", dim: selName, kbd: "C", isKbd: true, search: `comment on ${selName}`.toLowerCase(), run: () => openNewComment(selId) });
   }
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.grid, label: `${snapInput.checked ? "Disable" : "Enable"} 8px snap grid`, kbd: "Shift G", isKbd: true, run: () => { setSnap(!snapInput.checked); toast(snapInput.checked ? "Snap 8px on" : "Snap 8px off"); } });
+  entries.push({ group: "Quick actions", icon: CMDK_ICONS.grid, label: `${ed.smartGuides ? "Disable" : "Enable"} smart guides`, kbd: "Alt Shift G", isKbd: true, search: "smart guides align snap magnetic toggle".toLowerCase(), run: () => { setSmartGuides(!ed.smartGuides); toast(ed.smartGuides ? "Smart guides on" : "Smart guides off"); } });
+  const am = alignContextModel();
+  if (am.canAlign) {
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.rect, label: "Align left", kbd: "", search: "align left edge".toLowerCase(), run: () => runAlignAction("left") });
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.rect, label: "Align center horizontally", kbd: "", search: "align center horizontal".toLowerCase(), run: () => runAlignAction("center") });
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.rect, label: "Align right", kbd: "", search: "align right edge".toLowerCase(), run: () => runAlignAction("right") });
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.rect, label: "Align top", kbd: "", search: "align top edge".toLowerCase(), run: () => runAlignAction("top") });
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.rect, label: "Align middle vertically", kbd: "", search: "align middle vertical center".toLowerCase(), run: () => runAlignAction("middle") });
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.rect, label: "Align bottom", kbd: "", search: "align bottom edge".toLowerCase(), run: () => runAlignAction("bottom") });
+  }
+  if (am.canDistribute) {
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.rect, label: "Distribute horizontally", kbd: "", search: "distribute spacing horizontal".toLowerCase(), run: () => runAlignAction("distribute-h") });
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.rect, label: "Distribute vertically", kbd: "", search: "distribute spacing vertical".toLowerCase(), run: () => runAlignAction("distribute-v") });
+  }
+  if (am.canTidy) {
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.rect, label: "Tidy up spacing", kbd: "", search: "tidy up even gaps align spacing".toLowerCase(), run: () => runAlignAction("tidy") });
+  }
+  if (am.canWrapFlex) {
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.plus, label: "Convert selection to Flex", kbd: "", search: "flex auto layout group wrap".toLowerCase(), run: () => wrapSelectionInFlex() });
+  }
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.zoom, label: "Zoom to fit all artboards", kbd: "Shift 1", isKbd: true, run: () => zoomCmd("fit") });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.zoom, label: "Zoom to 100%", kbd: "Shift 0", isKbd: true, run: () => zoomCmd("100") });
   if (ed.sel && S.nodes[ed.sel]) entries.push({ group: "Quick actions", icon: CMDK_ICONS.zoom, label: "Zoom to selection", kbd: "Shift 2", isKbd: true, run: () => zoomCmd("selection") });
