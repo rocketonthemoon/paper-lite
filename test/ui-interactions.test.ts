@@ -1147,7 +1147,9 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(() => ui.evalJs(`document.querySelectorAll("#comment-pins .cmt-pin").length >= 1 && document.getElementById("comments-tab-count").textContent === "1"`), "comment pin and tab badge rendered");
     const cmtId = await ui.evalJs(`activeThreadId`);
 
-    const listed = await mcp(B, "get_comments", {});
+    // markRead is opt-in (default false) so read-only agent loops don't silently bump readAt. Pass it here because
+    // the rest of this test relies on the comment having moved to "read" after the agent sees it.
+    const listed = await mcp(B, "get_comments", { markRead: true });
     const found = listed.find((x) => x.id === cmtId);
     assert.equal(found.status, "read");
     assert.ok(found.readAt, "readAt timestamp recorded");

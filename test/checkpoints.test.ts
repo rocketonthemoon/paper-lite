@@ -33,8 +33,10 @@ test("checkpoints are git commits that survive restarts and restore exactly", { 
 
   srv = await startServer(dataDir);
   call = api(srv.baseUrl);
+  // The MCP layer (server/history.ts publicCheckpoints) now sorts newest-first, so the list comes back reversed
+  // from the chronological order in which these were created.
   const list = await call("GET", "/api/checkpoints");
-  assert.deepEqual(list.map((c) => c.name), ["Project created", "Thirty rows", "Renamed"]);
+  assert.deepEqual(list.map((c) => c.name), ["Renamed", "Thirty rows", "Project created"]);
   assert.ok(list.every((c) => /^[0-9a-f]{40}$/.test(c.commit)), "every checkpoint has a commit");
   assert.equal(list[1].id, cp.id);
   assert.equal(list[1].layerCount, 31);
@@ -53,7 +55,9 @@ test("checkpoints are git commits that survive restarts and restore exactly", { 
     assert.equal(g("rev-list", "--count", "main").trim(), "3");
     assert.match(g("log", "-1", "--format=%B", "main"), /Weft-Checkpoint: /);
     // Only the renamed board's file changed between the two checkpoints.
-    const changed = g("diff", "--name-only", `${list[1].commit}`, `${cp2.commit || list[2].commit}`).trim().split("\n");
+    // list[2] was "Project created" when the list came back oldest-first; under the new newest-first sort "Renamed"
+    // is at index 0 and "Project created" at index 2.
+    const changed = g("diff", "--name-only", `${list[1].commit}`, `${cp2.commit || list[0].commit}`).trim().split("\n");
     assert.deepEqual(changed, [`nodes/${board.id}.json`]);
   }
   await srv.stop("SIGKILL");
@@ -80,10 +84,12 @@ test("old JSON checkpoint files migrate into git once", { timeout: 60_000 }, asy
 
   srv = await startServer(dataDir);
   call = api(srv.baseUrl);
+  // The MCP layer now sorts newest-first, so the newer "With layer" (2026-01-02) comes back before the older
+  // "Project created" (2026-01-01).
   const list = await call("GET", "/api/checkpoints");
   assert.deepEqual(list.map((c) => [c.id, c.name, c.kind, c.auto, c.at, c.historyId, c.layerCount]), [
-    ["legacy01", "Project created", "init", true, "2026-01-01T00:00:00.000Z", null, 0],
     ["legacy02", "With layer", "manual", false, "2026-01-02T00:00:00.000Z", "h1", 1],
+    ["legacy01", "Project created", "init", true, "2026-01-01T00:00:00.000Z", null, 0],
   ]);
   await fs.access(path.join(projects, `${s0.id}.checkpoints.json.migrated`));
   await assert.rejects(fs.access(path.join(projects, `${s0.id}.checkpoints.json`)));
