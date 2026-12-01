@@ -95,7 +95,7 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
   });
 
   await t.test("agent ergonomics: names for ids, unitless lengths, unknown CSS properties, layer-named hints", async () => {
-    await assert.rejects(call("get_node_info", { nodeId: "a" }), /did you mean layer "A" \(/);
+    await assert.rejects(call("get_node_info", { nodeIds: ["a"] }), /did you mean layer "A" \(/);
     const page = (await state()).rootId;
     await assert.rejects(call("switch_page", { pageId: a.id }), new RegExp(`that's a layer, not a page; its page is ${page}`));
     await assert.rejects(call("instantiate_component", { component: "CHIP", parentId: a.id }), /Ids are case-sensitive: did you mean component "chip"/);
@@ -120,7 +120,7 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     const rest = await call("get_children", { nodeId: box.id, offset: 100 });
     assert.equal(rest.children.length, 20);
     assert.equal(rest.nextOffset, undefined);
-    const info = await call("get_node_info", { nodeId: box.id });
+    const info = await call("get_node_info", { nodeIds: [box.id] });
     assert.equal(info.children.length, 50);
     assert.equal(info.childrenTotal, 120);
     const tree = await call("get_tree_summary", { nodeId: box.id });

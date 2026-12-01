@@ -6,36 +6,6 @@ Use `audit_artboard` and the screenshot diagnostics to find most of these in the
 
 ---
 
-## PR #3 — MCP API consistency fixes
-
-Group: small, mostly one-line changes that tighten the contract across tools.
-
-### `nodeId` vs `nodeIds` everywhere
-- **What happens:** `audit_artboard` and `get_screenshot` accept both singular and plural; `get_computed_styles` only takes plural; `get_node_info` only singular. An agent building a uniform loop over `nodeIds` has to special-case the two that accept a string.
-- **Fix:** standardize on `nodeIds: string[]` (always an array, length 1 or more). Drop the singular aliases.
-
-### `get_computed_styles` returns kebab-case, `update_styles` takes camelCase
-- **What happens:** computed returns `{ "font-size": "13px" }`; updates take `{ fontSize: "13px" }`. An agent copy-pasting between them silently no-ops.
-- **Fix:** document it in both tool descriptions (`"computed styles use kebab-case; update_styles takes camelCase"`). Don't normalize — preserving CSS names in computed is the right call.
-
-### `update_nodes_matching` is undiscoverable
-- **What happens:** an agent doing batch style updates sees `update_styles` (which takes explicit `nodeIds`), doesn't notice `update_nodes_matching` (which takes filters), and ends up calling `find_nodes` then `update_styles` per match — two round-trips per batch.
-- **Fix:** in the `update_styles` description, point to `update_nodes_matching` when the input would be "every layer with class X" or "all layers under nodeId Y". One-line cross-reference.
-
-### `get_basic_info`'s `artboards` list isn't keyed by id
-- **What happens:** agents building a lookup map have to construct it themselves. For 4 artboards it's trivial; for larger projects it's wasted work.
-- **Fix:** expose `artboardsById: Record<id, artboard>` alongside the list (1 line of additional serialization).
-
-### `list_components` doesn't show instance locations
-- **What happens:** returns slots and total `instanceCount`, but not "5 instances on Page 1, 3 on Page 2." An agent debugging "where is `nf-card` used?" has to call `find_nodes` and dedupe.
-- **Fix:** add `instanceCountByPage: Record<pageId, number>` (cheap — already in state).
-
-### `get_jsx({ nodeId, format })` has no default for `format`
-- **What happens:** schema requires `"jsx" | "html"`; omitting `format` errors out. Most agents want JSX by default.
-- **Fix:** default `format` to `"jsx"`.
-
----
-
 ## PR #4 — `get_screenshot` diagnostics split
 
 Group: separate image and text from one tool into two.
@@ -76,13 +46,7 @@ Group: separate image and text from one tool into two.
 |---|---|---|---|---|
 | 1 | Fix `get_tree_summary` crash | Bugs | removes fallback chain (1–3 calls) | S |
 | 2 | `get_screenshot` `nodeId OR viewport` error | Bugs | prevents silent wrong results | XS |
-| 3 | `nodeId`/`nodeIds` standardize | #3 | fewer confused calls | S |
-| 4 | camelCase / kebab-case note | #3 | fewer silent no-ops | XS |
-| 5 | `update_nodes_matching` cross-reference | #3 | saves N round-trips | XS |
-| 6 | `get_basic_info` `artboardsById` | #3 | 1 line per project | XS |
-| 7 | `list_components` `instanceCountByPage` | #3 | saves dedupe call | XS |
-| 8 | `get_jsx` default format `jsx` | #3 | one less param | XS |
-| 9 | `get_screenshot` diagnostics split | #4 | halves response | M |
-| 10 | `get_last_step({ historyId })` | #5 | confirms batched edits | M |
+| 3 | `get_screenshot` diagnostics split | #4 | halves response | M |
+| 4 | `get_last_step({ historyId })` | #5 | confirms batched edits | M |
 
 S = small (one screen), XS = extra small (one line), M = medium (new tool or larger refactor).

@@ -894,12 +894,10 @@ function answerTabMeasure(id: string, body: any) {
   else if (--m.waiting <= 0) m.done(null);
   return { ok: true };
 }
-async function auditArtboards({ nodeIds, nodeId, width, checkContrast = false, checkTapTargets }: { nodeIds?: string[], nodeId?: string, width?: number, checkContrast?: boolean, checkTapTargets?: boolean } = {}) {
+async function auditArtboards({ nodeIds, width, checkContrast = false, checkTapTargets }: { nodeIds?: string[], width?: number, checkContrast?: boolean, checkTapTargets?: boolean } = {}) {
   const rawIds = nodeIds?.length
     ? nodeIds
-    : nodeId
-      ? [nodeId]
-      : getUiSelection().ids.filter((id) => state.nodes[id] && !isPage(id));
+    : getUiSelection().ids.filter((id) => state.nodes[id] && !isPage(id));
   const artboards: string[] = [];
   const seen: Set<string> = new Set();
   // Linked artboards share a layer tree: when the user asks for one member's audit, walk the rest of the group too

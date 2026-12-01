@@ -74,7 +74,7 @@ takes. Aim for 2–4 calls per screen, not 10–15:
    - write_html({ parentId, html }) to add content: a complete section or whole screen per call (see above).
    - write_html({ targetNodeId, mode: "replace", html }) to rebuild a layer in place.
 5. Edit: update_styles, set_text_content, rename_nodes, move_nodes, duplicate_nodes, delete_nodes: one call each with every change in its list.
-6. Review & collaborate: get_screenshot({ nodeId }) or audit_artboard({ nodeIds }) once a section or screen is done (broken images, overflows, missing fonts, tap targets, contrast, **sibling overlap, z-index stacking**); get_node_info for one layer (includes box when measurable); get_computed_styles for exact values across many layers; pass viewport: {x, y, width, height} to get_screenshot for a region-only capture; reply_to_comment / resolve_comment on user notes.
+6. Review & collaborate: get_screenshot({ nodeIds }) or audit_artboard({ nodeIds }) once a section or screen is done (broken images, overflows, missing fonts, tap targets, contrast, **sibling overlap, z-index stacking**); get_node_info({ nodeIds: [id] }) for one layer (includes box when measurable); get_computed_styles for exact values across many layers; pass viewport: {x, y, width, height} to get_screenshot for a region-only capture; reply_to_comment / resolve_comment on user notes.
 7. Finish: finish_working_on_nodes. Use set_selection to point the user at the result.
 8. Code: get_jsx({ nodeId, format: "jsx" | "html" }).
 
@@ -215,21 +215,23 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   }, async () => text(GUIDE));
 
   server.registerTool("get_basic_info", {
-    description: "Overview: open project, its pages (current one marked), artboards on the current page (id, name, x, y, size, child count), layer count, font library, root CSS variable and class names, the user's selection, openComments count, and nodes agents are working on.",
+    description: "Overview: open project, its pages (current one marked), artboards on the current page (id, name, x, y, size, child count) — also exposed as `artboardsById: Record<id, artboard>` for cheap lookup, layer count, font library, root CSS variable and class names, the user's selection, openComments count, and nodes agents are working on.",
     inputSchema: {},
     annotations: READ,
   }, async () => {
     const s = S();
     const root = s.nodes[s.rootId];
+    const artboards = root.children.map((id) => {
+        const n = s.nodes[id];
+        return { id, name: n.name, x: parseFloat(n.styles.left) || 0, y: parseFloat(n.styles.top) || 0, width: n.styles.width, height: n.styles.height, children: n.children.length, ...(n.linkedGroupId ? { linkedGroupId: n.linkedGroupId, linkedSiblings: linkedSiblings(s, id) } : {}), ...(n.previewWidths?.length ? { previewWidths: n.previewWidths } : {}) };
+      });
     return text({
       canvas: ctx.urls.ui,
       project: { id: s.id, name: s.name },
       pages: s.pages.map((id) => ({ id, name: s.nodes[id].name, artboards: s.nodes[id].children.length, current: id === s.rootId || undefined })),
       page: { id: s.rootId, name: root.name, fill: root.styles.backgroundColor || "#eef2f6" },
-      artboards: root.children.map((id) => {
-        const n = s.nodes[id];
-        return { id, name: n.name, x: parseFloat(n.styles.left) || 0, y: parseFloat(n.styles.top) || 0, width: n.styles.width, height: n.styles.height, children: n.children.length, ...(n.linkedGroupId ? { linkedGroupId: n.linkedGroupId, linkedSiblings: linkedSiblings(s, id) } : {}), ...(n.previewWidths?.length ? { previewWidths: n.previewWidths } : {}) };
-      }),
+      artboards,
+      artboardsById: Object.fromEntries(artboards.map((a) => [a.id, a])),
       layers: Object.keys(s.nodes).length - s.pages.length,
       fonts: ctx.fonts.list().map((f) => f.cssFamily).filter((v, i, a) => a.indexOf(v) === i),
       rootCss: (({ vars, definedClasses }) => ({ vars: Object.keys(vars), classes: definedClasses }))(ctx.rootCss.get()),
@@ -273,14 +275,15 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("get_node_info", {
-    description: "Everything about one layer: name, tag, text, shared classes, its own camelCase styles, attributes, parent, artboard, ancestor path, child summaries, and a rendered bounding box ({x, y, width, height} relative to its artboard) when the artboard can be measured (live editor tab or headless Chrome). Falls back gracefully without box when the renderer is unavailable. Pass fields: [...] to pick only what you need (cheaper when you already have the id and just want classes / styles / box) — e.g. fields: [\"classes\", \"styles\", \"box\"].",
+    description: "Everything about one layer: name, tag, text, shared classes, its own camelCase styles, attributes, parent, artboard, ancestor path, child summaries, and a rendered bounding box ({x, y, width, height} relative to its artboard) when the artboard can be measured (live editor tab or headless Chrome). Falls back gracefully without box when the renderer is unavailable. Pass fields: [...] to pick only what you need (cheaper when you already have the id and just want classes / styles / box) — e.g. fields: [\"classes\", \"styles\", \"box\"]. Pass exactly one nodeId (use get_computed_styles for batch info).",
     inputSchema: {
-      nodeId: z.string(),
+      nodeIds: ids,
       fields: z.array(z.enum(["id", "name", "tag", "text", "classes", "styles", "attrs", "parentId", "pageId", "artboardId", "box", "component", "path", "children"])).min(1).optional().describe("Subset of fields to return (default: all)"),
     },
     annotations: READ,
-  }, async ({ nodeId, fields }) => {
-    const n = ctx.getNode(nodeId);
+  }, async ({ nodeIds, fields }) => {
+    if (nodeIds.length !== 1) throw new Error("get_node_info takes exactly one nodeId — pass nodeIds: [id]. For batch info use get_computed_styles or get_children.");
+    const n = ctx.getNode(nodeIds[0]);
     if (!ctx.isPage(n.id)) ctx.look([n.id], "get_node_info", n.name);
     const want = (k: string) => !fields || fields.includes(k as any);
     // Build the path only when asked — the parent-chain walk is a few cycles but the joined string is wasted tokens
@@ -407,7 +410,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("get_computed_styles", {
-    description: "Browser-computed CSS and layout boxes (x, y, width, height relative to the artboard) for layers, measured in the user's open editor tab when it shows the artboard, else in headless Chrome. Use for exact values when exporting or checking alignment.",
+    description: "Browser-computed CSS and layout boxes (x, y, width, height relative to the artboard) for layers, measured in the user's open editor tab when it shows the artboard, else in headless Chrome. Use for exact values when exporting or checking alignment. Returns kebab-case keys (`\"font-size\"`); update_styles takes camelCase (`fontSize`) — don't paste one into the other without renaming.",
     inputSchema: { nodeIds: ids, properties: z.array(z.string()).optional().describe("kebab-case CSS properties (default: a common layout/typography set)") },
     annotations: READ,
   }, async ({ nodeIds, properties }) => {
@@ -426,10 +429,9 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("get_screenshot", {
-    description: "PNG screenshot of one or more layers/artboards rendered exactly like the canvas/export (headless Chrome). Pass nodeId for one, nodeIds for batch capture, or omit for the user's selection / first artboard. Pass width or widths ([390, 834, 1440]) to test @media breakpoints at multiple viewports without duplicating layers, and diagnostics: true to also run DOM/layout/font/image health checks. Pass viewport: {x, y, width, height} to capture only an artboard-relative rectangle instead of the full target — much smaller PNG for inspecting a single region. Pass nodeId OR viewport, not both: viewport is artboard-relative so passing nodeId alongside it is rejected (the call would otherwise silently drop nodeId). nodeId / nodeIds take the hex ids from get_tree_summary or get_node_info — names like \"Headline\" won't match anything in the DOM.",
+    description: "PNG screenshot of one or more layers/artboards rendered exactly like the canvas/export (headless Chrome). Pass nodeIds: [<id>] for one or many, or omit for the user's selection / first artboard. Pass width or widths ([390, 834, 1440]) to test @media breakpoints at multiple viewports without duplicating layers, and diagnostics: true to also run DOM/layout/font/image health checks. Pass viewport: {x, y, width, height} to capture only an artboard-relative rectangle instead of the full target — much smaller PNG for inspecting a single region; the same region is captured for every nodeId in the batch. nodeIds take the hex ids from get_tree_summary or get_node_info — names like \"Headline\" won't match anything in the DOM.",
     inputSchema: {
-      nodeId: z.string().optional(),
-      nodeIds: z.array(z.string()).min(1).max(12).optional().describe("Batch capture multiple layers/artboards in one call"),
+      nodeIds: z.array(z.string()).min(1).max(12).optional().describe("One or more layers/artboards to capture (default: user's selection or first artboard on the current page)"),
       scale: z.number().min(0.1).max(3).optional().describe("Default 1; large frames are capped at 1600px on the long edge"),
       width: z.number().int().min(200).max(4096).optional().describe("Viewport/artboard width override in px"),
       widths: z.array(z.number().int().min(200).max(4096)).min(1).max(6).optional().describe("Capture each target across multiple widths, e.g. [390, 834, 1440]"),
@@ -444,17 +446,12 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       checkTapTargets: z.boolean().optional().describe("When diagnostics is true, override mobile (<44px) tap-target checking"),
     },
     annotations: READ,
-  }, async ({ nodeId, nodeIds, scale = 1, width, widths, viewport, diagnostics = false, checkContrast = false, checkTapTargets }) => {
-    // viewport is artboard-relative, so it makes the per-target nodeId redundant (the renderer clips by
-    // artboard offset + viewport.x/y, ignoring nodeId). Reject the ambiguous combination rather than silently
-    // dropping nodeId — an agent that passes both by reflex was expecting a layer capture, not a region crop.
-    // nodeIds + viewport is still allowed: the same region is captured for every target in the batch.
-    if (viewport && nodeId) throw new Error("pass either nodeId OR viewport, not both — viewport is artboard-relative so the per-target nodeId is ignored");
+  }, async ({ nodeIds, scale = 1, width, widths, viewport, diagnostics = false, checkContrast = false, checkTapTargets }) => {
     let targets;
     if (nodeIds?.length) {
-      targets = [...new Set([...(nodeId ? [nodeId] : []), ...nodeIds])];
+      targets = [...new Set(nodeIds)];
     } else {
-      const id = nodeId || ctx.selection().ids[0] || S().nodes[S().rootId].children[0];
+      const id = ctx.selection().ids[0] || S().nodes[S().rootId].children[0];
       if (!id) throw new Error("Canvas is empty");
       targets = [id];
     }
@@ -495,14 +492,13 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     description: "Run automated DOM & rendering diagnostics on one or more artboards (headless Chrome): broken images (naturalWidth === 0), horizontal overflow or clipped containers, unloaded custom webfonts, mobile (<44px) tap targets, sibling overlap (rects sharing >100px²), z-index stacking (overlapping siblings with non-auto z-index), and optional WCAG contrast checks. Defaults to the selection or all artboards on the current page.",
     inputSchema: {
       nodeIds: z.array(z.string()).min(1).optional().describe("Artboard or layer IDs to audit (resolved to unique artboards)"),
-      nodeId: z.string().optional().describe("Single artboard or layer ID to audit"),
       width: z.number().int().min(200).max(4096).optional().describe("Optional viewport width override (e.g. 390, 834, 1440)"),
       checkContrast: z.boolean().optional().describe("Check WCAG contrast ratios on text layers (4.5:1 normal, 3:1 large)"),
       checkTapTargets: z.boolean().optional().describe("Check interactive controls <44px (default: enabled when width <= 480px)"),
     },
     annotations: READ,
-  }, async ({ nodeIds, nodeId, width, checkContrast = false, checkTapTargets }) =>
-    text(await ctx.auditArtboards({ nodeIds, nodeId, width, checkContrast, checkTapTargets })));
+  }, async ({ nodeIds, width, checkContrast = false, checkTapTargets }) =>
+    text(await ctx.auditArtboards({ nodeIds, width, checkContrast, checkTapTargets })));
 
   server.registerTool("get_jsx", {
     description: "Code for a layer/artboard (or the whole page when nodeId is omitted): jsx = React components (declared components from create_component become <Name title=\"…\" /> with a prop per text slot; className for shared classes, inline style objects for overrides, the root CSS they use in a header comment), html = <style> with the used root CSS and .layer-<id> overrides + markup. The project .zip export links every screen to the root tokens.css (fonts, variables) and components.css (classes, layer styles), with every icon in icons.svg.",
@@ -619,7 +615,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("update_styles", {
-    description: "Batch style changes in one undo step: [{ nodeIds: [...], styles: { camelCase: value | null } }]. Put every style change you have in one call.",
+    description: "Batch style changes in one undo step: [{ nodeIds: [...], styles: { camelCase: value | null } }]. Put every style change you have in one call. Takes camelCase keys (`fontSize`); get_computed_styles returns kebab-case — copy-pasting its output into styles is a silent no-op until you rename. For \"every layer matching a filter\" (e.g. class X, or under nodeId Y) prefer update_nodes_matching — it saves a find_nodes round-trip.",
     inputSchema: {
       updates: z.array(strictShape({ nodeIds: ids, styles: styleSchema })).min(1),
       lint: z.boolean().optional().describe("Design system lint hints for un-tokenized spacing, radii, font sizes and colors (default: true)"),
