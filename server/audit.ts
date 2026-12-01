@@ -253,6 +253,9 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
       const OVERLAP_THRESHOLD = 100;
       let capped = false;
       for (const [parentId, sibs] of byParent) {
+        // Once the global cap fires the remaining parents are wasted iterations: each short-circuits on its
+        // first child, so the only remaining work is bookkeeping for parentId.
+        if (capped) break;
         if (sibs.length > MAX_SIBS) { overlapsTruncated = true; stackingTruncated = true; }
         const n = Math.min(sibs.length, MAX_SIBS);
         for (let i = 0; i < n; i++) {

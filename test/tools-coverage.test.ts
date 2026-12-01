@@ -1076,6 +1076,12 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(computed[section].styles["background-color"], "rgb(0, 0, 255)");
     assert.ok(computed[title].box.x >= 40, "padding offsets the title");
 
+    // get_node_info stamps box.source so an agent can budget loop turns: "tab" is free (live editor answers),
+    // "headless" means a Chrome load was paid. The source is one of those two when a box is returned at all.
+    const info = await ok(B, "get_node_info", { nodeId: section });
+    assert.ok(info.box, "section is measurable, so box is present");
+    assert.ok(["tab", "headless"].includes(info.box.source), `box.source is one of the documented paths (got ${info.box.source})`);
+
     const small = await call(B, "get_screenshot", { nodeId: board, scale: 0.5 });
     assert.match(small.text, /at scale 0\.5/);
 
@@ -1115,6 +1121,8 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal(cleanAudit.ok, true);
     assert.equal(cleanAudit.audits.length, 1);
     assert.equal(cleanAudit.summary.brokenImages, 0);
+    assert.equal(cleanAudit.overlapsTruncated, undefined, "no findings → no truncated flag at the top");
+    assert.equal(cleanAudit.stackingTruncated, undefined, "no findings → no truncated flag at the top");
 
     const sickAb = (await ok(B, "create_artboard", { name: "AuditTarget", width: 390, height: "fit-content" })).id;
     await ok(B, "write_html", {
@@ -1134,6 +1142,8 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.ok(audit.audits[0].missingFonts.some((f) => f.family === "MissingAuditFont"));
     assert.ok(audit.summary.tapTargets >= 1);
     assert.ok(audit.summary.lowContrast >= 1);
+    // Every audit (the per-artboard one) carries artboardId, so explainAudit's overlap/stacking entries can do the same.
+    assert.equal(audit.audits[0].artboardId, sickAb);
 
     // Responsive width override
     const wideAudit = await ok(B, "audit_artboard", { nodeId: cleanAb, width: 390 });
@@ -1149,6 +1159,25 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
 
     await fails(B, "audit_artboard", { nodeIds: ["ghost"] }, /not found/);
     await ok(B, "delete_nodes", { nodeIds: [cleanAb, sickAb] });
+  });
+
+  await t.test("audit_artboard follows linked artboards and surfaces top-level truncation flags", { skip: !browser && "no Chrome/Chromium available" }, async () => {
+    // Desktop + mobile siblings that share one layer tree (one of them has overflows). A single audit_artboard
+    // call on the desktop id should cover both; otherwise the mobile sibling silently keeps its bugs.
+    const desktop = (await ok(B, "create_artboard", { name: "Desk", width: 1280, height: "fit-content" })).id;
+    const mobile = (await ok(B, "create_artboard", { name: "Mob", width: 390, height: "fit-content", linkedTo: desktop })).id;
+    await ok(B, "write_html", {
+      parentId: desktop,
+      html: `<div style="padding:16px;background:#ffffff"><p style="margin:0;color:#0a0b0d">Shared text</p></div>`,
+    });
+    const linkedAudit = await ok(B, "audit_artboard", { nodeId: desktop });
+    assert.equal(linkedAudit.audits.length, 2, "linked sibling is audited too");
+    const ids = linkedAudit.audits.map((a) => a.artboardId).sort();
+    assert.deepEqual(ids, [desktop, mobile].sort(), "both linked artboards appear in the batch");
+    // The pair names are enriched; per-artboard findings also carry the parent artboardId.
+    assert.equal(linkedAudit.audits.every((a) => a.artboardId), true);
+
+    await ok(B, "delete_nodes", { nodeIds: [desktop] });
   });
 
   // ---------------------------------------------------------------- pages

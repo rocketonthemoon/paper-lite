@@ -284,7 +284,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     // works). Only attempt this for layers that live under an artboard — page-level and root-css callers don't have
     // a box to measure. Omit box + return a hint when neither path is available, so the agent can call
     // get_computed_styles explicitly.
-    let box: { x: number, y: number, width: number, height: number } | undefined;
+    let box: { x: number, y: number, width: number, height: number, source?: "tab" | "headless" } | undefined;
     // Box sources return {x, y, width, height} even for hidden or zero-size elements (the renderer can't tell those
     // apart from a fresh layout), so we re-check here: a box with width or height below 1 px is unusable.
     const usableBox = (v: unknown): { x: number, y: number, width: number, height: number } | undefined => {
@@ -301,12 +301,14 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
         const ab = ctx.artboardOf(n.id);
         try {
           const measured = await ctx.measureInTab({ artboardId: ab, nodeIds: [n.id], properties: ["box"] });
-          box = usableBox((measured as any)?.[n.id]);
+          const tabBox = usableBox((measured as any)?.[n.id]);
+          if (tabBox) box = { ...tabBox, source: "tab" };
         } catch { /* fall through to renderer */ }
         if (!box && ctx.renderer.available) {
           try {
             const measured = await ctx.renderer.computed({ artboardId: ab, nodeIds: [n.id], ...ctx.artboardSize(ab), properties: ["box"] });
-            box = usableBox((measured as any)?.[n.id]);
+            const headlessBox = usableBox((measured as any)?.[n.id]);
+            if (headlessBox) box = { ...headlessBox, source: "headless" };
           } catch { /* fall through */ }
         }
       } catch { /* orphan node — artboardOf threw (mid-edit, broken chain) — return without box */ }
