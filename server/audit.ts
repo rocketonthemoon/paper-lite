@@ -112,7 +112,7 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
     let overlapsTruncated = false;
     let stackingTruncated = false;
     // Caps live here (not next to the pairwise pass) because the forOverlap-collection loop references
-    // MAX_OVERLAP_LAYERS — a `const` declared after its first reference is a temporal dead zone error in
+    // MAX_OVERLAP_LAYERS — a const declared after its first reference is a temporal dead zone error in
     // headless Chrome.
     const MAX_SIBS = 200;
     const MAX_FINDINGS = 25;
@@ -251,13 +251,15 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
         arr.push(r);
       }
       const OVERLAP_THRESHOLD = 100;
-      for (const [, sibs] of byParent) {
+      let capped = false;
+      for (const [parentId, sibs] of byParent) {
         if (sibs.length > MAX_SIBS) { overlapsTruncated = true; stackingTruncated = true; }
         const n = Math.min(sibs.length, MAX_SIBS);
         for (let i = 0; i < n; i++) {
+          if (capped) break;
           const a = sibs[i];
           for (let j = i + 1; j < n; j++) {
-            if (overlaps.length >= MAX_FINDINGS) { overlapsTruncated = true; stackingTruncated = true; break; }
+            if (overlaps.length >= MAX_FINDINGS) { overlapsTruncated = true; stackingTruncated = true; capped = true; break; }
             const b = sibs[j];
             const ax2 = a.rect.left + a.rect.width, ay2 = a.rect.top + a.rect.height;
             const bx2 = b.rect.left + b.rect.width, by2 = b.rect.top + b.rect.height;
