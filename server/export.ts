@@ -345,12 +345,22 @@ function jsxBuilder(doc: Doc, roots: string[], { sheet }: { sheet?: Sheet } = {}
   };
   const instanceOf = (id: string) => {
     const n = doc.nodes[id];
+    // Stale or foreign ids can sneak into doc.nodes[id]'s children list (e.g. a layer kept around mid-update_component
+    // that points at a child that was detached). Treat those as "not an instance" rather than crashing the whole zip
+    // export — they're not declared components anyway, so dropping them here only skips a non-fold.
+    if (!n) return null;
     const comp = n.componentId && !n.componentRootId && !roots.includes(id) ? doc.components?.[n.componentId] : null;
     if (!comp?.tree) return null;
     const props: Record<string, string> = {};
     return matchInstance(id, comp.tree, propsOf(comp), props) ? { comp, props } : null;
   };
-  const scan = (id: string): void => { const d = instanceOf(id); if (d) declared.set(id, d); else doc.nodes[id].children.forEach(scan); };
+  const scan = (id: string): void => {
+    const n = doc.nodes[id];
+    if (!n) return;
+    const d = instanceOf(id);
+    if (d) declared.set(id, d);
+    else n.children.forEach(scan);
+  };
   roots.forEach((r) => doc.nodes[r].children.forEach(scan));
 
   // Count every subtree under the roots, then walk again so a subtree inside a repeated one is only counted once

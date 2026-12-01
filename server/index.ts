@@ -947,14 +947,18 @@ async function auditArtboards({ nodeIds, nodeId, width, checkContrast = false, c
     for (const k of Object.keys(summary)) summary[k] += report.summary?.[k] || 0;
     audits.push({ artboardId: ab, name: state.nodes[ab].name, ...report });
   }
+  const overlapsTruncated = audits.some((a) => a.overlapsTruncated);
+  const stackingTruncated = audits.some((a) => a.stackingTruncated);
   return {
     ok: audits.every((a) => a.ok),
     summary,
     audits,
     // Top-level truncation flags — the per-artboard audits[i].overlapsTruncated exists too, but ORing across the
     // batch up here saves the agent from re-walking `audits` when one bad artboard capped and the rest didn't.
-    overlapsTruncated: audits.some((a) => a.overlapsTruncated),
-    stackingTruncated: audits.some((a) => a.stackingTruncated),
+    // Omit the field entirely when no truncation occurred so the shape matches a per-artboard audit that didn't
+    // cap (the browser-side script uses the same "absent when false" convention).
+    ...(overlapsTruncated ? { overlapsTruncated: true } : {}),
+    ...(stackingTruncated ? { stackingTruncated: true } : {}),
   };
 }
 
