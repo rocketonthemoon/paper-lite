@@ -330,7 +330,7 @@ export function updateOverlay() {
     const cx = Math.max(12, Math.min(stage.clientWidth - 24, Math.max(...rs.map((r) => r.x + r.w)) - 6));
     const cy = Math.max(12, Math.min(stage.clientHeight - 24, Math.max(...rs.map((r) => r.y + r.h)) - 6));
     return [{
-      nodeId: c.nodeIds[0], look: c.mode === "look", color: c.color || "#d97757", name: c.name || "Claude",
+      nodeId: c.nodeIds[0], look: c.mode === "look", color: c.color || "#d97757", name: c.name || "Agent",
       sub: [c.tool, c.detail].filter(Boolean).join(" · "),
       x: Math.round(cx), y: Math.round(cy), flipX: cx > stage.clientWidth - 210, flipY: cy > stage.clientHeight - 86,
     }];

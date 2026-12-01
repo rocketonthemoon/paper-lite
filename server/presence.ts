@@ -8,6 +8,8 @@ const PRESENCE_TTL = 90_000;
 const AGENT_COLORS = ["#d97757", "#4c7dff", "#2c7a3f", "#9a5b12", "#7c3aed", "#c2417e"];
 // A session that made a request this recently still "owns" its colour and name.
 const AGENT_ACTIVE_MS = 30 * 60_000;
+const GENERIC_UA_RE = /^(node|undici|node-fetch|axios|curl|wget|python|go-http-client|okhttp|mozilla)/i;
+const lastClientNameByUa: Map<string, string> = new Map();
 
 /** The request context of an MCP call (index.ts keeps it in an AsyncLocalStorage). */
 export type AgentSession = { id: string, name: string, color: string, seenAt?: number };
@@ -47,10 +49,24 @@ export const setUiSelection = (sel: UiSelection) => { uiSelection = sel; };
 
 const layerExists = (id: string) => Boolean(deps.getState()?.nodes[id]);
 
+function inferAgentNameFromUa(ua: string | undefined): string | null {
+  const s = String(ua || "").trim();
+  if (!s) return null;
+  if (/antigravity/i.test(s)) return "Antigravity";
+  if (/claude/i.test(s)) return "Claude";
+  if (/cursor/i.test(s)) return "Cursor";
+  if (/windsurf/i.test(s)) return "Windsurf";
+  if (/codex/i.test(s)) return "Codex";
+  if (/gemini/i.test(s)) return "Gemini";
+  if (/vscode|visual\s*studio\s*code/i.test(s)) return "VS Code";
+  return null;
+}
+
 function friendlyAgentName(raw: unknown) {
   const s = String(raw || "").trim();
-  if (!s) return "Claude";
-  if (/^claude([_-]?code)?$/i.test(s)) return "Claude";
+  if (!s) return "Agent";
+  if (/^claude([_-]?code|[_-]?desktop)?$/i.test(s)) return "Claude";
+  if (/antigravity/i.test(s)) return "Antigravity";
   return s.slice(0, 32);
 }
 
@@ -81,12 +97,22 @@ function distinctAgentName(base: string) {
 // initialize (see the /mcp handler); clients send it back on each request. Without it, every instance of the same
 // client (same User-Agent) would be one agent: one color, and each could undo the others' steps.
 export function agentFromRequest(req: { get: (header: string) => string | undefined }, initClientName: string | null = null, issuedKey: string | null = null): AgentSession {
-  const key = req.get("x-weft-client") || issuedKey || req.get("mcp-session-id") || req.get("user-agent") || "mcp-default";
+  const ua = req.get("user-agent") || "";
+  const explicitName = initClientName || req.get("x-weft-client-name") || null;
+  if (initClientName && ua && !GENERIC_UA_RE.test(ua)) {
+    lastClientNameByUa.set(ua, initClientName);
+    if (lastClientNameByUa.size > 100) {
+      const oldest = lastClientNameByUa.keys().next().value;
+      if (oldest !== undefined) lastClientNameByUa.delete(oldest);
+    }
+  }
+  const resolvedName = explicitName || inferAgentNameFromUa(ua) || (ua && !GENERIC_UA_RE.test(ua) ? lastClientNameByUa.get(ua) || null : null);
+  const key = req.get("x-weft-client") || issuedKey || req.get("mcp-session-id") || ua || "mcp-default";
   let sess = agentSessions.get(key);
   if (!sess) {
     sess = {
       id: newId(),
-      name: distinctAgentName(friendlyAgentName(initClientName)),
+      name: distinctAgentName(friendlyAgentName(resolvedName)),
       color: freeAgentColor(),
       seenAt: Date.now(),
     };
@@ -100,7 +126,7 @@ export function agentFromRequest(req: { get: (header: string) => string | undefi
     agentSessions.delete(key); // most recently used last, so eviction drops idle sessions first
     agentSessions.set(key, sess);
     sess.seenAt = Date.now();
-    if (initClientName && friendlyAgentName(initClientName) !== sess.name.replace(/ \d+$/, "")) sess.name = distinctAgentName(friendlyAgentName(initClientName));
+    if (explicitName && friendlyAgentName(explicitName) !== sess.name.replace(/ \d+$/, "")) sess.name = distinctAgentName(friendlyAgentName(explicitName));
   }
   return sess;
 }
@@ -140,7 +166,7 @@ export function emitPresence(projectsMaybeChanged = false) {
 
 function setAgentCursor({ nodeIds, tool, detail, mode = "edit" }: { nodeIds: string[], tool?: string | null, detail?: string | null, mode?: string }) {
   const store = deps.agentContext();
-  const agent = store?.agent || { id: "default", name: "Claude", color: AGENT_COLORS[0] };
+  const agent = store?.agent || { id: "default", name: "Agent", color: AGENT_COLORS[0] };
   const validIds = (nodeIds || []).filter((id) => layerExists(id) && !deps.isPage(id));
   if (!validIds.length) return;
   agentCursors.set(agent.id, {

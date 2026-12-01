@@ -426,7 +426,7 @@ function recordSessionActivity({ histSource, tool, artboard, checkpointId, at }:
   const state = deps.getState();
   const nowMs = Date.parse(at);
   const store = deps.getMcpStore();
-  const agentName = histSource === "mcp" ? (store?.agent?.name || "Claude") : "You";
+  const agentName = histSource === "mcp" ? (store?.agent?.name || "Agent") : "You";
   const agentId = histSource === "mcp" ? (store?.agent?.id || null) : null;
   // The most recent session of this same author (you, or this agent session), so two agents working at the same
   // time each get their own session instead of one merged one that the last of them names.
@@ -596,7 +596,7 @@ function commit(source: string, patch: Patch, meta: EditMeta | null = null, star
     id: newId(),
     patch,
     source: histSource,
-    ...(histSource === "mcp" ? { agentId: deps.getMcpStore()?.agent?.id || null, agentName: deps.getMcpStore()?.agent?.name || "Claude" } : {}),
+    ...(histSource === "mcp" ? { agentId: deps.getMcpStore()?.agent?.id || null, agentName: deps.getMcpStore()?.agent?.name || "Agent" } : {}),
     tool,
     target,
     label,

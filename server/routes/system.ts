@@ -69,7 +69,7 @@ export function registerSystemRoutes(app: import("express").Express, d: SystemRo
       issuedKey = `weft-${randomUUID()}`;
       res.setHeader("Mcp-Session-Id", issuedKey);
     }
-    const agent = d.agentFromRequest(req, initMsg?.params?.clientInfo?.name || null, issuedKey);
+    const agent = d.agentFromRequest(req, initMsg?.params?.clientInfo?.name || req.get("x-weft-client-name") || null, issuedKey);
     const callMsg = msgs.find((m) => m?.method === "tools/call");
     const tool = callMsg?.params?.name || "";
     const detail = tool ? mcpToolDetail(tool, callMsg?.params?.arguments) : "";

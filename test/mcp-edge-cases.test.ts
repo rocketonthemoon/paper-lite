@@ -291,6 +291,57 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     }
   });
 
+  await t.test("non-Claude and anonymous MCP clients get their own name or fall back to Agent, never Claude", async () => {
+    const client = new Client({ name: "antigravity", version: "1" });
+    const transport = new StreamableHTTPClientTransport(new URL(`${srv.baseUrl}/mcp`));
+    await client.connect(transport);
+    try {
+      const tool = async (name: string, args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name, arguments: args })) as any).content[0].text);
+      const n = await tool("create_node", { parentId: a.id, name: "Antigravity Node" });
+      const ctl = new AbortController();
+      const res = await fetch(`${srv.baseUrl}/events`, { signal: ctl.signal });
+      const reader = res.body!.getReader();
+      let buf = "";
+      while (!/event: presence\ndata: .*\n/.test(buf)) buf += new TextDecoder().decode((await reader.read()).value);
+      ctl.abort();
+      const presence = JSON.parse(/event: presence\ndata: (.*)\n/.exec(buf)![1]);
+      const cursor = presence.agents.find((c: any) => c.nodeIds.includes(n.id));
+      assert.equal(cursor?.name, "Antigravity");
+
+      // Stateless/uninitialized call without clientInfo falls back to "Agent", not "Claude".
+      const anon = await mcpCall(srv.baseUrl, "create_node", { parentId: a.id, name: "Anon Node" }, { "x-weft-client": "anon-agent" });
+      const ctl2 = new AbortController();
+      const res2 = await fetch(`${srv.baseUrl}/events`, { signal: ctl2.signal });
+      const reader2 = res2.body!.getReader();
+      let buf2 = "";
+      while (!/event: presence\ndata: .*\n/.test(buf2)) buf2 += new TextDecoder().decode((await reader2.read()).value);
+      ctl2.abort();
+      const presence2 = JSON.parse(/event: presence\ndata: (.*)\n/.exec(buf2)![1]);
+      const anonCursor = presence2.agents.find((c: any) => c.nodeIds.includes(anon.id));
+      assert.ok(anonCursor?.name?.startsWith("Agent"), `expected Agent*, got ${anonCursor?.name}`);
+
+      // User-Agent inference works even without initialize (e.g. after a server restart).
+      const uaNode = await mcpCall(srv.baseUrl, "create_node", { parentId: a.id, name: "UA Node" }, { "x-weft-client": "ua-agent", "user-agent": "antigravity-mcp/1.0" });
+      const ctl3 = new AbortController();
+      const res3 = await fetch(`${srv.baseUrl}/events`, { signal: ctl3.signal });
+      const reader3 = res3.body!.getReader();
+      let buf3 = "";
+      while (!/event: presence\ndata: .*\n/.test(buf3)) buf3 += new TextDecoder().decode((await reader3.read()).value);
+      ctl3.abort();
+      const presence3 = JSON.parse(/event: presence\ndata: (.*)\n/.exec(buf3)![1]);
+      const uaCursor = presence3.agents.find((c: any) => c.nodeIds.includes(uaNode.id));
+      assert.ok(uaCursor?.name?.startsWith("Antigravity"), `expected Antigravity*, got ${uaCursor?.name}`);
+
+      await tool("finish_working_on_nodes", {});
+      await mcpCall(srv.baseUrl, "finish_working_on_nodes", {}, { "x-weft-client": "anon-agent" });
+      await mcpCall(srv.baseUrl, "finish_working_on_nodes", {}, { "x-weft-client": "ua-agent" });
+      await tool("delete_nodes", { nodeIds: [n.id, anon.id, uaNode.id] });
+    } finally {
+      await transport.terminateSession().catch(() => {});
+      await client.close();
+    }
+  });
+
   await t.test("activity: one session per agent; reverting a session takes back only its own changes", async () => {
     const as = (client: string) => (name: string, args?: Record<string, unknown>) => mcpCall(srv.baseUrl, name, args, { "x-weft-client": client });
     const A = as("act-a"), B = as("act-b");

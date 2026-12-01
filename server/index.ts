@@ -1047,7 +1047,7 @@ const mcpContext: import("./mcp-tools.ts").McpContext = {
     reply: (id, text, linkStep = true, reopen = false) => {
       agentVisibleComment(id);
       const store = mcpContextStore.getStore();
-      return replyComment(id, { text, author: store?.agent?.name || "Claude", linkStep, reopen });
+      return replyComment(id, { text, author: store?.agent?.name || "Agent", linkStep, reopen });
     },
     resolve: (id) => {
       agentVisibleComment(id);

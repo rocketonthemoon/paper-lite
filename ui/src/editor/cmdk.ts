@@ -81,7 +81,8 @@ export function buildCmdkEntries() {
   openComments.forEach((c) => {
     const nm = S.nodes[c.nodeId]?.name || c.layerName || "Deleted layer";
     const txt = c.messages?.[0]?.text || "";
-    const statusLabel = c.status === "replied" ? "Claude replied" : c.status === "read" ? "Read" : "Open";
+    const replyAuthor = c.messages?.[c.messages.length - 1]?.author || "Agent";
+    const statusLabel = c.status === "replied" ? `${replyAuthor} replied` : c.status === "read" ? "Read" : "Open";
     entries.push({
       group: "Comments",
       pinNum: pinMap.get(c.id) || "",
