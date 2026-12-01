@@ -174,3 +174,109 @@ test("renderer.audit and screenshot({ diagnostics: true }) detect broken images,
   assert.equal(shot.diagnostics.ok, false);
   assert.equal(shot.diagnostics.summary.brokenImages, 1);
 });
+
+test("renderer.audit detects sibling overlap and stacking z-index", { timeout: 120_000 }, async (t) => {
+  const probe = new Renderer("http://127.0.0.1:1");
+  if (!probe.available) {
+    t.skip("no Chrome/Chromium available");
+    return;
+  }
+  // Two absolutely positioned cards share the same coordinates; one has z-index:5 on top.
+  // The audit must flag both as overlap (sibling rects share >100px²) and as stacking (z-index involved).
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<!doctype html><html><body style="margin:0;background:#fff">
+      <div data-layer="ab1" style="width:600px;height:400px;position:relative;background:#ffffff">
+        <div data-layer="overlap-a" style="position:absolute;left:50px;top:50px;width:120px;height:80px;background:#eee"></div>
+        <div data-layer="overlap-b" style="position:absolute;left:50px;top:50px;width:120px;height:80px;background:#ddd;z-index:5"></div>
+        <div data-layer="lone" style="margin:8px;width:50px;height:50px;background:#f0f0f0"></div>
+      </div>
+    </body></html>`);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const renderer = new Renderer(`http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`);
+  t.after(() => { renderer.stop(); server.close(); });
+
+  const audit = await withTimeout(
+    renderer.audit({ artboardId: "ab1", width: 600, height: 400 }),
+    40_000,
+    "audit overlap",
+  );
+  // Per design, overlaps don't fail the audit (intentional overlapping siblings exist). Only the hard checks do.
+  assert.equal(audit.ok, true, "overlaps are reported but not ok-blocking; a clean-overlap artboard is still ok");
+  assert.equal(audit.summary.overlaps, 1, "exactly one overlap pair (overlap-a ↔ overlap-b)");
+  assert.equal(audit.summary.stacking, 1, "overlap-b has z-index, so the same pair is also a stacking finding");
+  const pair = audit.overlaps[0];
+  assert.deepEqual([pair.a, pair.b].sort(), ["overlap-a", "overlap-b"]);
+  assert.equal(pair.type, "fully-overlapped", "identical rects → fully contained");
+  assert.ok(pair.area >= 120 * 80 - 1);
+  // The lone sibling should not participate in any overlap or stacking pair.
+  assert.ok(!audit.overlaps.some((p) => p.a === "lone" || p.b === "lone"));
+  assert.ok(!audit.stacking.some((p) => p.a === "lone" || p.b === "lone"));
+});
+
+test("renderer.screenshot honours viewport rectangle and yields a smaller PNG than the full artboard", { timeout: 120_000 }, async (t) => {
+  const probe = new Renderer("http://127.0.0.1:1");
+  if (!probe.available) {
+    t.skip("no Chrome/Chromium available");
+    return;
+  }
+  // Use a simple page; we only care about the resulting PNG dimensions and size-on-disk.
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<!doctype html><html><body style="margin:0;background:#fff">
+      <div data-layer="ab1" style="width:1000px;height:600px;background:linear-gradient(90deg,#fff,#222)"></div>
+    </body></html>`);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const renderer = new Renderer(`http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`);
+  t.after(() => { renderer.stop(); server.close(); });
+
+  const full = await withTimeout(
+    renderer.screenshot({ artboardId: "ab1", nodeId: "ab1", width: 1000, height: 600 }),
+    40_000,
+    "full screenshot",
+  );
+  const cropped = await withTimeout(
+    renderer.screenshot({ artboardId: "ab1", nodeId: "ab1", width: 1000, height: 600, viewport: { x: 0, y: 0, width: 400, height: 300 } }),
+    40_000,
+    "viewport screenshot",
+  );
+  assert.equal(cropped.width, 400);
+  assert.equal(cropped.height, 300);
+  // A 400×300 PNG must be smaller than a 1000×600 one (ignoring any fixed PNG overhead).
+  assert.ok(cropped.png.length < full.png.length, `cropped (${cropped.png.length}B) should be smaller than full (${full.png.length}B)`);
+});
+
+test("renderer.audit caps overlap iteration when a parent has many siblings", { timeout: 120_000 }, async (t) => {
+  const probe = new Renderer("http://127.0.0.1:1");
+  if (!probe.available) {
+    t.skip("no Chrome/Chromium available");
+    return;
+  }
+  // 250 absolutely-positioned siblings under one parent, all stacked at the same coords.
+  // The pairwise cap (MAX_SIBS=200) means we only check the first 200, and the findings cap (MAX_FINDINGS=25)
+  // means we stop collecting overlap pairs after 25 — both flags must be set on the audit response.
+  const sibs = Array.from({ length: 250 }, (_, i) =>
+    `<div data-layer="s${i}" style="position:absolute;left:10px;top:10px;width:20px;height:20px;background:#eee"></div>`,
+  ).join("");
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<!doctype html><html><body style="margin:0;background:#fff">
+      <div data-layer="ab1" style="width:400px;height:400px;position:relative;background:#fff">${sibs}</div>
+    </body></html>`);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const renderer = new Renderer(`http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`);
+  t.after(() => { renderer.stop(); server.close(); });
+
+  const audit = await withTimeout(
+    renderer.audit({ artboardId: "ab1", width: 400, height: 400 }),
+    40_000,
+    "audit many siblings",
+  );
+  assert.ok(audit.summary.overlaps >= 25, "capped at MAX_FINDINGS=25 — should report 25 findings");
+  assert.ok(audit.summary.overlaps <= 25, "no more than MAX_FINDINGS");
+  assert.equal(audit.overlapsTruncated, true, "truncation flag set so caller knows count is a lower bound");
+  assert.equal(audit.stackingTruncated, true, "stacking truncation flag mirrors overlap flag");
+});

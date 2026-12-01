@@ -918,7 +918,7 @@ async function auditArtboards({ nodeIds, nodeId, width, checkContrast = false, c
   if (!artboards.length) throw new HttpError(400, "Canvas is empty");
   look(artboards, "audit_artboard", artboards.length === 1 ? state.nodes[artboards[0]].name : `${artboards.length} artboards`);
   const audits = [];
-  const summary: Record<string, number> = { brokenImages: 0, overflows: 0, missingFonts: 0, tapTargets: 0, lowContrast: 0 };
+  const summary: Record<string, number> = { brokenImages: 0, overflows: 0, missingFonts: 0, tapTargets: 0, lowContrast: 0, overlaps: 0, stacking: 0 };
   for (const ab of artboards) {
     const size = artboardSize(ab);
     const report = await renderer.audit({
@@ -941,6 +941,16 @@ function explainAudit(report: any) {
   if (!report || report.error) return report;
   const named = (list: any[] | undefined) => (list || []).map((f) => (f.nodeId && state.nodes[f.nodeId] ? { nodeId: f.nodeId, name: state.nodes[f.nodeId].name, ...f } : f));
   for (const k of ["brokenImages", "tapTargets", "lowContrast"]) report[k] = named(report[k]);
+  // Pair-based findings: name both endpoints (a/b) so an agent can call get_node_info on either without guessing.
+  // Defensive against malformed payloads (older clients, transport glitches): only map when the field is an array.
+  const pairName = (pair: any) => ({
+    ...pair,
+    aName: pair.a && state.nodes[pair.a] ? state.nodes[pair.a].name : undefined,
+    bName: pair.b && state.nodes[pair.b] ? state.nodes[pair.b].name : undefined,
+    parentName: pair.parentId && state.nodes[pair.parentId] ? state.nodes[pair.parentId].name : undefined,
+  });
+  report.overlaps = Array.isArray(report.overlaps) ? report.overlaps.map(pairName) : [];
+  report.stacking = Array.isArray(report.stacking) ? report.stacking.map(pairName) : [];
   const overflows = named(report.overflows);
   const ids = overflows.map((o) => o.nodeId);
   for (const o of overflows) {
