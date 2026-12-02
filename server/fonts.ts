@@ -22,7 +22,13 @@ export async function renameWithRetry(from: string, to: string, attempts: number
 }
 
 const MAX_BYTES = 8 * 1024 * 1024;
+const GOOGLE_CHECK_TIMEOUT_MS = 5_000;
 export type FontTables = Record<string, Buffer>;
+
+function googleCssUrl(family: string, axes?: string) {
+  const q = encodeURIComponent(family).replace(/%20/g, "+") + (axes ? `:${axes}` : "");
+  return `https://fonts.googleapis.com/css2?family=${q}&display=swap`;
+}
 
 const FORMATS: Record<string, string> = { woff2: "woff2", woff: "woff", ttf: "truetype", otf: "opentype" };
 const BUILTIN: Font[] = [
@@ -279,18 +285,42 @@ export class FontLibrary {
     return this.addUpload({ ...opts, fileName: path.basename(filePath), data: await fs.readFile(filePath) });
   }
 
-  async addGoogle({ family, axes }: { family?: string, axes?: string }) {
+  async addGoogle({ family, axes, fetchImpl }: { family?: string, axes?: string, fetchImpl?: typeof fetch }): Promise<Font & { warning?: string }> {
     const fam = String(family || "").trim().replace(/\s+/g, " ");
     if (!/^[A-Za-z0-9][A-Za-z0-9 ]{0,59}$/.test(fam)) throw new HttpError(400, `Invalid Google Fonts family "${fam}"`);
     const ax = axes ? String(axes).trim() : "";
     if (ax && !/^(ital,)?wght@[\d.,;]+$/.test(ax)) throw new HttpError(400, 'axes must look like "wght@400;700" or "wght@100..900"');
-    if (this.list().some((f) => f.source === "google" && f.family.toLowerCase() === fam.toLowerCase())) {
-      throw new HttpError(409, `${fam} is already in the library`);
+    const already = () => this.list().some((f) => f.source === "google" && f.family.toLowerCase() === fam.toLowerCase());
+    if (already()) throw new HttpError(409, `${fam} is already in the library`);
+
+    const fetchFn = fetchImpl || fetch;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(`Timed out after ${GOOGLE_CHECK_TIMEOUT_MS / 1000}s`)), GOOGLE_CHECK_TIMEOUT_MS);
+    let warning: string | undefined;
+    try {
+      const res = await fetchFn(googleCssUrl(fam, ax || undefined), {
+        signal: controller.signal,
+        headers: { "user-agent": "weft-font-checker/1.0" },
+      });
+      await res.body?.cancel().catch(() => {});
+      if (res.status === 400 || res.status === 404) {
+        throw new HttpError(400, ax ? `Google Fonts family "${fam}" (axes "${ax}") was not found` : `Google Fonts family "${fam}" was not found`);
+      }
+      if (!res.ok) {
+        warning = `Could not verify "${fam}" on Google Fonts (HTTP ${res.status}); added anyway`;
+      }
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      warning = `Could not reach Google Fonts to verify "${fam}"; added anyway`;
+    } finally {
+      clearTimeout(timer);
     }
+
+    if (already()) throw new HttpError(409, `${fam} is already in the library`);
     const entry: Font = { id: newId(), family: fam, source: "google", axes: ax || undefined };
     this.fonts.push(entry);
     await this.save();
-    return entry;
+    return warning ? { ...entry, warning } : entry;
   }
 
   async remove(id: string) {
@@ -318,10 +348,8 @@ export class FontLibrary {
     const want = families ? new Set([...families].map((f) => f.toLowerCase())) : null;
     const fonts = this.list().filter((f) => !want || want.has(f.family.toLowerCase()));
     const filesDir = filesBase ?? `${baseUrl}/fonts/files`;
-    const imports = fonts.filter((f) => f.source === "google").map((f) => {
-      const q = encodeURIComponent(f.family).replace(/%20/g, "+") + (f.axes ? `:${f.axes}` : "");
-      return `@import url("https://fonts.googleapis.com/css2?family=${q}&display=swap");`;
-    });
+    const imports = fonts.filter((f) => f.source === "google").map((f) =>
+      `@import url("${googleCssUrl(f.family, f.axes)}");`);
     const faces = fonts.filter((f) => f.source === "upload").map((f) =>
       `@font-face {\n  font-family: '${f.family}';\n  src: url("${filesDir}/${f.file}") format("${FORMATS[f.format ?? ""] || f.format}");\n  font-weight: ${f.weightRange ? f.weightRange.join(" ") : f.weight};\n  font-style: ${f.style};\n  font-display: swap;\n}`);
     return [...imports, ...faces].join("\n");

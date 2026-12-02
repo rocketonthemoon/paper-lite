@@ -389,7 +389,8 @@ export async function inspectorAction(b: HTMLElement) {
   if (act === "add-google") {
     const family = (document.querySelector("#google-family") as HTMLInputElement | null)?.value.trim() ?? "";
     if (!family) return toast("Type a Google Fonts family name");
-    if (await api("POST", "/api/fonts/google", { family })) toast(`Added ${family}`);
+    const added = await api("POST", "/api/fonts/google", { family });
+    if (added) toast(added.warning || `Added ${family}`);
     return;
   }
   if (act === "add-image-url") { return promptAndAddImageFromUrl(); }
