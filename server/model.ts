@@ -516,9 +516,27 @@ export function normalizeProject(raw: any, { id, name, warnings = null }: { id?:
     if (typeof n.componentRootId === "string" && ID_RE.test(n.componentRootId)) nodes[nid].componentRootId = n.componentRootId;
     if (typeof n.componentKey === "string" && SLOT_NAME_RE.test(n.componentKey)) nodes[nid].componentKey = n.componentKey;
     if (typeof n.slot === "string" && SLOT_NAME_RE.test(n.slot)) nodes[nid].slot = n.slot;
+    if (typeof n.linkedGroupId === "string" && ID_RE.test(n.linkedGroupId)) nodes[nid].linkedGroupId = n.linkedGroupId;
+    if (Array.isArray(n.previewWidths)) {
+      const pw = n.previewWidths.filter((w: unknown) => typeof w === "number" && Number.isFinite(w) && w > 0 && w <= 100_000);
+      if (pw.length) nodes[nid].previewWidths = pw;
+    }
     const ov = normalizeOverrides(n.componentOverrides);
     if (ov) nodes[nid].componentOverrides = ov;
-    for (const cid of Array.isArray(n.children) ? n.children : []) if (walk(cid, nid)) nodes[nid].children.push(cid);
+    for (const cid of Array.isArray(n.children) ? n.children : []) {
+      if (walk(cid, nid)) {
+        nodes[nid].children.push(cid);
+      } else if (
+        nodes[nid].linkedGroupId &&
+        parentId !== null && pageIds.includes(parentId) &&
+        nodes[cid]?.linkedGroupId === nodes[nid].linkedGroupId &&
+        nodes[cid]?.parentId && nodes[nodes[cid].parentId!]?.linkedGroupId === nodes[nid].linkedGroupId &&
+        !nodes[nid].children.includes(cid)
+      ) {
+        // Shared child across linked artboards (different array per artboard, same child ids).
+        nodes[nid].children.push(cid);
+      }
+    }
     return nodes[nid];
   };
   const pages = pageIds.filter((p) => walk(p, null));
