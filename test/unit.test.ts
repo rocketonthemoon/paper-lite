@@ -73,11 +73,11 @@ test("model: mergeAttrs validates HTML URLs and SVG presentation attributes", ()
 
   // Bare relative URLs (no scheme, no leading slash) are accepted alongside "./", "../", "/" and "#fragment",
   // so an agent can link from one project page to another without bypass MCP.
-  for (const ok of ["./tools.html", "../tools.html", "tools.html", "docs/intro.html", "/about", "#section", "https://x.dev", "data:image/png;base64,AAA"]) {
+  for (const ok of ["./tools.html", "../tools.html", "tools.html", "docs/intro.html", "/about", "#section", "https://x.dev", "http://localhost:3000/api/assets/abc.png", "https://example.com:8443/wiki/File:Logo.png", "http://[::1]:3000/a.png", "data:image/png;base64,AAA"]) {
     assert.deepEqual(mergeAttrs({}, { src: ok }, "img"), { src: ok }, `should accept ${ok}`);
   }
   // Schemes that aren't http(s) or data:image, plus ".." and " " (whitespace), are still refused.
-  for (const bad of ["javascript:alert(1)", "vbscript:msgbox(1)", "mailto:foo@bar", "tel:+1234567890", "file:///etc/passwd", "data:audio/wav;base64,AAA", "..", "foo bar.html"]) {
+  for (const bad of ["javascript:alert(1)", "vbscript:msgbox(1)", "mailto:foo@bar", "tel:+1234567890", "file:///etc/passwd", "http://javascript:alert(1)", "data:audio/wav;base64,AAA", "..", "foo bar.html"]) {
     assert.throws(() => mergeAttrs({}, { href: bad }, "a"), /Unsafe URL/, `should reject ${bad}`);
   }
   assert.throws(() => mergeAttrs({}, { onclick: "evil()" }, "div"), /not supported/);

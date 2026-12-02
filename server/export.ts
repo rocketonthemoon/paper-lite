@@ -714,11 +714,16 @@ export async function exportProjectZip(projectId: string, format: string = "html
     }
   }
 
-  // Rewrite /api/assets/<file> URLs in every exported screen to ../assets/<file>, then bundle the asset library.
-  // An asset the project doesn't reference still ends up in the zip — a few KB of unused images is cheaper than
-  // re-running the export when an agent changes src after the first build.
-  const ASSET_URL_RE = /\/api\/assets\/[\w.-]+/g;
-  const rewriteAssetUrls = (s: string) => s.replace(ASSET_URL_RE, (m) => `../assets/${m.slice("/api/assets/".length)}`);
+  // Rewrite /api/assets/<file> (including ${PUBLIC_URL}/api/assets/<file>) URLs in every exported screen to
+  // ../assets/<file>, then bundle the asset library. An asset the project doesn't reference still ends up in the
+  // zip — a few KB of unused images is cheaper than re-running the export when an agent changes src after the first build.
+  const escRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const originAlts = [
+    deps.publicUrl ? escRe(deps.publicUrl.replace(/\/+$/, "")) : "",
+    "https?:\\/\\/(?:localhost|127\\.0\\.0\\.1)(?::\\d+)?",
+  ].filter(Boolean);
+  const ASSET_URL_RE = new RegExp(`(^|["'(\\s,=])(?:${originAlts.join("|")})?\\/api\\/assets\\/([\\w.-]+)`, "g");
+  const rewriteAssetUrls = (s: string) => s.replace(ASSET_URL_RE, (_m, pre, file) => `${pre}../assets/${file}`);
   for (const e of entries) if (typeof e.data === "string") e.data = rewriteAssetUrls(e.data);
   try {
     const assetDir = path.join(deps.dataDir, "assets", "files");
