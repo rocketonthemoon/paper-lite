@@ -544,22 +544,11 @@ function detachLinkedArtboard(
 ) {
   const target = s.nodes[id];
   if (!target) return;
+  const groupId = target.linkedGroupId;
   const nextCanonical = siblings[0];
   for (const cid of target.children || []) {
     const child = s.nodes[cid];
     if (child && child.parentId === id) child.parentId = nextCanonical.id;
-  }
-  if (siblings.length === 1) {
-    const clearSeen = new Set<string>();
-    const clearGroup = (nid: string): void => {
-      if (clearSeen.has(nid)) return;
-      clearSeen.add(nid);
-      const cur = s.nodes[nid];
-      if (!cur) return;
-      if (cur.linkedGroupId) delete cur.linkedGroupId;
-      for (const c of cur.children || []) clearGroup(c);
-    };
-    clearGroup(nextCanonical.id);
   }
   for (const cm of s.comments || []) {
     if (cm.nodeId === id) {
@@ -569,6 +558,21 @@ function detachLinkedArtboard(
   }
   if (removed) removed.push(id);
   delete s.nodes[id];
+  // Clear linkedGroupId only once a single artboard actually remains in the group (e.g. delete_page can detach
+  // multiple siblings on the same page in sequence before reaching the final survivor).
+  const remaining = linkedArtboards(s, groupId);
+  if (remaining.length === 1) {
+    const clearSeen = new Set<string>();
+    const clearGroup = (nid: string): void => {
+      if (clearSeen.has(nid)) return;
+      clearSeen.add(nid);
+      const cur = s.nodes[nid];
+      if (!cur) return;
+      if (cur.linkedGroupId) delete cur.linkedGroupId;
+      for (const c of cur.children || []) clearGroup(c);
+    };
+    clearGroup(remaining[0].id);
+  }
 }
 
 function deleteNode(id: string, source: string = "api") {
@@ -620,10 +624,13 @@ function duplicateNode(id: string, source: string = "api"): import("./types.ts")
     // its layers must point at that copy: otherwise update_component sees them as strays and rebuilds them, dropping
     // their overrides. Roots are always visited before their layers, so the map is filled in time.
     const newRootOf: Map<string, string> = new Map();
+    // Duplicating a linked artboard creates an independent copy with its own subtree, not another linked sibling.
+    const stripLinked = isPage(parentId);
     const copy = (srcId: string, parentId: string): string => {
       const src = s.nodes[srcId];
       const nid = newId();
       const cloned = { ...structuredClone(src), id: nid, parentId, children: [] };
+      if (stripLinked) delete cloned.linkedGroupId;
       if (src.componentId && !src.componentRootId) newRootOf.set(srcId, nid);
       if (cloned.componentRootId && newRootOf.has(cloned.componentRootId)) cloned.componentRootId = newRootOf.get(cloned.componentRootId);
       // A copy of a layer from inside an instance (whose instance root isn't being copied) would claim the same slot
@@ -632,7 +639,7 @@ function duplicateNode(id: string, source: string = "api"): import("./types.ts")
         delete cloned.componentId; delete cloned.componentKey; delete cloned.componentRootId; delete cloned.componentOverrides;
       }
       s.nodes[nid] = cloned;
-      s.nodes[nid].children = src.children.map((c) => copy(c, nid));
+      s.nodes[nid].children = (src.children || []).filter((c) => s.nodes[c]).map((c) => copy(c, nid));
       return nid;
     };
     const nid = copy(id, parentId);
@@ -854,6 +861,7 @@ function writeHtml({ html, parentId, targetNodeId, mode = "insert-children", ind
     at = state.nodes[parent].children.indexOf(target.id);
     if (isPage(parent)) for (const sp of specs) sp.styles = { left: target.styles.left, top: target.styles.top, ...sp.styles };
   }
+  parent = linkedSource(parent) || parent;
   const parentNode = getNode(parent);
   // The top-level elements are what the caller asked for, so a misplaced one fails the call with a clear reason.
   for (const sp of specs) assertCanNest(parentNode, specTag(sp));

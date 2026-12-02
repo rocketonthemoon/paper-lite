@@ -580,7 +580,45 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     assert.deepEqual((await state()).nodes[tmpMob.id].children, [heroId]);
     await call("undo");
     await call("switch_page", { pageId: homePageId });
-    await call("delete_nodes", { nodeIds: [desk.id, mob.id] });
+
+    // Duplicating a linked artboard yields an independent copy whose subtree is never clobbered by linked writes.
+    const dupRes = await call("duplicate_nodes", { nodeIds: [desk.id] });
+    const deskCopyId = dupRes[0].id;
+    st = await state();
+    assert.equal(st.nodes[deskCopyId].linkedGroupId, undefined, "duplicated artboard drops linkedGroupId");
+    const dupHeroId = st.nodes[deskCopyId].children[0];
+    assert.ok(dupHeroId && dupHeroId !== heroId, "duplicated artboard owns a fresh cloned subtree");
+    assert.equal(st.nodes[dupHeroId].linkedGroupId, undefined, "cloned subtree drops linkedGroupId");
+    const extra2 = await call("write_html", { parentId: mob.id, html: `<p data-name="Synced">Hi</p>` });
+    st = await state();
+    assert.ok(st.nodes[desk.id].children.includes(extra2.created[0].id));
+    assert.ok(st.nodes[mob.id].children.includes(extra2.created[0].id));
+    assert.deepEqual(st.nodes[deskCopyId].children, [dupHeroId], "duplicated artboard keeps its own children");
+    assert.ok(st.nodes[dupHeroId], "duplicated artboard subtree is not orphaned");
+    await call("delete_nodes", { nodeIds: [deskCopyId, extra2.created[0].id] });
+
+    // Deleting a page with 2+ linked artboards preserves shared children on the remaining single survivor.
+    const soloDesk = await call("create_artboard", { name: "SoloDesk", width: 1280, height: "fit-content" });
+    const soloWrite = await call("write_html", {
+      parentId: soloDesk.id,
+      html: `<div data-name="SoloHero"><p data-name="SoloCopy">Keep me</p></div>`,
+    });
+    const soloHeroId = soloWrite.created[0].id;
+    const p3 = await call("create_page", { name: "MultiLinkedPage" });
+    const p3Mob = await call("create_artboard", { name: "P3Mob", width: 390, height: 600, pageId: p3.id, linkedTo: soloDesk.id });
+    const p3Tab = await call("create_artboard", { name: "P3Tab", width: 768, height: 600, pageId: p3.id, linkedTo: soloDesk.id });
+    await call("delete_page", { pageId: p3.id });
+    st = await state();
+    assert.equal(st.nodes[p3Mob.id], undefined);
+    assert.equal(st.nodes[p3Tab.id], undefined);
+    assert.ok(st.nodes[soloDesk.id] && st.nodes[soloHeroId], "shared child survives when page with 2 linked siblings is deleted");
+    assert.deepEqual(st.nodes[soloDesk.id].children, [soloHeroId]);
+    assert.equal(st.nodes[soloHeroId].parentId, soloDesk.id);
+    assert.equal(st.nodes[soloDesk.id].linkedGroupId, undefined, "single remaining artboard leaves linked group");
+    assert.equal(st.nodes[soloHeroId].linkedGroupId, undefined, "shared child leaves linked group");
+
+    await call("switch_page", { pageId: homePageId });
+    await call("delete_nodes", { nodeIds: [desk.id, mob.id, soloDesk.id] });
   });
 });
 
