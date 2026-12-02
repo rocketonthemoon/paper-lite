@@ -1,4 +1,4 @@
-// weft MCP tool set (66 tools). Modelled on Paper's MCP so agents can drive the canvas end to end:
+// weft MCP tool set (68 tools). Modelled on Paper's MCP so agents can drive the canvas end to end:
 // read (info / tree / nodes / comments / computed styles / screenshots / code) → write (HTML, styles, text, structure)
 // → review (screenshot) → reply_to_comment / finish_working_on_nodes. Every write is one undoable step and shows live in the UI.
 import * as z from "zod";
