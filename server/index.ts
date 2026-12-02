@@ -854,11 +854,12 @@ async function removeFont(id: string) {
 // Assets (images and other uploaded files): every upload is project-scoped, served at /api/assets/:file, and
 // exported into the project .zip at assets/<id>.<ext> so <img src="…"> keeps working offline.
 // ---------------------------------------------------------------------------
-async function addAsset(input: { fileName?: string, filePath?: string, dataBase64?: string, mime?: string, kind?: "asset" | "reference" }) {
+async function addAsset(input: { fileName?: string, filePath?: string, url?: string, dataBase64?: string, mime?: string, kind?: "asset" | "reference" }) {
   let entry: import("./types.ts").Asset;
   if (input.filePath) entry = await assets.addFromPath(input.filePath, { kind: input.kind });
+  else if (input.url) entry = await assets.addFromUrl(input.url, { fileName: input.fileName, mime: input.mime, kind: input.kind });
   else if (input.dataBase64) entry = await assets.addUpload({ fileName: input.fileName || "asset", data: input.dataBase64, mime: input.mime, kind: input.kind });
-  else throw new HttpError(400, "Provide filePath (a local path the server can read) or dataBase64 (base64 of the file bytes)");
+  else throw new HttpError(400, "Provide url (http/https), filePath (a local path the server can read), or dataBase64 (base64 of the file bytes)");
   return entry;
 }
 async function removeAsset(id: string) {
@@ -932,7 +933,7 @@ async function auditArtboards({ nodeIds, width, checkContrast = false, checkTapT
   if (!artboards.length) throw new HttpError(400, "Canvas is empty");
   look(artboards, "audit_artboard", artboards.length === 1 ? state.nodes[artboards[0]].name : `${artboards.length} artboards`);
   const audits = [];
-  const summary: Record<string, number> = { brokenImages: 0, overflows: 0, missingFonts: 0, tapTargets: 0, lowContrast: 0, overlaps: 0, stacking: 0 };
+  const summary: Record<string, number> = { brokenImages: 0, overflows: 0, missingFonts: 0, missingGlyphs: 0, tapTargets: 0, lowContrast: 0, overlaps: 0, stacking: 0 };
   for (const ab of artboards) {
     const size = artboardSize(ab);
     const report = await renderer.audit({
@@ -970,7 +971,7 @@ async function auditArtboards({ nodeIds, width, checkContrast = false, checkTapT
 function explainAudit(report: any) {
   if (!report || report.error) return report;
   const named = (list: any[] | undefined) => (list || []).map((f) => (f.nodeId && state.nodes[f.nodeId] ? { nodeId: f.nodeId, name: state.nodes[f.nodeId].name, ...f } : f));
-  for (const k of ["brokenImages", "tapTargets", "lowContrast"]) report[k] = named(report[k]);
+  for (const k of ["brokenImages", "missingGlyphs", "tapTargets", "lowContrast"]) report[k] = named(report[k]);
   // Pair-based findings: name both endpoints (a/b) so an agent can call get_node_info on either without guessing.
   // Defensive against malformed payloads (older clients, transport glitches): only map when the field is an array.
   const pairName = (pair: any) => ({
@@ -994,8 +995,14 @@ function explainAudit(report: any) {
   for (const o of overflows) if (o.causedBy) o.causedBy = o.causedBy.filter((id: string) => !effects.has(id));
   report.overflows = overflows;
   if (report.summary) {
-    report.summary.overflows = overflows.filter((o) => !o.causedBy).length;
-    report.ok = Object.values(report.summary).every((v) => v === 0);
+    const s = report.summary;
+    s.overflows = overflows.filter((o) => !o.causedBy).length;
+    report.ok = (s.brokenImages || 0) === 0
+      && s.overflows === 0
+      && (s.missingFonts || 0) === 0
+      && (s.missingGlyphs || 0) === 0
+      && (s.tapTargets || 0) === 0
+      && (s.lowContrast || 0) === 0;
   }
   return report;
 }

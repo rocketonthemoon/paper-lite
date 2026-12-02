@@ -105,6 +105,7 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
 
     const brokenImages = [];
     const overflows = [];
+    const missingGlyphs = [];
     const tapTargets = [];
     const lowContrast = [];
     const overlaps = [];
@@ -117,11 +118,50 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
     const MAX_SIBS = 200;
     const MAX_FINDINGS = 25;
     const MAX_OVERLAP_LAYERS = 1000;
+    const INTERACTIVE_SEL = "a,button,input,select,textarea,summary,[role=button],[role=link],[tabindex]";
     const fontRefs = new Map();
     const loadedFaces = new Map();
+    // Offscreen 2D canvas used to compare rendered graphemes against Chrome's .notdef ("tofu") box so
+    // unmapped characters (e.g. ✓ when missing in the server's fallback fonts) are flagged even when
+    // document.fonts reports the custom font family as "loaded".
+    const glyphCanvas = document.createElement("canvas");
+    glyphCanvas.width = 64;
+    glyphCanvas.height = 48;
+    const glyphCtx = glyphCanvas.getContext("2d", { willReadFrequently: true });
+    const notdefCache = new Map();
+    const glyphCache = new Map();
+    const segmenter = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter("en", { granularity: "grapheme" }) : null;
+    const SKIP_GLYPH_RE = /^(?:[\\s\\p{Z}\\p{Cc}\\p{Cf}\\p{Cs}\\uFE00-\\uFE0F\\u2800\\u3164\\uFFA0]|[\\u{E0100}-\\u{E01EF}])+$/u;
+    const glyphSig = (fontSpec, ch) => {
+      if (!glyphCtx) return null;
+      glyphCtx.clearRect(0, 0, 64, 48);
+      glyphCtx.font = fontSpec;
+      glyphCtx.textBaseline = "middle";
+      glyphCtx.fillStyle = "#000";
+      glyphCtx.fillText(ch, 8, 24);
+      const w = glyphCtx.measureText(ch).width;
+      const data = glyphCtx.getImageData(0, 0, 64, 48).data;
+      let nonZero = 0, hash = 2166136261;
+      for (let i = 3; i < data.length; i += 4) {
+        const a = data[i];
+        if (a) nonZero++;
+        hash = Math.imul(hash ^ a, 16777619) >>> 0;
+      }
+      return { w, nonZero, hash };
+    };
+    const getNotdef = (fontSpec) => {
+      if (notdefCache.has(fontSpec)) return notdefCache.get(fontSpec);
+      const s1 = glyphSig(fontSpec, "\\uFFFF");
+      const s2 = glyphSig(fontSpec, "\\uFDD0");
+      const valid = s1 && s2 && s1.nonZero > 0 && s1.nonZero === s2.nonZero && s1.hash === s2.hash && Math.abs(s1.w - s2.w) < 0.05 ? s1 : null;
+      notdefCache.set(fontSpec, valid);
+      return valid;
+    };
     // Collected during the main loop; reused for the sibling-overlap pass below.
-    // Each entry: { nodeId, rect, zIndex, parentId }. Skips zero-area / fully transparent siblings.
+    // Skips zero-area / fully transparent siblings.
     const forOverlap = [];
+    const parentMeta = new Map();
+    let domOrder = 0;
     for (const face of document.fonts) {
       const fam = String(face.family || "").replace(/^['"]|['"]$/g, "").trim().toLowerCase();
       if (!fam) continue;
@@ -131,6 +171,7 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
     }
 
     for (const el of layers) {
+      const order = domOrder++;
       const nodeId = el.getAttribute("data-layer") || "${artboardId}";
       const tag = el.tagName.toLowerCase();
       if (el.closest("svg") && tag !== "svg") continue;
@@ -161,14 +202,33 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
         // than its actual siblings.
         const pe = el.parentElement;
         const parentId = pe?.getAttribute("data-layer") || null;
-        forOverlap.push({ nodeId, rect, zIndex: cs.zIndex, parentId });
+        if (parentId && pe && !parentMeta.has(parentId)) {
+          const pRect = pe.getBoundingClientRect();
+          const pCs = getComputedStyle(pe);
+          const isFlexOrGrid = pCs.display === "flex" || pCs.display === "inline-flex" || pCs.display === "grid" || pCs.display === "inline-grid";
+          parentMeta.set(parentId, { width: pRect.width, height: pRect.height, isFlexOrGrid });
+        }
+        const isInteractive = el.matches(INTERACTIVE_SEL) || Boolean(el.querySelector(INTERACTIVE_SEL));
+        const hasAnyText = Boolean((el.textContent || "").trim());
+        forOverlap.push({
+          nodeId,
+          rect,
+          zIndex: cs.zIndex,
+          position: cs.position,
+          parentId,
+          domOrder: order,
+          isInteractive,
+          hasAnyText,
+          ariaHidden: el.getAttribute("aria-hidden") === "true",
+          pointerEvents: cs.pointerEvents,
+        });
         }
       }
       if (rect.width >= 1 || rect.height >= 1) {
         const checkBox = cs.display !== "inline" && tag !== "svg";
         // Text deliberately truncated with text-overflow: ellipsis reports scrollWidth > clientWidth by design
         // (that's the truncation, not a bug). Skip it so a list of truncating rows doesn't keep ok: false forever.
-        const truncatedX = (cs.overflowX === "hidden" || cs.overflowX === "clip") && /\bellipsis\b/.test(cs.textOverflow || "");
+        const truncatedX = (cs.overflowX === "hidden" || cs.overflowX === "clip") && /\\bellipsis\\b/.test(cs.textOverflow || "");
         const horizOverflow = checkBox && !truncatedX && cs.overflowX !== "auto" && cs.overflowX !== "scroll" && el.scrollWidth > el.clientWidth + 1;
         const clippedX = checkBox && !truncatedX && (cs.overflowX === "hidden" || cs.overflowX === "clip") && el.scrollWidth > el.clientWidth + 2;
         const clippedY = checkBox && (cs.overflowY === "hidden" || cs.overflowY === "clip") && el.scrollHeight > el.clientHeight + 2;
@@ -186,7 +246,8 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
         }
       }
 
-      const hasDirectText = [...el.childNodes].some((c) => c.nodeType === 3 && c.nodeValue.trim());
+      const directText = [...el.childNodes].filter((c) => c.nodeType === 3).map((c) => c.nodeValue || "").join("");
+      const hasDirectText = Boolean(directText.trim());
       if (hasDirectText || tag === "button" || tag === "a") {
         const rawFamilies = String(cs.fontFamily || "").split(",").map((f) => f.trim().replace(/^['"]|['"]$/g, "").trim()).filter(Boolean);
         for (const fam of rawFamilies) {
@@ -194,6 +255,39 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
           if (GENERIC.has(lower)) break;
           if (!fontRefs.has(fam)) fontRefs.set(fam, new Set());
           fontRefs.get(fam).add(nodeId);
+        }
+      }
+
+      if (hasDirectText && cs.visibility !== "hidden" && Number(cs.opacity) > 0 && glyphCtx && missingGlyphs.length < MAX_FINDINGS) {
+        const fontSpec = \`\${cs.fontStyle || "normal"} \${cs.fontWeight || "400"} 32px \${cs.fontFamily || "sans-serif"}\`;
+        const seenG = new Set();
+        const iter = segmenter ? [...segmenter.segment(directText)].map((s) => s.segment) : [...directText];
+        for (const g of iter) {
+          if (seenG.has(g) || SKIP_GLYPH_RE.test(g)) continue;
+          seenG.add(g);
+          const ck = fontSpec + "\\0" + g;
+          let isTofu = glyphCache.get(ck);
+          if (isTofu === undefined) {
+            const nd = getNotdef(fontSpec);
+            if (!nd) {
+              isTofu = false;
+            } else {
+              const gs = glyphSig(fontSpec, g);
+              isTofu = Boolean(gs && gs.nonZero === nd.nonZero && gs.hash === nd.hash && Math.abs(gs.w - nd.w) < 0.05);
+            }
+            glyphCache.set(ck, isTofu);
+          }
+          if (isTofu) {
+            const codepoint = [...g].map((ch) => "U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")).join("+");
+            missingGlyphs.push({
+              nodeId,
+              char: g,
+              codepoint,
+              fontFamily: cs.fontFamily,
+              text: directText.trim().slice(0, 40),
+            });
+            if (missingGlyphs.length >= MAX_FINDINGS) break;
+          }
         }
       }
 
@@ -238,6 +332,11 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
     // intersection area threshold (100 px²) skips tiny anti-alias seams — two cards whose borders touch by a
     // fraction of a pixel won't fire, but two cards whose bodies share any real estate will.
     //
+    // Intentional backdrop / decorative layers (e.g. a full-bleed background <img> or gradient scrim painted behind
+    // a centered card inside a position:relative container, or aria-hidden / pointer-events:none absolute art painted
+    // behind content) are excluded so hero compositions don't emit noisy overlap/stacking alerts — unless the
+    // backdrop mistakenly paints ON TOP of foreground content.
+    //
     // The pairwise loop is O(n²) per parent. For an artboard with thousands of siblings (e.g. a procedurally
     // generated table) the audit can take seconds; we cap siblings considered per parent at MAX_SIBS and the
     // total findings at MAX_FINDINGS so a pathological canvas can't stall the page. When the cap fires we set
@@ -250,12 +349,34 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
         if (!arr) byParent.set(r.parentId, arr = []);
         arr.push(r);
       }
+      const stackKey = (x, pm) => {
+        const n = x.zIndex !== "auto" && (x.position !== "static" || pm.isFlexOrGrid) ? Number(x.zIndex) : NaN;
+        const ez = Number.isFinite(n) ? n : null;
+        if (ez !== null && ez < 0) return [0, ez, x.domOrder];
+        if (x.position === "static" && ez === null) return [1, 0, x.domOrder];
+        if (ez === null || ez === 0) return [2, 0, x.domOrder];
+        return [3, ez, x.domOrder];
+      };
+      const paintsBehind = (back, front, pm) => {
+        const bk = stackKey(back, pm);
+        const fk = stackKey(front, pm);
+        if (bk[0] !== fk[0]) return bk[0] < fk[0];
+        if (bk[1] !== fk[1]) return bk[1] < fk[1];
+        return bk[2] < fk[2];
+      };
+      const isBackdropLayer = (x, pm) => {
+        if (x.isInteractive || x.hasAnyText) return false;
+        const coversParent = pm && pm.width >= 1 && pm.height >= 1 && x.rect.width >= pm.width * 0.85 && x.rect.height >= pm.height * 0.85;
+        if (coversParent) return true;
+        return (x.position === "absolute" || x.position === "fixed") && (x.ariaHidden || x.pointerEvents === "none");
+      };
       const OVERLAP_THRESHOLD = 100;
       let capped = false;
       for (const [parentId, sibs] of byParent) {
         // Once the global cap fires the remaining parents are wasted iterations: each short-circuits on its
         // first child, so the only remaining work is bookkeeping for parentId.
         if (capped) break;
+        const pm = parentMeta.get(parentId) || { width: 0, height: 0, isFlexOrGrid: false };
         if (sibs.length > MAX_SIBS) { overlapsTruncated = true; stackingTruncated = true; }
         const n = Math.min(sibs.length, MAX_SIBS);
         for (let i = 0; i < n; i++) {
@@ -274,6 +395,9 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
             const ih = Math.max(0, iy2 - iy1);
             const area = iw * ih;
             if (area < OVERLAP_THRESHOLD) continue;
+            if ((isBackdropLayer(a, pm) && paintsBehind(a, b, pm)) || (isBackdropLayer(b, pm) && paintsBehind(b, a, pm))) {
+              continue;
+            }
             // "fully-overlapped" = at least one of the two rectangles is entirely inside the other;
             // otherwise it's a partial intersection (corner / edge overlap).
             const fullyContained = (a.rect.width - iw < 0.5 && a.rect.height - ih < 0.5) || (b.rect.width - iw < 0.5 && b.rect.height - ih < 0.5);
@@ -318,15 +442,16 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
       brokenImages: brokenImages.length,
       overflows: overflows.length,
       missingFonts: missingFonts.length,
+      missingGlyphs: missingGlyphs.length,
       tapTargets: tapTargets.length,
       lowContrast: lowContrast.length,
       // overlaps + stacking are reported for the agent to act on but do NOT flip ok — overlapping siblings
       // are sometimes intentional (decorative shapes, badges on top of cards, stacking-context z-index wars
-      // that resolve correctly). The hard checks are overflow / image / font / tap / contrast.
+      // that resolve correctly). The hard checks are overflow / image / font / glyph / tap / contrast.
       overlaps: overlaps.length,
       stacking: stacking.length,
     };
-    const ok = brokenImages.length === 0 && overflows.length === 0 && missingFonts.length === 0 && tapTargets.length === 0 && lowContrast.length === 0;
+    const ok = brokenImages.length === 0 && overflows.length === 0 && missingFonts.length === 0 && missingGlyphs.length === 0 && tapTargets.length === 0 && lowContrast.length === 0;
     return {
       ok,
       width: Math.round(rootRect.width),
@@ -335,6 +460,7 @@ export function buildDomAuditScript({ artboardId, width, checkContrast = false, 
       brokenImages: brokenImages.slice(0, 25),
       overflows: overflows.slice(0, 25),
       missingFonts: missingFonts.slice(0, 25),
+      missingGlyphs: missingGlyphs.slice(0, 25),
       tapTargets: tapTargets.slice(0, 25),
       lowContrast: lowContrast.slice(0, 25),
       overlaps: overlaps.slice(0, 25),
