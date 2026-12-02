@@ -1,9 +1,14 @@
 {
   "name": "weft",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "weft — self-hosted HTML/CSS design canvas with a live MCP server",
+  "homepage": "https://weftdesign.vercel.app/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rocketonthemoon/weft.git"
+  },
   "type": "module",
   "main": "server/index.ts",
   "scripts": {
