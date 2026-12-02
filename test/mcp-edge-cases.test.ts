@@ -2,10 +2,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Renderer } from "../server/renderer.ts";
 import { mcpCall, startServer } from "./helpers.ts";
 
 test("MCP edge cases: instances in duplicated containers, artboard sizes and placement, override and patch typos, var loops", { timeout: 60_000 }, async (t) => {
@@ -183,16 +185,16 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     const inst = await call("instantiate_component", { component: "pair", parentId: a.id, overrides: { title: "Mine" } });
     const title = (await state()).nodes[inst.id].children[0];
     const [copy] = await call("duplicate_nodes", { nodeIds: [title] });
-    let s = await state();
-    assert.equal(s.nodes[copy.id].componentKey, undefined, "the copy doesn't claim the slot");
+    let st = await state();
+    assert.equal(st.nodes[copy.id].componentKey, undefined, "the copy doesn't claim the slot");
     await call("update_styles", { updates: [{ nodeIds: [copy.id], styles: { color: "red" } }] });
     await call("update_component", { component: "pair", slot: "title", patch: { styles: { fontSize: "30px" } } });
-    s = await state();
-    assert.ok(s.nodes[title], "the original title layer survives");
-    assert.equal(s.nodes[title].text, "Mine");
-    assert.equal(s.nodes[title].styles.fontSize, "30px");
-    assert.ok(s.nodes[copy.id] && s.nodes[inst.id].children.includes(copy.id), "the copy stays in the instance");
-    assert.equal(s.nodes[copy.id].styles.color, "red");
+    st = await state();
+    assert.ok(st.nodes[title], "the original title layer survives");
+    assert.equal(st.nodes[title].text, "Mine");
+    assert.equal(st.nodes[title].styles.fontSize, "30px");
+    assert.ok(st.nodes[copy.id] && st.nodes[inst.id].children.includes(copy.id), "the copy stays in the instance");
+    assert.equal(st.nodes[copy.id].styles.color, "red");
     await call("delete_nodes", { nodeIds: [inst.id] });
   });
 
@@ -502,4 +504,96 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     await assert.rejects(call("reply_to_comment", { text: "Missing id" }), /Provide id/);
     await assert.rejects(call("resolve_comment", { id: thread.id, commentId: "other" }), /different values/);
   });
+
+  await t.test("upload_asset({ url }) blocks localhost SSRF by default", async () => {
+    await assert.rejects(
+      call("upload_asset", { url: "http://127.0.0.1:9/secret.png" }),
+      /Refusing to fetch private or local asset URL host/,
+    );
+  });
+});
+
+test("MCP upload_asset({ url }), audit_artboard overlap ok-gate/backdrop filter, and missingGlyphs end-to-end", { timeout: 120_000 }, async (t) => {
+  const pngBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const assetSrv = http.createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "image/png" });
+    res.end(pngBytes);
+  });
+  await new Promise<void>((r) => assetSrv.listen(0, "127.0.0.1", r));
+  const assetPort = (assetSrv.address() as import("node:net").AddressInfo).port;
+  t.after(() => assetSrv.close());
+
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "pl-edge-url-"));
+  const srv = await startServer(dataDir, { WEFT_ALLOW_PRIVATE_ASSET_URLS: "1" });
+  t.after(async () => {
+    await srv.stop();
+    await fs.rm(dataDir, { recursive: true, force: true }).catch(() => {});
+  });
+  const call = (name: string, args?: Record<string, any>) => mcpCall(srv.baseUrl, name, args);
+
+  // 1. Ingest remote asset from extensionless URL via upload_asset({ url })
+  const uploaded = await call("upload_asset", { url: `http://127.0.0.1:${assetPort}/hero?w=1200` });
+  assert.equal(uploaded.format, "png");
+  assert.equal(uploaded.name, "hero.png");
+  assert.ok(uploaded.file.endsWith(".png"));
+  const served = await fetch(uploaded.url);
+  assert.equal(served.status, 200);
+  assert.equal(Buffer.compare(Buffer.from(await served.arrayBuffer()), pngBytes), 0);
+
+  if (!new Renderer("http://127.0.0.1:1").available) return;
+
+  // 2. Non-backdrop overlapping cards keep audit.ok === true even with summary.overlaps === 1
+  const abOverlap = await call("create_artboard", { name: "OverlapOk", width: 400, height: 300, styles: { backgroundColor: "#ffffff" } });
+  await call("write_html", {
+    parentId: abOverlap.id,
+    html: `<div data-name="Wrap" style="position:relative;width:400px;height:300px;background:#ffffff">
+      <div data-name="overlap-a" style="position:absolute;left:20px;top:20px;width:140px;height:90px;background:#eeeeee">First</div>
+      <div data-name="overlap-b" style="position:absolute;left:20px;top:20px;width:140px;height:90px;background:#dddddd;z-index:5">Second</div>
+    </div>`,
+  });
+  const overlapAudit = await call("audit_artboard", { nodeIds: [abOverlap.id] });
+  assert.equal(overlapAudit.ok, true, `overlap should not flip ok:false: ${JSON.stringify(overlapAudit)}`);
+  assert.equal(overlapAudit.summary.overlaps, 1);
+  assert.equal(overlapAudit.summary.stacking, 1);
+
+  // 3. Intentional hero backdrop (uploaded image behind centered card) triggers 0 overlaps & 0 stacking
+  const abHero = await call("create_artboard", { name: "HeroClean", width: 600, height: 400, styles: { backgroundColor: "#ffffff" } });
+  await call("write_html", {
+    parentId: abHero.id,
+    html: `<div data-name="Hero" style="position:relative;width:600px;height:400px;overflow:hidden;background:#ffffff">
+      <img data-name="Backdrop" src="/api/assets/${uploaded.file}" alt="hero" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block">
+      <div data-name="Card" style="position:relative;width:320px;margin:80px auto;padding:24px;background:#ffffff;color:#0a0b0d">Centered card</div>
+    </div>`,
+  });
+  const heroAudit = await call("audit_artboard", { nodeIds: [abHero.id] });
+  assert.equal(heroAudit.ok, true, JSON.stringify(heroAudit));
+  assert.equal(heroAudit.summary.brokenImages, 0);
+  assert.equal(heroAudit.summary.overlaps, 0);
+  assert.equal(heroAudit.summary.stacking, 0);
+
+  // 4. Unmapped glyph triggers missingGlyphs in audit_artboard and get_screenshot diagnostics summary
+  const abGlyph = await call("create_artboard", { name: "TofuBoard", width: 400, height: 200, styles: { backgroundColor: "#ffffff" } });
+  await call("write_html", {
+    parentId: abGlyph.id,
+    html: `<p data-name="GlyphText" style="margin:16px;font-family:Arial,sans-serif;color:#111111">Bad \uE999 glyph</p>`,
+  });
+  const glyphAudit = await call("audit_artboard", { nodeIds: [abGlyph.id] });
+  assert.equal(glyphAudit.ok, false);
+  assert.equal(glyphAudit.summary.missingGlyphs, 1);
+  assert.equal(glyphAudit.audits[0].missingGlyphs[0].name, "GlyphText");
+  assert.equal(glyphAudit.audits[0].missingGlyphs[0].codepoint, "U+E999");
+
+  const shotRes = await fetch(`${srv.baseUrl}/mcp`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "get_screenshot", arguments: { nodeIds: [abGlyph.id] } } }),
+  });
+  const rawShot = await shotRes.text();
+  const shotLine = rawShot.split(/\r?\n/).find((l) => l.startsWith("data: "));
+  const shotBody = JSON.parse(shotLine ? shotLine.slice(6) : rawShot);
+  const shotText = shotBody.result.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n");
+  assert.match(shotText, /1 missing glyph/);
 });

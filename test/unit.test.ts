@@ -26,6 +26,7 @@ import {
 } from "../server/model.ts";
 import { htmlToSpecs, parseInlineStyle } from "../server/html-import.ts";
 import { expandIconSpecs, parseSvgIcon } from "../server/icons.ts";
+import { AssetLibrary, isPrivateIp } from "../server/assets.ts";
 import { FontLibrary, familiesIn, parseFontFileName, renameWithRetry } from "../server/fonts.ts";
 import { analyzeDesignLint, exportDesignTokens, importDesignTokens } from "../server/design-tokens.ts";
 import { extractCustomFontFamilies, parseRgbaColor, blendColor, contrastRatio, isLargeText, buildDomAuditScript } from "../server/audit.ts";
@@ -325,6 +326,9 @@ test("audit: WCAG color, contrast, font extraction, and script generation", () =
   assert.match(script, /ab123456/);
   assert.match(script, /brokenImages/);
   assert.match(script, /lowContrast/);
+  assert.match(script, /missingGlyphs/);
+  assert.match(script, /getNotdef/);
+  assert.match(script, /isBackdropLayer/);
 });
 
 test("root CSS: nesting, states and @media parse into ordered rules and round-trip as text", () => {
@@ -845,4 +849,107 @@ test("auto-alignment math: page-center priority, sibling edges, equal gaps, hyst
     { id: "b", left: 132, top: 14 },
     { id: "c", left: 264 },
   ]);
+});
+
+test("assets: isPrivateIp identifies loopback, private, link-local, unique-local, and mapped IPv6 addresses", () => {
+  for (const priv of [
+    "127.0.0.1", "10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.1.1",
+    "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1",
+    "::", "::1", "fc00::1", "fd12:3456::1", "fe80::1%eth0", "ff02::1",
+    "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:10.0.0.5",
+  ]) {
+    assert.equal(isPrivateIp(priv), true, `expected ${priv} to be private`);
+  }
+  for (const pub of ["8.8.8.8", "93.184.216.34", "172.32.0.1", "2606:4700:4700::1111"]) {
+    assert.equal(isPrivateIp(pub), false, `expected ${pub} to be public`);
+  }
+});
+
+test("assets: AssetLibrary.addFromUrl enforces SSRF protections, infers extensions/MIME, and caps size", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "pl-assets-url-"));
+  try {
+    const lib = new AssetLibrary(tmp);
+    await lib.load();
+
+    // 1. SSRF checks reject non-HTTP schemes, local hosts, and private IPs before any network call
+    for (const bad of [
+      "file:///etc/passwd",
+      "ftp://93.184.216.34/a.png",
+      "http://localhost:3000/a.png",
+      "http://api.internal/secret.png",
+      "http://127.0.0.1/a.png",
+      "http://169.254.169.254/latest/meta-data",
+      "http://[::1]/a.png",
+      "http://10.0.0.5/a.png",
+    ]) {
+      await assert.rejects(
+        () => lib.addFromUrl(bad, { allowPrivate: false, fetchImpl: async () => new Response("nope") }),
+        HttpError,
+        `should reject ${bad}`,
+      );
+    }
+
+    // 2. Public-to-private redirect is refused on the redirect hop
+    await assert.rejects(
+      () => lib.addFromUrl("https://93.184.216.34/start.png", {
+        allowPrivate: false,
+        fetchImpl: async () => new Response(null, { status: 302, headers: { location: "http://127.0.0.1/internal" } }),
+      }),
+      /Refusing to fetch private or local asset URL host/,
+    );
+
+    // 3. Extensionless URL infers extension from Content-Type
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const fromMime = await lib.addFromUrl("https://93.184.216.34/photo?w=1200", {
+      allowPrivate: false,
+      fetchImpl: async () => new Response(jpegBytes, { status: 200, headers: { "content-type": "image/jpeg; charset=binary" } }),
+    });
+    assert.equal(fromMime.format, "jpg");
+    assert.equal(fromMime.name, "photo.jpg");
+    assert.ok(fromMime.file.endsWith(".jpg"));
+    assert.equal(Buffer.compare(await fs.readFile(lib.pathFor(fromMime.file)), jpegBytes), 0);
+
+    // 4. Content-Disposition filename wins over URL path
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    const fromDisp = await lib.addFromUrl("https://93.184.216.34/download?id=9", {
+      allowPrivate: false,
+      fetchImpl: async () => new Response(pngBytes, {
+        status: 200,
+        headers: { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="banner.png"' },
+      }),
+    });
+    assert.equal(fromDisp.name, "banner.png");
+    assert.equal(fromDisp.format, "png");
+
+    // 5. Generic octet-stream falls back to magic-byte sniffing (SVG)
+    const svgBytes = Buffer.from(`<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>`, "utf8");
+    const fromSniff = await lib.addFromUrl("https://93.184.216.34/raw", {
+      allowPrivate: false,
+      kind: "reference",
+      fetchImpl: async () => new Response(svgBytes, { status: 200, headers: { "content-type": "application/octet-stream" } }),
+    });
+    assert.equal(fromSniff.name, "raw.svg");
+    assert.equal(fromSniff.format, "svg");
+    assert.equal(fromSniff.kind, "reference");
+
+    // 6. Upstream HTTP 404 surfaces cleanly
+    await assert.rejects(
+      () => lib.addFromUrl("https://93.184.216.34/missing.png", {
+        allowPrivate: false,
+        fetchImpl: async () => new Response("Not Found", { status: 404 }),
+      }),
+      /HTTP 404/,
+    );
+
+    // 7. Oversized payload (Content-Length or streamed body > 25 MB) throws HttpError(413)
+    await assert.rejects(
+      () => lib.addFromUrl("https://93.184.216.34/huge.png", {
+        allowPrivate: false,
+        fetchImpl: async () => new Response(new Uint8Array(16), { status: 200, headers: { "content-length": String(26 * 1024 * 1024) } }),
+      }),
+      (err) => err instanceof HttpError && err.status === 413,
+    );
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
 });

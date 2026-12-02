@@ -280,3 +280,85 @@ test("renderer.audit caps overlap iteration when a parent has many siblings", { 
   assert.equal(audit.overlapsTruncated, true, "truncation flag set so caller knows count is a lower bound");
   assert.equal(audit.stackingTruncated, true, "stacking truncation flag mirrors overlap flag");
 });
+
+test("renderer.audit detects missingGlyphs (tofu / .notdef) separately from missingFonts", { timeout: 120_000 }, async (t) => {
+  const probe = new Renderer("http://127.0.0.1:1");
+  if (!probe.available) {
+    t.skip("no Chrome/Chromium available");
+    return;
+  }
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    if (req.url!.includes("clean")) {
+      res.end(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;background:#fff">
+        <div data-layer="clean" style="width:400px;height:200px;background:#fff">
+          <p data-layer="ok1" style="margin:0;font-family:Arial,sans-serif;color:#111">Ship cleanly</p>
+        </div>
+      </body></html>`);
+      return;
+    }
+    res.end(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;background:#fff">
+      <div data-layer="tofu" style="width:400px;height:200px;background:#fff">
+        <p data-layer="glyph1" style="margin:0;font-family:Arial,sans-serif;color:#111">Missing \uE999 glyph</p>
+      </div>
+    </body></html>`);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const renderer = new Renderer(`http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`);
+  t.after(() => { renderer.stop(); server.close(); });
+
+  const clean = await withTimeout(renderer.audit({ artboardId: "clean", width: 400, height: 200 }), 40_000, "clean glyphs");
+  assert.equal(clean.ok, true);
+  assert.equal(clean.summary.missingGlyphs, 0);
+
+  const bad = await withTimeout(renderer.audit({ artboardId: "tofu", width: 400, height: 200 }), 40_000, "missing glyph");
+  assert.equal(bad.ok, false);
+  assert.equal(bad.summary.missingFonts, 0);
+  assert.equal(bad.summary.missingGlyphs, 1);
+  assert.equal(bad.missingGlyphs[0].nodeId, "glyph1");
+  assert.equal(bad.missingGlyphs[0].char, "\uE999");
+  assert.equal(bad.missingGlyphs[0].codepoint, "U+E999");
+});
+
+test("renderer.audit suppresses intentional backdrop overlaps painted behind content but keeps mis-ordered ones", { timeout: 120_000 }, async (t) => {
+  const probe = new Renderer("http://127.0.0.1:1");
+  if (!probe.available) {
+    t.skip("no Chrome/Chromium available");
+    return;
+  }
+  const png1x1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    if (req.url!.includes("hero-bad")) {
+      res.end(`<!doctype html><html><body style="margin:0;background:#fff">
+        <div data-layer="hero-bad" style="width:600px;height:400px;position:relative;background:#fff">
+          <img data-layer="bad-bg" src="${png1x1}" alt="bg" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;z-index:10">
+          <div data-layer="bad-card" style="position:relative;z-index:1;width:300px;margin:80px auto;padding:20px;background:#fff">Covered copy</div>
+        </div>
+      </body></html>`);
+      return;
+    }
+    res.end(`<!doctype html><html><body style="margin:0;background:#fff">
+      <div data-layer="hero-ok" style="width:600px;height:400px;position:relative;background:#fff">
+        <img data-layer="hero-bg" src="${png1x1}" alt="bg" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block">
+        <div data-layer="hero-scrim" style="position:absolute;inset:0;background:rgba(0,0,0,0.18)"></div>
+        <div data-layer="hero-glow" aria-hidden="true" style="position:absolute;left:120px;top:60px;width:240px;height:180px;background:rgba(0,0,255,0.08)"></div>
+        <div data-layer="hero-card" style="position:relative;width:320px;margin:80px auto;padding:20px;background:#fff">Floating card</div>
+      </div>
+    </body></html>`);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const renderer = new Renderer(`http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`);
+  t.after(() => { renderer.stop(); server.close(); });
+
+  const okRes = await withTimeout(renderer.audit({ artboardId: "hero-ok", width: 600, height: 400 }), 40_000, "hero backdrop ok");
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.summary.brokenImages, 0);
+  assert.equal(okRes.summary.overlaps, 0);
+  assert.equal(okRes.summary.stacking, 0);
+
+  const badRes = await withTimeout(renderer.audit({ artboardId: "hero-bad", width: 600, height: 400 }), 40_000, "hero backdrop mis-ordered");
+  assert.equal(badRes.summary.overlaps, 1);
+  assert.equal(badRes.summary.stacking, 1);
+  assert.deepEqual([badRes.overlaps[0].a, badRes.overlaps[0].b].sort(), ["bad-bg", "bad-card"]);
+});

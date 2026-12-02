@@ -79,7 +79,7 @@ takes. Aim for 2–4 calls per screen, not 10–15:
    - write_html({ parentId, html }) to add content: a complete section or whole screen per call (see above).
    - write_html({ targetNodeId, mode: "replace", html }) to rebuild a layer in place.
 5. Edit: update_styles, set_text_content, rename_nodes, move_nodes, duplicate_nodes, delete_nodes: one call each with every change in its list.
-6. Review & collaborate: get_screenshot({ nodeIds }) or audit_artboard({ nodeIds }) once a section or screen is done (broken images, overflows, missing fonts, tap targets, contrast, **sibling overlap, z-index stacking**); get_node_info({ nodeIds: [id] }) for one layer (includes box when measurable); get_computed_styles for exact values across many layers; pass viewport: {x, y, width, height} to get_screenshot for a region-only capture; **get_last_step({ historyId }) to confirm exactly which fields a batched edit touched (every write tool's response includes the historyId)**; reply_to_comment / resolve_comment on user notes.
+6. Review & collaborate: get_screenshot({ nodeIds }) or audit_artboard({ nodeIds }) once a section or screen is done (broken images, overflows, missing fonts, missing glyphs, tap targets, contrast, **sibling overlap, z-index stacking**); get_node_info({ nodeIds: [id] }) for one layer (includes box when measurable); get_computed_styles for exact values across many layers; pass viewport: {x, y, width, height} to get_screenshot for a region-only capture; **get_last_step({ historyId }) to confirm exactly which fields a batched edit touched (every write tool's response includes the historyId)**; reply_to_comment / resolve_comment on user notes.
 7. Finish: finish_working_on_nodes. Use set_selection to point the user at the result.
 8. Code: get_jsx({ nodeId, format: "jsx" | "html" }).
 
@@ -579,7 +579,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("get_screenshot", {
-    description: "PNG screenshot of one or more layers/artboards rendered exactly like the canvas/export (headless Chrome). Pass nodeIds: [<id>] for one or many, or omit for the user's selection / first artboard. Pass width or widths ([390, 834, 1440]) to test @media breakpoints at multiple viewports without duplicating layers. Pass viewport: {x, y, width, height} to capture only an artboard-relative rectangle instead of the full target — much smaller PNG for inspecting a single region; the same region is captured for every nodeId in the batch. By default each PNG is paired with a one-line audit summary (broken images / overflows / missing fonts / tap targets / contrast / overlap / stacking) so layout issues show up alongside the image without paying for the full report — pass diagnostics: \"full\" to also get the full diagnostics JSON, or omit the audit entirely with diagnostics: \"off\". For a diagnostics-only run with no PNG (faster, no render), use audit_artboard. nodeIds take the hex ids from get_tree_summary or get_node_info — names like \"Headline\" won't match anything in the DOM.",
+    description: "PNG screenshot of one or more layers/artboards rendered exactly like the canvas/export (headless Chrome). Pass nodeIds: [<id>] for one or many, or omit for the user's selection / first artboard. Pass width or widths ([390, 834, 1440]) to test @media breakpoints at multiple viewports without duplicating layers. Pass viewport: {x, y, width, height} to capture only an artboard-relative rectangle instead of the full target — much smaller PNG for inspecting a single region; the same region is captured for every nodeId in the batch. By default each PNG is paired with a one-line audit summary (broken images / overflows / missing fonts / missing glyphs / tap targets / contrast / overlap / stacking) so layout issues show up alongside the image without paying for the full report — pass diagnostics: \"full\" to also get the full diagnostics JSON, or omit the audit entirely with diagnostics: \"off\". For a diagnostics-only run with no PNG (faster, no render), use audit_artboard. nodeIds take the hex ids from get_tree_summary or get_node_info — names like \"Headline\" won't match anything in the DOM.",
     inputSchema: {
       nodeIds: z.array(z.string()).min(1).max(12).optional().describe("One or more layers/artboards to capture (default: user's selection or first artboard on the current page)"),
       scale: z.number().min(0.1).max(3).optional().describe("Default 1; large frames are capped at 1600px on the long edge"),
@@ -644,6 +644,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
             add(summary.brokenImages, "broken image");
             add(summary.overflows, "overflow");
             add(summary.missingFonts, "missing font");
+            add(summary.missingGlyphs, "missing glyph");
             add(summary.tapTargets, "small tap target");
             add(summary.lowContrast, "low-contrast text");
             add(summary.overlaps, "overlapping pair");
@@ -659,7 +660,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   });
 
   server.registerTool("audit_artboard", {
-    description: "Run automated DOM & rendering diagnostics on one or more artboards (headless Chrome): broken images (naturalWidth === 0), horizontal overflow or clipped containers, unloaded custom webfonts, mobile (<44px) tap targets, sibling overlap (rects sharing >100px²), z-index stacking (overlapping siblings with non-auto z-index), and optional WCAG contrast checks. Defaults to the selection or all artboards on the current page.",
+    description: "Run automated DOM & rendering diagnostics on one or more artboards (headless Chrome): broken images (naturalWidth === 0), horizontal overflow or clipped containers, unloaded custom webfonts, missing/unrendered glyphs (.notdef tofu boxes), mobile (<44px) tap targets, sibling overlap (rects sharing >100px²), z-index stacking (overlapping siblings with non-auto z-index), and optional WCAG contrast checks. Defaults to the selection or all artboards on the current page.",
     inputSchema: {
       nodeIds: z.array(z.string()).min(1).optional().describe("Artboard or layer IDs to audit (resolved to unique artboards)"),
       width: z.number().int().min(200).max(4096).optional().describe("Optional viewport width override (e.g. 390, 834, 1440)"),
@@ -1275,8 +1276,9 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   }, async ({ kind }) => text(ctx.assets.list(kind ? { kind } : undefined).map((a) => ({ ...a, url: ctx.assets.publicUrl(a.file) }))));
 
   server.registerTool("upload_asset", {
-    description: "Upload an image or other file to the project asset library. Pass either filePath (a path the server can read, like add_font) or fileName + dataBase64 (the file bytes base64-encoded). Returns { id, name, file, format, url, kind } — put `url` in <img src=\"…\"> or href=\"…\". Stored under DATA_DIR/assets/files/ and bundled into project .zip exports. Pass kind: \"reference\" for documentation uploads (PDFs, screenshots) so list_assets({ kind: \"asset\" }) can skip them.",
+    description: "Upload an image or other file to the project asset library. Pass url (an http:// or https:// URL fetched directly by the server), filePath (a path the server can read, like add_font), or fileName + dataBase64 (the file bytes base64-encoded). Returns { id, name, file, format, url, kind } — put `url` in <img src=\"…\"> or href=\"…\". Stored under DATA_DIR/assets/files/ and bundled into project .zip exports. Pass kind: \"reference\" for documentation uploads (PDFs, screenshots) so list_assets({ kind: \"asset\" }) can skip them.",
     inputSchema: {
+      url: z.string().optional().describe("Remote http:// or https:// URL to fetch directly into the project asset library"),
       filePath: z.string().optional().describe("Local path the server can read; gets uploaded to the project asset library"),
       fileName: z.string().optional().describe("File name including extension, e.g. \"hero.png\"; required with dataBase64"),
       dataBase64: z.string().optional().describe("Base64-encoded file bytes; required with fileName"),
@@ -1284,8 +1286,8 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
       kind: z.enum(["asset", "reference"]).optional().describe("\"asset\" (default) = designed image safe to embed; \"reference\" = background docs"),
     },
     annotations: { ...WRITE, openWorldHint: true },
-  }, async ({ filePath, fileName, dataBase64, mime, kind }) => {
-    const a = await ctx.assets.add({ filePath, fileName, dataBase64, mime, kind });
+  }, async ({ url, filePath, fileName, dataBase64, mime, kind }) => {
+    const a = await ctx.assets.add({ url, filePath, fileName, dataBase64, mime, kind });
     return text({ ...a, url: ctx.assets.publicUrl(a.file), historyId: null });
   });
 
