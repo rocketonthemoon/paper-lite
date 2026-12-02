@@ -14,17 +14,19 @@
   const n = $derived(m.node!); // Inspector.svelte shows this panel only when a layer is selected
   const st = $derived(n.styles);
   const ab = $derived(m.artboard);
-  const abs = $derived(st.position === "absolute");
-  const flex = $derived(st.display === "flex" || st.display === "inline-flex");
-  const texty = $derived(!h.VOID_TAGS.has(n.tag) && (n.text !== "" || h.TEXT_TAGS.has(n.tag)));
-  const presets = [["390×844", 390, 844], ["768×1024", 768, 1024], ["1440×900", 1440, 900], ["Auto H", null, "fit-content"]];
-  const displays = [["", "default"], ["block", "block"], ["flex", "flex"], ["inline-flex", "inline-flex"], ["grid", "grid"], ["inline-block", "inline-block"], ["none", "none"]];
-  const weights = ["", "100", "200", "300", "400", "500", "600", "700", "800", "900"];
-  const opacity = $derived(st.opacity == null ? "100" : String(Math.round(h.num(st.opacity, 1) * 100)));
   const mine = $derived(n.classes || []);
   // What the layer's shared classes set (later classes win), so a field the layer doesn't set itself shows the class
   // value greyed out, as Figma does for values coming from a style, instead of a misleading "auto" or "none".
   const fromClasses = $derived(Object.assign({}, ...mine.map((c: string) => h.baseStylesOf(c))));
+  const effDisplay = $derived(st.display ?? fromClasses.display);
+  const abs = $derived((st.position ?? fromClasses.position) === "absolute");
+  const flex = $derived(effDisplay === "flex" || effDisplay === "inline-flex");
+  const texty = $derived(!h.VOID_TAGS.has(n.tag) && (n.text !== "" || h.TEXT_TAGS.has(n.tag)));
+  const presets = [["390×844", 390, 844], ["768×1024", 768, 1024], ["1440×900", 1440, 900], ["Auto H", null, "fit-content"]];
+  const displays = [["", "default"], ["block", "block"], ["flex", "flex"], ["inline-flex", "inline-flex"], ["grid", "grid"], ["inline-block", "inline-block"], ["none", "none"]];
+  const displayLabel = (v: string, l: string) => (v === "" && fromClasses.display ? `default (${fromClasses.display})` : l);
+  const weights = ["", "100", "200", "300", "400", "500", "600", "700", "800", "900"];
+  const opacity = $derived(st.opacity == null ? "100" : String(Math.round(h.num(st.opacity, 1) * 100)));
   const ph = (key: string, fallback: string) => (fromClasses[key] != null ? h.px(fromClasses[key]) : fallback);
   const avail = $derived(m.definedClasses.filter((c: string) => !mine.includes(c)));
   const classable = $derived(Object.keys(h.classableStyles(n)).length > 0);
@@ -36,9 +38,9 @@
   const presetOn = (pw: number | null | string, ph: number | null | string) => (!pw || h.px(st.width) == pw) && h.px(st.height) == ph; // eslint-disable-line eqeqeq
   const justify = (v: string | undefined) => (v === "start" ? "flex-start" : v === "end" ? "flex-end" : v || "flex-start");
   const alignCells = $derived.by(() => {
-    const col = st.flexDirection === "column";
+    const col = (st.flexDirection ?? fromClasses.flexDirection) === "column";
     const vals = ["flex-start", "center", "flex-end"];
-    const j = justify(st.justifyContent), a = justify(st.alignItems);
+    const j = justify(st.justifyContent ?? fromClasses.justifyContent), a = justify(st.alignItems ?? fromClasses.alignItems);
     const cells = [];
     for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
       const jj = col ? vals[r] : vals[c], aa = col ? vals[c] : vals[r];
@@ -72,8 +74,8 @@
     <div class="sub-h" title="Render this screen at another width to check its @media rules">Preview width</div>
     <div class="chips compact" id="vp-preview-chips">{#each [["390", 390], ["834", 834], ["1440", 1440], ["Actual", null]] as [lbl, vw] (lbl)}<button type="button" class="chip" class:on={vw === null ? !m.viewportOverride : m.viewportOverride === vw} data-action="preview-vp" data-w={vw ?? ""}>{lbl}</button>{/each}</div>
   {:else}
-    <div class="grid2"><label class="fld wide"><span>Position</span><select data-style="position">{#each ["static", "relative", "absolute"] as p (p)}<option selected={(st.position || "static") === p}>{p}</option>{/each}</select></label></div>
-    <div class="grid2"><label class="fld wide"><span>Display</span><select data-style="display">{#each displays as [v, l] (v)}<option value={v} selected={(st.display || "") === v}>{l}</option>{/each}</select></label></div>
+    <div class="grid2"><label class="fld wide"><span>Position</span><select data-style="position">{#each ["static", "relative", "absolute"] as p (p)}<option selected={(st.position || fromClasses.position || "static") === p}>{p}</option>{/each}</select></label></div>
+    <div class="grid2"><label class="fld wide"><span>Display</span><select data-style="display">{#each displays as [v, l] (v)}<option value={v} selected={(st.display || "") === v}>{displayLabel(v, l)}</option>{/each}</select></label></div>
     <div class="sub-h"><span>Align to parent</span></div>
     <div class="align-bar" role="group" aria-label="Align to parent">
       {#each alignOps as [op, title, bar, r1, r2] (op)}
@@ -98,14 +100,14 @@
     <div class="flex-row">
       <div class="align-grid" role="group" aria-label="Alignment">{#each alignCells as c (c.j + c.a)}<button data-action="align" data-j={c.j} data-a={c.a} class={c.on ? "on" : ""} title="{c.j} / {c.a}" aria-label="Align {c.j} / {c.a}"></button>{/each}</div>
       <div class="stack">
-        <div class="seg"><button data-action="dir" data-dir="row" class={st.flexDirection !== "column" ? "on" : ""} title="Row"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M9.5 4.5L13 8l-3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg><span>Row</span></button><button data-action="dir" data-dir="column" class={st.flexDirection === "column" ? "on" : ""} title="Column"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M4.5 9.5L8 13l3.5-3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg><span>Column</span></button></div>
+        <div class="seg"><button data-action="dir" data-dir="row" class={(st.flexDirection ?? fromClasses.flexDirection) !== "column" ? "on" : ""} title="Row"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M9.5 4.5L13 8l-3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg><span>Row</span></button><button data-action="dir" data-dir="column" class={(st.flexDirection ?? fromClasses.flexDirection) === "column" ? "on" : ""} title="Column"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M4.5 9.5L8 13l3.5-3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg><span>Column</span></button></div>
         <Fld label="Gap" key="gap" value={st.gap} placeholder={ph("gap", "0")} />
       </div>
     </div>
     <div class="grid2"><Fld label="Padding" key="padding" value={st.padding} placeholder={ph("padding", "0")} wide /></div>
-    <div class="grid2"><label class="fld wide"><span>Wrap</span><select data-style="flexWrap"><option value="">nowrap</option><option selected={st.flexWrap === "wrap"}>wrap</option></select></label></div>
+    <div class="grid2"><label class="fld wide"><span>Wrap</span><select data-style="flexWrap"><option value="">nowrap</option><option selected={(st.flexWrap ?? fromClasses.flexWrap) === "wrap"}>wrap</option></select></label></div>
   {/if}
-  <label class="check"><input type="checkbox" data-style="overflow" value="hidden" checked={st.overflow === "hidden" || st.overflow === "clip"}> Clip content</label>
+  <label class="check"><input type="checkbox" data-style="overflow" value="hidden" checked={(st.overflow ?? fromClasses.overflow) === "hidden" || (st.overflow ?? fromClasses.overflow) === "clip"}> Clip content</label>
 </Section>
 
 <Section key="node-fill" title="Fill" collapsible={false}>
@@ -125,10 +127,10 @@
   <Section key="node-type" collapsible={false} title="Text style">
     <div class="grid2"><Fld label="Font" key="fontFamily" value={st.fontFamily} placeholder={ph("fontFamily", "inherit")} list="font-families" kind="font" wide /></div>
     <div class="grid2"><Fld label="Size" key="fontSize" value={st.fontSize} placeholder={ph("fontSize", "16")} /><label class="fld"><span>Weight</span><select data-style="fontWeight">{#each weights as w (w)}<option value={w} selected={String(st.fontWeight || "") === w}>{w || "—"}</option>{/each}</select></label></div>
-    <div class="grid2"><Fld label="Line" key="lineHeight" value={st.lineHeight} placeholder={ph("lineHeight", "normal")} /><Fld label="Letter" key="letterSpacing" value={st.letterSpacing} placeholder={ph("letterSpacing", "0")} /></div>
+    <div class="grid2"><Fld label="Line" key="lineHeight" value={st.lineHeight} placeholder={ph("lineHeight", "normal")} /><Fld label="Letter" key="letterSpacing" value={st.letterSpacing} placeholder={ph("letterSpacing", "0")} title="Letter spacing" /></div>
     <div class="typo-color-row">
       <div class="color-wrap"><ColorFld key="color" value={st.color} placeholder={ph("color", "inherit")} fallback={fromClasses.color || ""} /></div>
-      <div class="seg seg-align">{#each textAligns as [a, d] (a)}<button type="button" data-action="textAlign" data-v={a} class={(st.textAlign || "left") === a ? "on" : ""} title="Align {a}" aria-label="Align {a}"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path {d} stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg></button>{/each}</div>
+      <div class="seg seg-align">{#each textAligns as [a, d] (a)}<button type="button" data-action="textAlign" data-v={a} class={(st.textAlign ?? fromClasses.textAlign ?? "left") === a ? "on" : ""} title="Align {a}" aria-label="Align {a}"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path {d} stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg></button>{/each}</div>
     </div>
   </Section>
 {/if}
@@ -175,7 +177,7 @@
     {#if ab}<label class="fld off"><span>Pos</span><select data-style="position" disabled>{#each ["static", "relative", "absolute"] as p (p)}<option selected={(st.position || "static") === p}>{p}</option>{/each}</select></label>{/if}
   </div>
   {#if ab}
-    <div class="grid2"><label class="fld wide"><span>Display</span><select data-style="display">{#each displays as [v, l] (v)}<option value={v} selected={(st.display || "") === v}>{l}</option>{/each}</select></label></div>
+    <div class="grid2"><label class="fld wide"><span>Display</span><select data-style="display">{#each displays as [v, l] (v)}<option value={v} selected={(st.display || "") === v}>{displayLabel(v, l)}</option>{/each}</select></label></div>
   {/if}
   <div class="sub-h">Raw CSS
     <button type="button" class="link-toggle" data-action="toggle-css-json">{m.cssJsonOpen ? "Collapse" : "Expand"}<svg width="10" height="10" viewBox="0 0 12 12" fill="none" style="transform:rotate({m.cssJsonOpen ? 180 : 0}deg)"><path d="M3.5 4.75L6 7.25l2.5-2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button>

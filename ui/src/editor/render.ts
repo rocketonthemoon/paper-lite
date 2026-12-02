@@ -10,7 +10,7 @@ import { renderPages } from "./pages.ts";
 import { renderCommentPins, renderCommentsPanel, updateCommentsBadge } from "./comments.ts";
 import { alignContextModel, renderGuidesOverlay } from "./guides.ts";
 import type { Layer, Comment } from "../../../server/types.ts";
-export type OverlayLabel = { id: string, name: string, dim: string, vp: number | null, sel: boolean, x: number, y: number, maxW: number };
+export type OverlayLabel = { id: string, name: string, dim: string, vp: number | null, sel: boolean, occluded: boolean, x: number, y: number, maxW: number };
 export type OverlayCtx = { name: string, preview: boolean, canFlex: boolean, isFlex: boolean, multiCount: number, canAlign: boolean, canDistribute: boolean, canTidy: boolean, canWrapFlex: boolean };
 export type OverlayBox = { x: number, y: number, w: number, h: number, color: string };
 export type OverlayCursor = { nodeId: string, look: boolean, color: string, name: string, sub: string, x: number, y: number, flipX: boolean, flipY: boolean };
@@ -26,6 +26,7 @@ export type LayerRow = { id: string, name: string, depth: number, twist: string,
 export const rootOf = () => ed.S?.rootCss || { vars: {}, rules: [] };
 export const definedClassList = () => WeftRootCss.definedClasses(rootOf());
 export const baseStylesOf = (name: string): Record<string, string> => Object.assign({}, ...rootOf().rules.filter((r) => !r.media && r.selector === `.${name}`).map((r) => r.styles));
+export const effectiveClassStyles = (n: Layer): Record<string, string> => Object.assign({}, ...(n.classes || []).map((c) => baseStylesOf(c)));
 export const rulesUsing = (name: string) => rootOf().rules.filter((r) => WeftRootCss.classesIn(r.selector).includes(name) && !(WeftRootCss.isBase(r) && r.selector === `.${name}`));
 // The inspector sits outside the canvas, so swatches resolve var(--x) themselves.
 export const resolveVars = (v: unknown, depth: number = 0): string => (depth > 8 ? String(v ?? "") : String(v ?? "").replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^)]*))?\)/g,
@@ -232,7 +233,8 @@ function updateGrid() {
   st.setProperty("--grid-x", `${ed.view.x}px`);
   st.setProperty("--grid-y", `${ed.view.y}px`);
   st.setProperty("--grid-line", `${1 / z}px`); // artboard grids live in zoomed world space
-  const dark = ed.S && isDarkColor(ed.S.nodes[ed.S.rootId]?.styles.backgroundColor);
+  const dark = Boolean(ed.S && isDarkColor(ed.S.nodes[ed.S.rootId]?.styles.backgroundColor));
+  stage.classList.toggle("stage-dark", dark);
   const showMinor = GRID * z >= 6; // 8px cells closer than 6 screen px turn into noise
   st.setProperty("--grid-major", dark ? "rgba(255, 255, 255, 0.14)" : "rgba(10, 11, 13, 0.12)");
   st.setProperty("--grid-minor", showMinor ? (dark ? "rgba(255, 255, 255, 0.06)" : "rgba(10, 11, 13, 0.05)") : "transparent");
@@ -295,14 +297,20 @@ export function updateOverlay() {
   if (!S || !window.weft) return;
   const selected = new Set(selectedIds());
   const hug = (v: string | undefined) => (!v || v === "auto" || v === "fit-content" ? "Hug" : px(v));
-  const labels = S.nodes[S.rootId].children.flatMap((id) => {
+  const abItems = S.nodes[S.rootId].children.flatMap((id) => {
     const el = elOf(id);
-    if (!el) return [];
-    const r = rectOnStage(el), st = S.nodes[id].styles;
+    return el ? [{ id, el, r: rectOnStage(el) }] : [];
+  });
+  const labels = abItems.map(({ id, r }) => {
+    const st = S.nodes[id].styles;
     const vp = ed.viewportOverrides[id] || null;
     const wLabel = vp ? `${vp}px` : hug(st.width);
     const dim = r.w > 180 || vp ? `${wLabel} × ${hug(st.height)} · ${Math.round(ed.view.z * 100)}%` : "";
-    return [{ id, name: S.nodes[id].name, dim, vp, sel: selected.has(id), x: r.x, y: r.y - 24, maxW: Math.max(40, r.w) }];
+    const isSel = selected.has(id);
+    const maxW = Math.max(40, r.w);
+    const labelW = isSel || vp ? Math.max(maxW, 220) : maxW;
+    const occluded = abItems.some((o) => o.id !== id && o.r.x < r.x + labelW && o.r.x + o.r.w > r.x && o.r.y < r.y && o.r.y + o.r.h > r.y - 26);
+    return { id, name: S.nodes[id].name, dim, vp, sel: isSel, occluded, x: r.x, y: r.y - 24, maxW };
   });
   const selEl = ed.sel && elOf(ed.sel);
   // Several layers: the selection box goes around all of them (no resize handles), and each gets its own outline.
@@ -332,11 +340,12 @@ export function updateOverlay() {
         canWrapFlex: am.canWrapFlex,
       };
     } else if (selNode) {
+      const selEffDisplay = selNode.styles.display ?? effectiveClassStyles(selNode).display;
       ctx = {
         name: selNode.name,
         preview: Boolean(isArtboard(selNode.id)), // screens only; layers preview from the inspector header or P
         canFlex: !VOID_TAGS.has(selNode.tag) && !SVG_TAGS.has(selNode.tag),
-        isFlex: selNode.styles.display === "flex" || selNode.styles.display === "inline-flex",
+        isFlex: selEffDisplay === "flex" || selEffDisplay === "inline-flex",
         multiCount: 0,
         canAlign: am.canAlign,
         canDistribute: false,
@@ -388,10 +397,45 @@ export function updateOverlay() {
   window.weft.overlay = { labels, ctx, agents: { boxes, cursors }, crumbs };
   window.weft.events.dispatchEvent(new Event("overlay"));
 
-  placeBox($("#sel-box"), selRect);
-  $("#sel-box").classList.toggle("multi", multiRects.length > 0);
-  if (multiRects.length) $("#sel-size").textContent = `${ed.multi.length} layers`;
-  else if (selEl) { const { w, h } = layoutSize(selEl); $("#sel-size").textContent = `${Math.round(w)} × ${Math.round(h)}`; }
+  const selBoxEl = $("#sel-box");
+  const selSizeEl = $("#sel-size");
+  placeBox(selBoxEl, selRect);
+  selBoxEl.classList.toggle("multi", multiRects.length > 0);
+  if (multiRects.length) selSizeEl.textContent = `${ed.multi.length} layers`;
+  else if (selEl) { const { w, h } = layoutSize(selEl); selSizeEl.textContent = `${Math.round(w)} × ${Math.round(h)}`; }
+  if (selRect) {
+    const sw = selSizeEl.offsetWidth || 72, sh = selSizeEl.offsetHeight || 19;
+    const cx = selRect.x + selRect.w / 2;
+    const minCx = 8 + sw / 2, maxCx = stage.clientWidth - 8 - sw / 2;
+    const clampedCx = maxCx >= minCx ? Math.max(minCx, Math.min(maxCx, cx)) : stage.clientWidth / 2;
+    const dx = Math.round(clampedCx - cx);
+    const bx0 = clampedCx - sw / 2, bx1 = clampedCx + sw / 2;
+    const belowY0 = selRect.y + selRect.h + 8, belowY1 = belowY0 + sh;
+    const hitsHud = belowY1 > stage.clientHeight - 56;
+    const hitsLabel = labels.some((l) => {
+      const lw = l.sel || l.vp ? Math.max(l.maxW, 200) : l.maxW;
+      return bx0 < l.x + lw && bx1 > l.x && belowY0 < l.y + 22 && belowY1 > l.y;
+    });
+    const hitsSiblingAb = isArtboard(ed.sel) && abItems.some((o) => o.id !== ed.sel && bx0 < o.r.x + o.r.w && bx1 > o.r.x && belowY0 < o.r.y + o.r.h && belowY1 > o.r.y);
+    if ((hitsHud || hitsLabel || hitsSiblingAb) && selRect.h >= 36) {
+      let bottomOff = 6;
+      for (const l of labels) {
+        if (l.id === ed.sel) continue;
+        const lw = l.sel || l.vp ? Math.max(l.maxW, 200) : l.maxW;
+        if (bx0 < l.x + lw && bx1 > l.x && l.y < selRect.y + selRect.h && l.y + 22 > selRect.y + selRect.h - bottomOff - sh) {
+          const needed = Math.ceil(selRect.y + selRect.h - l.y + 4);
+          if (needed + sh <= selRect.h - 4) bottomOff = Math.max(bottomOff, needed);
+        }
+      }
+      selSizeEl.style.top = "auto";
+      selSizeEl.style.bottom = `${bottomOff}px`;
+      selSizeEl.style.transform = `translate(calc(-50% + ${dx}px), 0)`;
+    } else {
+      selSizeEl.style.top = "100%";
+      selSizeEl.style.bottom = "auto";
+      selSizeEl.style.transform = `translate(calc(-50% + ${dx}px), 8px)`;
+    }
+  }
   const outlines = $("#multi-boxes");
   while (outlines.children.length > multiRects.length) outlines.lastChild?.remove();
   while (outlines.children.length < multiRects.length) outlines.append(Object.assign(document.createElement("span"), { className: "multi-box" }));
@@ -428,7 +472,10 @@ export function iconFor(n: Layer) {
   if (n.tag === "img") return ICONS.img;
   if (SVG_TAGS.has(n.tag)) return ICONS.vec;
   if (isTextNode(n.id)) return ICONS.text;
-  if (n.styles.display === "flex") return n.styles.flexDirection === "column" ? ICONS.col : ICONS.row;
+  const effCls = effectiveClassStyles(n);
+  const effDisplay = n.styles.display ?? effCls.display;
+  const effDir = n.styles.flexDirection ?? effCls.flexDirection;
+  if (effDisplay === "flex" || effDisplay === "inline-flex") return effDir === "column" ? ICONS.col : ICONS.row;
   return ICONS.box;
 }
 // The tree is ui/src/components/LayersPanel.svelte. This builds its rows (it needs the editor's state: selection,

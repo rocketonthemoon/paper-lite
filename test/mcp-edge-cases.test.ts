@@ -483,4 +483,23 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     assert.ok(res.warnings.some((w) => w.includes("--x → --y → --x")), JSON.stringify(res.warnings));
     assert.ok(!res.warnings.some((w) => w.includes("--fine →")));
   });
+
+  await t.test("set_session_title accepts title alias and comment tools accept commentId alias", async () => {
+    const titled = await call("set_session_title", { title: "Title via alias" });
+    assert.equal(titled.title, "Title via alias");
+    await assert.rejects(call("set_session_title", {}), /Provide text/);
+    await assert.rejects(call("set_session_title", { text: "A", title: "B" }), /different values/);
+
+    const thread = await (await fetch(`${srv.baseUrl}/api/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ nodeId: a.id, text: "Check alias" }),
+    })).json();
+    const replied = await call("reply_to_comment", { commentId: thread.id, text: "Done via commentId" });
+    assert.equal(replied.status, "replied");
+    const resolved = await call("resolve_comment", { commentId: thread.id });
+    assert.equal(resolved.status, "resolved");
+    await assert.rejects(call("reply_to_comment", { text: "Missing id" }), /Provide id/);
+    await assert.rejects(call("resolve_comment", { id: thread.id, commentId: "other" }), /different values/);
+  });
 });

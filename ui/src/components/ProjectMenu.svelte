@@ -69,7 +69,7 @@
   {/each}
   <div class="sep"></div>
   <button data-act="new" onclick={newProject}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg><span class="pn">New project…</span></button>
-  <button data-act="dashboard" onclick={() => { close(); weft.openDashboard(); }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4" /><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4" /><rect x="2.5" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4" /><rect x="9" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4" /></svg><span class="pn">All projects…</span><span class="meta">Ctrl P</span></button>
+  <button data-act="dashboard" onclick={() => { close(); weft.openDashboard(); }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4" /><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4" /><rect x="2.5" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4" /><rect x="9" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4" /></svg><span class="pn">All projects…</span><span class="meta">Ctrl Shift P</span></button>
   <div class="sep"></div>
   <button data-act="rename" onclick={rename}>Rename “{cur.name}”…</button>
   <button data-act="duplicate" onclick={duplicate}>Duplicate “{cur.name}”</button>
