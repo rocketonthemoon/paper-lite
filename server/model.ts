@@ -24,7 +24,7 @@ const UNITLESS = new Set(["opacity", "zIndex", "flexGrow", "flexShrink", "fontWe
 // Accept http(s), data: images, root-absolute (/, #fragment), and any path that doesn't escape the project:
 //   "./" or "../" relative URLs, "tools.html", "docs/intro.html". Schemes (javascript:, mailto:, file:, data:audio/)
 //   and weird sequences like ".." or backslashes are caught by the second test below.
-const SAFE_URL = /^(?:https?:\/\/[^\s:]+|data:image\/(?:png|jpe?g|gif|webp|svg\+xml);[^\s]+|\/(?:[A-Za-z0-9._~%-][A-Za-z0-9._~%/-]*)?|#[\w./-]*|\.{0,2}\/(?:[A-Za-z0-9._~%-][A-Za-z0-9._~%/-]*)?|[A-Za-z0-9][A-Za-z0-9._~%\/]*)$/i;
+const SAFE_URL = /^(?:https?:\/\/(?:\[[^\s\]]+\]|[^\s:/?#]+)(?::\d{1,5})?(?:[/?#][^\s]*)?|data:image\/(?:png|jpe?g|gif|webp|svg\+xml);[^\s]+|\/(?:[A-Za-z0-9._~%-][A-Za-z0-9._~%/-]*)?|#[\w./-]*|\.{0,2}\/(?:[A-Za-z0-9._~%-][A-Za-z0-9._~%/-]*)?|[A-Za-z0-9][A-Za-z0-9._~%\/]*)$/i;
 // Anything that looks like a URL but isn't covered by SAFE_URL falls here: javascript:, mailto:, tel:, data:audio/, file://, …
 const UNSAFE_URL_PREFIX = /^[a-z][a-z0-9+.-]*:|^[a-z]+:|^[.][.]/i;
 // Plain HTML attributes layers may carry (beyond styles/classes). Event handlers, style, id and class are never allowed.

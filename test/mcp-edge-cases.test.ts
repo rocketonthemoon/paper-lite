@@ -564,7 +564,7 @@ test("MCP upload_asset({ url }), audit_artboard overlap ok-gate/backdrop filter,
   await call("write_html", {
     parentId: abHero.id,
     html: `<div data-name="Hero" style="position:relative;width:600px;height:400px;overflow:hidden;background:#ffffff">
-      <img data-name="Backdrop" src="/api/assets/${uploaded.file}" alt="hero" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block">
+      <img data-name="Backdrop" src="${uploaded.url}" alt="hero" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block">
       <div data-name="Card" style="position:relative;width:320px;margin:80px auto;padding:24px;background:#ffffff;color:#0a0b0d">Centered card</div>
     </div>`,
   });

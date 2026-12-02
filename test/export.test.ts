@@ -142,4 +142,20 @@ test("exports share rules, icons and components instead of repeating them", { ti
     assert.doesNotMatch(html, /<use |<symbol /);
     assert.equal((html.match(/M0 0L24 24/g) || []).length, 4);
   });
+
+  await t.test("ZIP: uploaded asset full public URLs and root-relative URLs both rewrite to ../assets/<file>", async () => {
+    const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const asset = await mcpCall(srv.baseUrl, "upload_asset", { fileName: "bg.png", dataBase64: pngB64 });
+    const ab = await mcpCall(srv.baseUrl, "create_artboard", { name: "Assets", width: 400, height: 300 });
+    await mcpCall(srv.baseUrl, "write_html", {
+      parentId: ab.id,
+      html: `<img src="${asset.url}" alt="full"><img src="https://cdn.example.com/api/assets/keep.png" alt="ext">`,
+    });
+    const files = unzip(Buffer.from(await (await fetch(`${srv.baseUrl}/api/export/zip?format=html`)).arrayBuffer()));
+    const pageHtml = Object.entries<any>(files).find(([n]) => n.endsWith("/assets.html"))![1];
+    assert.match(pageHtml, new RegExp(`src="\\.\\./assets/${asset.file}"`));
+    assert.doesNotMatch(pageHtml, /localhost:\d+\.\.\/assets/);
+    assert.match(pageHtml, /src="https:\/\/cdn\.example\.com\/api\/assets\/keep\.png"/);
+    assert.ok(files[`assets/${asset.file}`]);
+  });
 });
