@@ -250,11 +250,26 @@ function deletePage(id: string, source: string = "api") {
   const page = getPage(id);
   if (state.pages.length === 1) throw new HttpError(400, "A project needs at least one page");
   return mutate(source, (s) => {
+    // If an artboard on this page has linked siblings on another page, detach it without wiping shared children.
+    for (const abId of [...(s.nodes[id]?.children || [])]) {
+      const ab = s.nodes[abId];
+      if (!ab?.linkedGroupId) continue;
+      const otherSiblings = linkedArtboards(s, ab.linkedGroupId).filter((sib) => sib.parentId !== id && sib.id !== abId);
+      if (otherSiblings.length) {
+        s.nodes[id].children = s.nodes[id].children.filter((c) => c !== abId);
+        detachLinkedArtboard(s, abId, id, otherSiblings);
+      }
+    }
+    const seen = new Set<string>();
     const drop = (nid: string): void => {
-      for (const c of s.nodes[nid].children) drop(c);
+      if (seen.has(nid)) return;
+      seen.add(nid);
+      const cur = s.nodes[nid];
+      if (!cur) return;
+      for (const c of cur.children || []) drop(c);
       for (const cm of s.comments || []) {
         if (cm.nodeId === nid) {
-          if (!cm.layerName) cm.layerName = s.nodes[nid].name;
+          if (!cm.layerName) cm.layerName = cur.name;
           if (!cm.pageId) cm.pageId = id;
         }
       }
@@ -309,6 +324,7 @@ function assertCanNest(parent: { id: string, tag: string } | import("./types.ts"
 function insertChild(parent: import("./types.ts").Layer, id: string, index?: number) {
   const i = typeof index === "number" && Number.isInteger(index) ? Math.max(0, Math.min(index, parent.children.length)) : parent.children.length;
   parent.children.splice(i, 0, id);
+  syncLinkedChildren(state, parent.id);
 }
 
 const ARTBOARD_DEFAULTS = { position: "absolute", left: "0px", top: "0px", width: "390px", height: "844px", backgroundColor: "#ffffff", overflow: "hidden" };
@@ -416,7 +432,10 @@ function updateNode(id: string, patch: Record<string, any>, source: string = "ap
     if (moving) {
       // Pages can't be moved (checked above), so this layer and its destination both have a parent.
       const oldParent = s.nodes[(n.parentId as string)];
-      oldParent.children = oldParent.children.filter((c) => c !== id);
+      if (oldParent) {
+        oldParent.children = oldParent.children.filter((c) => c !== id);
+        syncLinkedChildren(s, oldParent.id);
+      }
       const wasArtboard = isPage(n.parentId);
       const targetParentId = linkedSource(patch.parentId ?? n.parentId) || (patch.parentId ?? n.parentId);
       n.parentId = targetParentId;
@@ -435,7 +454,7 @@ function updateNode(id: string, patch: Record<string, any>, source: string = "ap
           const detach = (nid: string): void => {
             const x = s.nodes[nid];
             if (!x || x.componentRootId !== root) return;
-            delete x.componentId; delete x.componentKey; delete x.componentRootId; delete x.componentOverrides;
+            delete x.componentId; delete x.componentRootId; delete x.componentKey; delete x.componentOverrides;
             x.children.forEach(detach);
           };
           detach(id);
@@ -516,6 +535,42 @@ function updateNodesMatching({ artboardIds, pageId, query, tag, hasClass, classe
   return { matched: matched.length, updated: matched.length, nodeIds: matched };
 }
 
+function detachLinkedArtboard(
+  s: import("./types.ts").Doc,
+  id: string,
+  pid: string,
+  siblings: import("./types.ts").Layer[],
+  removed?: string[],
+) {
+  const target = s.nodes[id];
+  if (!target) return;
+  const nextCanonical = siblings[0];
+  for (const cid of target.children || []) {
+    const child = s.nodes[cid];
+    if (child && child.parentId === id) child.parentId = nextCanonical.id;
+  }
+  if (siblings.length === 1) {
+    const clearSeen = new Set<string>();
+    const clearGroup = (nid: string): void => {
+      if (clearSeen.has(nid)) return;
+      clearSeen.add(nid);
+      const cur = s.nodes[nid];
+      if (!cur) return;
+      if (cur.linkedGroupId) delete cur.linkedGroupId;
+      for (const c of cur.children || []) clearGroup(c);
+    };
+    clearGroup(nextCanonical.id);
+  }
+  for (const cm of s.comments || []) {
+    if (cm.nodeId === id) {
+      if (!cm.layerName) cm.layerName = target.name;
+      if (!cm.pageId) cm.pageId = pid;
+    }
+  }
+  if (removed) removed.push(id);
+  delete s.nodes[id];
+}
+
 function deleteNode(id: string, source: string = "api") {
   if (isPage(id)) throw new HttpError(400, "Use delete_page to remove a page");
   const node = getNode(id);
@@ -523,18 +578,34 @@ function deleteNode(id: string, source: string = "api") {
   return mutate(source, (s) => {
     const removed: string[] = [];
     const pid = pageOf(id);
+    const target = s.nodes[id];
+    const siblings = (target?.linkedGroupId && s.pages.includes(parentId))
+      ? linkedArtboards(s, target.linkedGroupId).filter((sib) => sib.id !== id)
+      : [];
+    if (s.nodes[parentId]) {
+      s.nodes[parentId].children = s.nodes[parentId].children.filter((c) => c !== id);
+      syncLinkedChildren(s, parentId);
+    }
+    if (siblings.length) {
+      detachLinkedArtboard(s, id, pid, siblings, removed);
+      return { deleted: removed };
+    }
+    const seen = new Set<string>();
     const drop = (nid: string): void => {
-      for (const c of s.nodes[nid].children) drop(c);
+      if (seen.has(nid)) return;
+      seen.add(nid);
+      const cur = s.nodes[nid];
+      if (!cur) return;
+      for (const c of cur.children || []) drop(c);
       for (const cm of s.comments || []) {
         if (cm.nodeId === nid) {
-          if (!cm.layerName) cm.layerName = s.nodes[nid].name;
+          if (!cm.layerName) cm.layerName = cur.name;
           if (!cm.pageId) cm.pageId = pid;
         }
       }
       removed.push(nid);
       delete s.nodes[nid];
     };
-    s.nodes[parentId].children = s.nodes[parentId].children.filter((c) => c !== id);
     drop(id);
     return { deleted: removed };
   }, source === "mcp" ? null : { tool: "Delete", target: node.name, nodeIds: [id] });
@@ -594,22 +665,32 @@ function artboardOf(id: string): string {
   return n.id;
 }
 
-// When a node's parent is one of a linked group, return the canonical (first) artboard in the group so writes
-// through `parentId` always land in the same place. Returns the id unchanged when the parent isn't linked, or when
-// there's no parent.
+function linkedArtboards(s: import("./types.ts").Doc, groupId: string | undefined): import("./types.ts").Layer[] {
+  if (!groupId) return [];
+  const list: import("./types.ts").Layer[] = [];
+  for (const n of Object.values(s.nodes)) {
+    if (n && n.parentId && s.pages.includes(n.parentId) && n.linkedGroupId === groupId) list.push(n);
+  }
+  list.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return list;
+}
+
+function syncLinkedChildren(s: import("./types.ts").Doc, abId: string) {
+  const ab = s.nodes[abId];
+  if (!ab?.linkedGroupId || !ab.parentId || !s.pages.includes(ab.parentId)) return;
+  for (const sib of linkedArtboards(s, ab.linkedGroupId)) {
+    if (sib.id !== abId) s.nodes[sib.id].children = [...ab.children];
+  }
+}
+
+// When a node's parent is one of a linked group of artboards, return the canonical (first) artboard in the group
+// so writes through `parentId` always land in the same place. Returns the id unchanged when the parent isn't a
+// linked artboard, or when there's no parent.
 function linkedSource(parentId: string | null | undefined): string | null | undefined {
   if (!parentId) return parentId;
   const p = state.nodes[parentId];
-  if (!p?.linkedGroupId) return parentId;
-  // The canonical artboard is the first one in the group (lowest id by creation order).
-  let first: string | null = null;
-  for (const n of Object.values(state.nodes)) {
-    if (isPage(n.id)) continue;
-    if (n.linkedGroupId === p.linkedGroupId) {
-      if (!first || n.id < first) first = n.id;
-    }
-  }
-  return first || parentId;
+  if (!p?.linkedGroupId || !p.parentId || !isPage(p.parentId)) return parentId;
+  return linkedArtboards(state, p.linkedGroupId)[0]?.id || parentId;
 }
 
 function artboardSize(id: string): { width: number, height: number } {
@@ -658,35 +739,38 @@ function createArtboard({ name = "Frame", width = 390, height = 844, x, y, style
   const pos = x === undefined || y === undefined ? nextArtboardPosition(page) : { x, y };
   // The artboard's width overrides must respect the existing cap (1..100000 px) and not be negative.
   const cleanPreviewWidths = Array.isArray(previewWidths) ? previewWidths.filter((w) => Number.isFinite(w) && w > 0 && w <= MAX_ARTBOARD_SIZE).map((w) => Number(w)) : undefined;
-  const artboard = createNode(
-    { parentId: page, tag: "div", name, styles: { ...styles, width, height, left: x ?? pos.x, top: y ?? pos.y } },
-    source,
-    { tool: source === "mcp" ? "create_artboard" : "Draw Frame", target: cleanName(name, "Frame"), artboard: cleanName(name, "Frame") },
-  );
-  // `linkedTo`: clone the source artboard's subtree into a sibling at a different width, sharing one layer tree.
-  // Each child (and the new artboard itself) gets `linkedGroupId`; the new artboard's `children` reference is the
-  // source's, so any later createNode / deleteNode on either shows up in both. `createNode` translates
-  // `parentId` of a linked artboard to the source, so writes always land in the source's children array.
-  if (linkedTo) {
-    const sourceNode = getNode(linkedTo);
-    if (!isPage(sourceNode.id) && sourceNode.parentId && state.pages.includes(sourceNode.parentId)) {
-      const groupId = sourceNode.linkedGroupId || newId();
-      // Stamp the source and its descendants (descendants that are also linked already share this group).
-      sourceNode.linkedGroupId = groupId;
-      const stamp = (id: string): void => {
-        const n = state.nodes[id];
-        if (!n) return;
-        if (id !== sourceNode.id) n.linkedGroupId = groupId;
-        for (const c of n.children) stamp(c);
-      };
-      stamp(sourceNode.id);
-      // The new artboard shares the source's children reference; mutating it (insertChild / splice) updates both.
-      artboard.linkedGroupId = groupId;
-      artboard.children = sourceNode.children;
+  const targetName = cleanName(name, "Frame");
+  return batch(source, () => {
+    const artboard = createNode(
+      { parentId: page, tag: "div", name, styles: { ...styles, width, height, left: x ?? pos.x, top: y ?? pos.y } },
+      source,
+    );
+    // `linkedTo`: clone the source artboard's subtree into a sibling at a different width, sharing the same child nodes.
+    // Each child (and the new artboard itself) gets `linkedGroupId`; the new artboard keeps its own copy of `children`
+    // synced across the group, so history tracking/undo and deleting one linked artboard never corrupt its sibling.
+    if (linkedTo) {
+      const sourceNode = getNode(linkedTo);
+      if (!isPage(sourceNode.id) && sourceNode.parentId && state.pages.includes(sourceNode.parentId)) {
+        const groupId = sourceNode.linkedGroupId || newId();
+        // Stamp the source and its descendants (descendants that are also linked already share this group).
+        sourceNode.linkedGroupId = groupId;
+        const stampSeen = new Set<string>();
+        const stamp = (id: string): void => {
+          if (stampSeen.has(id)) return;
+          stampSeen.add(id);
+          const n = state.nodes[id];
+          if (!n) return;
+          if (id !== sourceNode.id) n.linkedGroupId = groupId;
+          for (const c of n.children || []) stamp(c);
+        };
+        stamp(sourceNode.id);
+        artboard.linkedGroupId = groupId;
+        artboard.children = [...sourceNode.children];
+      }
     }
-  }
-  if (cleanPreviewWidths?.length) artboard.previewWidths = cleanPreviewWidths;
-  return artboard;
+    if (cleanPreviewWidths?.length) artboard.previewWidths = cleanPreviewWidths;
+    return artboard;
+  }, { tool: source === "mcp" ? "create_artboard" : "Draw Frame", target: targetName, artboard: targetName });
 }
 
 // Root CSS, design tokens and the icon registry live in design-system.ts; they read and edit the open project through these.
@@ -726,6 +810,7 @@ function addSubtree(spec: import("./types.ts").LayerSpec, parentId: string, inde
   const text = cleanText(spec.text);
   if (noText && text.trim()) warnings.push(`${label}: <${tag}> can't hold text; dropped "${text.length > 40 ? `${text.slice(0, 37)}…` : text}"`);
   state.nodes[id] = { id, name: label, tag, parentId: parent.id, children: [], text: noText ? "" : text, styles, attrs };
+  if (parent.linkedGroupId) state.nodes[id].linkedGroupId = parent.linkedGroupId;
   if (spec.slot && SLOT_NAME_RE.test(spec.slot)) state.nodes[id].slot = spec.slot; // kept for create_component({ nodeId })
   let classes: string[] = [];
   for (const c of spec.classes || []) {
@@ -909,11 +994,10 @@ async function auditArtboards({ nodeIds, width, checkContrast = false, checkTapT
       seen.add(ab);
       artboards.push(ab);
       const group = state.nodes[ab]?.linkedGroupId;
-      if (group) for (const n of Object.values(state.nodes)) {
-        if (isPage(n.id)) continue;
-        if (n.id !== ab && n.linkedGroupId === group && !seen.has(n.id)) {
-          seen.add(n.id);
-          artboards.push(n.id);
+      if (group) for (const sib of linkedArtboards(state, group)) {
+        if (sib.id !== ab && !seen.has(sib.id)) {
+          seen.add(sib.id);
+          artboards.push(sib.id);
         }
       }
     }

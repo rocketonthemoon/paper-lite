@@ -511,6 +511,77 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
       /Refusing to fetch private or local asset URL host/,
     );
   });
+
+  await t.test("linked artboards: deleting one sibling keeps shared layers for the other, and deleting the remaining one never crashes", async () => {
+    const desk = await call("create_artboard", { name: "Desk", width: 1280, height: "fit-content" });
+    const mob = await call("create_artboard", { name: "Mob", width: 390, height: "fit-content", linkedTo: desk.id });
+    const wrote = await call("write_html", {
+      parentId: desk.id,
+      html: `<div data-name="Hero"><p data-name="Copy">Hello</p></div>`,
+    });
+    const heroId = wrote.created[0].id;
+    // Nested child added inside `Hero` stays inside `Hero` even when `linkedTo` is active.
+    const sub = await call("create_node", { parentId: heroId, name: "Badge", tag: "span", text: "New" });
+
+    let st = await state();
+    assert.deepEqual(st.nodes[desk.id].children, [heroId]);
+    assert.deepEqual(st.nodes[mob.id].children, [heroId]);
+    assert.ok(st.nodes[heroId].children.includes(sub.id));
+    const basic = await call("get_basic_info");
+    const deskInfo = basic.artboards.find((x: any) => x.id === desk.id);
+    assert.deepEqual(deskInfo.linkedSiblings, [mob.id], "linkedSiblings lists only sibling artboards, not child layers");
+
+    // Delete a child layer inside a linked artboard -> synced to both siblings, and undo restores both.
+    const extra = await call("create_node", { parentId: mob.id, name: "Extra", tag: "div" });
+    assert.ok((await state()).nodes[desk.id].children.includes(extra.id));
+    await call("delete_nodes", { nodeIds: [extra.id] });
+    st = await state();
+    assert.ok(!st.nodes[desk.id].children.includes(extra.id) && !st.nodes[mob.id].children.includes(extra.id));
+    await call("undo");
+    st = await state();
+    assert.ok(st.nodes[desk.id].children.includes(extra.id) && st.nodes[mob.id].children.includes(extra.id));
+    await call("delete_nodes", { nodeIds: [extra.id] });
+
+    // Delete desktop via UI endpoint (DELETE /api/nodes/:id) -> mobile survives with shared children intact.
+    const delDesk = await fetch(`${srv.baseUrl}/api/nodes/${desk.id}`, { method: "DELETE" });
+    assert.equal(delDesk.status, 200, await delDesk.text());
+    st = await state();
+    assert.equal(st.nodes[desk.id], undefined);
+    assert.ok(st.nodes[mob.id] && st.nodes[heroId] && st.nodes[sub.id], "mobile and shared layers survive");
+    assert.equal(st.nodes[heroId].parentId, mob.id, "shared child re-parented to surviving mobile artboard");
+    assert.equal(st.nodes[mob.id].linkedGroupId, undefined, "single surviving artboard leaves linked group");
+
+    // Delete the remaining mobile artboard via UI endpoint -> clean 200, no undefined .children crash!
+    const delMob = await fetch(`${srv.baseUrl}/api/nodes/${mob.id}`, { method: "DELETE" });
+    assert.equal(delMob.status, 200, await delMob.text());
+    st = await state();
+    assert.equal(st.nodes[mob.id], undefined);
+    assert.equal(st.nodes[heroId], undefined);
+    assert.equal(st.nodes[sub.id], undefined);
+
+    // Undo twice brings mobile then desktop back; deleting a page with a cross-page linked artboard also keeps sibling intact.
+    await fetch(`${srv.baseUrl}/api/undo`, { method: "POST" });
+    await fetch(`${srv.baseUrl}/api/undo`, { method: "POST" });
+    st = await state();
+    assert.ok(st.nodes[desk.id] && st.nodes[mob.id] && st.nodes[heroId]);
+    const homePageId = st.rootId;
+    const p2 = await call("create_page", { name: "MobilePage" });
+    const mob2 = await call("create_artboard", { name: "Mob2", width: 390, height: 600, pageId: p2.id, linkedTo: desk.id });
+    await call("delete_page", { pageId: p2.id });
+    st = await state();
+    assert.ok(st.nodes[desk.id] && st.nodes[mob.id] && st.nodes[heroId], "deleting second page keeps linked layers on first page");
+    assert.equal(st.nodes[mob2.id], undefined);
+    // Creating a linked artboard is atomic under undo/redo.
+    const tmpMob = await call("create_artboard", { name: "TmpMob", width: 390, height: 600, pageId: homePageId, linkedTo: desk.id });
+    assert.deepEqual((await state()).nodes[tmpMob.id].children, [heroId]);
+    await call("undo");
+    assert.equal((await state()).nodes[tmpMob.id], undefined);
+    await call("redo");
+    assert.deepEqual((await state()).nodes[tmpMob.id].children, [heroId]);
+    await call("undo");
+    await call("switch_page", { pageId: homePageId });
+    await call("delete_nodes", { nodeIds: [desk.id, mob.id] });
+  });
 });
 
 test("MCP upload_asset({ url }), audit_artboard overlap ok-gate/backdrop filter, and missingGlyphs end-to-end", { timeout: 120_000 }, async (t) => {

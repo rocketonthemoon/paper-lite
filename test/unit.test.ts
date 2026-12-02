@@ -167,6 +167,44 @@ test("model: normalizeProject keeps comment page, layer name and resolved time a
   assert.equal(cleaned.layerName, undefined, "non-string layer names are dropped");
 });
 
+test("model: normalizeProject preserves linkedGroupId, previewWidths, and shared linked children while dropping dangling IDs", () => {
+  const mkRaw = (order: string[]) => ({
+    pages: ["p1"],
+    rootId: "p1",
+    nodes: {
+      p1: { id: "p1", name: "Page 1", tag: "div", children: order },
+      desk: {
+        id: "desk", name: "Desktop", tag: "div", parentId: "p1",
+        linkedGroupId: "grp1", previewWidths: [1280, -10, 1440],
+        children: ["hero", "ghostChild"],
+      },
+      mob: {
+        id: "mob", name: "Mobile", tag: "div", parentId: "p1",
+        linkedGroupId: "grp1",
+        children: ["hero", "hero", "ghostChild"],
+      },
+      hero: {
+        id: "hero", name: "Hero", tag: "section", parentId: "desk",
+        linkedGroupId: "grp1", children: ["copy"],
+      },
+      copy: {
+        id: "copy", name: "Copy", tag: "p", parentId: "hero",
+        linkedGroupId: "grp1", text: "Hi", children: [],
+      },
+    },
+  });
+  for (const order of [["desk", "mob"], ["mob", "desk"]]) {
+    const doc = normalizeProject(mkRaw(order), { id: "linkedproj" });
+    assert.equal(doc.nodes.desk.linkedGroupId, "grp1");
+    assert.equal(doc.nodes.mob.linkedGroupId, "grp1");
+    assert.deepEqual(doc.nodes.desk.previewWidths, [1280, 1440]);
+    assert.deepEqual(doc.nodes.desk.children, ["hero"]);
+    assert.deepEqual(doc.nodes.mob.children, ["hero"]);
+    assert.equal(doc.nodes.hero.linkedGroupId, "grp1");
+    assert.equal(doc.nodes.copy.linkedGroupId, "grp1");
+  }
+});
+
 test("html-import: parseInlineStyle handles urls, quotes, vendor prefixes, and custom props", () => {
   const styles = parseInlineStyle(
     "color: #0000ff !important; background-image: url('data:image/svg+xml;utf8,<svg/>'); -webkit-backdrop-filter: blur(8px); --token: 4px; font-size: 16px;"
