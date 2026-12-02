@@ -1294,3 +1294,107 @@ test("browser: get_computed_styles is measured in the open editor tab, matching 
   assert.deepEqual(await call("get_computed_styles", { nodeIds: ids }), fromChrome);
   assert.equal(await cdp.evalJs(`window.__answers.at(-1).unavailable === true`), true, "the tab declined");
 });
+
+test("browser: UI polish regressions (ellipsis, dark stage contrast, #sel-size collision, narrow HUD, inherited flex, shortcut)", { timeout: 120_000 }, async (t) => {
+  const browserBin = findBrowser();
+  if (!browserBin) {
+    t.skip("No headless Chromium/Chrome binary found");
+    return;
+  }
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+  const cdp = await startBrowser(browserBin);
+  t.after(() => cdp.stop());
+  const waitFor = async (expr: string, label?: string) => {
+    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) return; await sleep(50); }
+    assert.fail(`timed out waiting for ${label}`);
+  };
+  const call = (name: string, args?: Record<string, any>) => mcpCall(srv.baseUrl, name, args);
+
+  await call("update_root_css", {
+    classes: { "flex-card": { display: "flex", flexDirection: "column", gap: "8px", padding: "12px" } },
+  });
+  const topAb = await call("create_artboard", { name: "Very Long Artboard Screen Title That Should Ellipsize Cleanly", width: 800, height: 500, x: 0, y: 0 });
+  const botAb = await call("create_artboard", { name: "Bottom Screen Directly Below", width: 800, height: 500, x: 0, y: 560 });
+  await call("write_html", {
+    parentId: topAb.id,
+    html: `<div data-name="Class Flex" class="flex-card"><span style="letter-spacing:-0.03em">Hello</span></div>`,
+  });
+  const s = await (await fetch(`${srv.baseUrl}/api/state`)).json();
+  const cardId = Object.values<any>(s.nodes).find((n) => n.name === "Class Flex")?.id;
+  assert.ok(cardId, "Class Flex layer exists");
+
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await cdp.send("Page.navigate", { url: srv.baseUrl });
+  await waitFor(`document.querySelector("#live.live") && document.querySelector('#labels .ab-label[data-id="${topAb.id}"]')`, "canvas loaded");
+
+  // 1. .ab-nm uses display:block + ellipsis
+  const nmStyle = await cdp.evalJs(`(() => {
+    const nm = document.querySelector('#labels .ab-label[data-id="${topAb.id}"] .ab-nm');
+    const cs = getComputedStyle(nm);
+    return { display: cs.display, textOverflow: cs.textOverflow };
+  })()`);
+  assert.deepEqual(nmStyle, { display: "block", textOverflow: "ellipsis" });
+
+  // 2. Dark page background gives high-contrast labels on #stage.stage-dark
+  await cdp.evalJs(`document.querySelector('#inspector [data-action="page-bg"][data-bg="#282828"]').click()`);
+  await waitFor(`document.getElementById("stage").classList.contains("stage-dark")`, "dark stage active");
+  const darkLabelColor = await cdp.evalJs(`getComputedStyle(document.querySelector('#labels .ab-label[data-id="${botAb.id}"]')).color`);
+  const rgbMatch = darkLabelColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  assert.ok(rgbMatch && Number(rgbMatch[1]) > 180, `Expected light label on dark stage, got ${darkLabelColor}`);
+
+  // 3. Project menu shortcut hint matches Ctrl Shift P
+  await cdp.evalJs(`document.getElementById("project-btn").click()`);
+  await waitFor(`!document.getElementById("project-menu").hidden`, "project menu open");
+  assert.equal(await cdp.evalJs(`document.querySelector('#project-menu [data-act="dashboard"] .meta')?.textContent?.trim()`), "Ctrl Shift P");
+  await cdp.evalJs(`document.getElementById("project-btn").click()`);
+
+  // 4. Stacked artboards at zoomed-out scale: selecting topAb moves #sel-size inside #sel-box instead of overlapping botAb label
+  await cdp.evalJs(`(() => { select(${JSON.stringify(topAb.id)}); while (view.z > 0.25) document.dispatchEvent(new KeyboardEvent("keydown", { key: "-", ctrlKey: true, bubbles: true })); })()`);
+  await waitFor(`document.querySelector('#labels .ab-label[data-id="${botAb.id}"]') && getComputedStyle(document.getElementById("sel-box")).display === "block"`, "zoomed out selection");
+  const selPos = await cdp.evalJs(`(() => {
+    const ss = document.getElementById("sel-size").getBoundingClientRect();
+    const bl = document.querySelector('#labels .ab-label[data-id="${botAb.id}"]').getBoundingClientRect();
+    const sb = document.getElementById("sel-box").getBoundingClientRect();
+    return {
+      insideBox: ss.bottom <= sb.bottom + 2 && ss.top >= sb.top - 2,
+      noOverlap: ss.bottom <= bl.top + 1 || ss.top >= bl.bottom - 1,
+      occluded: document.querySelector('#labels .ab-label[data-id="${botAb.id}"]').classList.contains("occluded"),
+    };
+  })()`);
+  assert.equal(selPos.insideBox, true, "sel-size sits inside sel-box when stacked tightly");
+  assert.equal(selPos.noOverlap, true, "sel-size does not collide with lower artboard label");
+  assert.equal(selPos.occluded, true, "occluded lower label gets pill backdrop");
+
+  // 5. Class-inherited display: flex shows in inspector + unflex works
+  await cdp.evalJs(`select(${JSON.stringify(cardId)})`);
+  await waitFor(`Boolean(document.querySelector('#inspector [data-action="dir"]'))`, "inherited flex controls rendered");
+  const dispText = await cdp.evalJs(`document.querySelector('#inspector select[data-style="display"] option[value=""]')?.textContent`);
+  assert.equal(dispText, "default (flex)");
+  await cdp.evalJs(`document.querySelector('#inspector [data-action="unflex"]').click()`);
+  await waitFor(`S.nodes[${JSON.stringify(cardId)}]?.styles.display === "block"`, "unflex sets display block when inherited from class");
+
+  // 6. Narrow viewport 768x700: #ctx-bar zero overflow, #layer-filter-kbd hidden, #live-text does not collide
+  await cdp.evalJs(`select(${JSON.stringify(topAb.id)})`);
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 768, height: 700, deviceScaleFactor: 1, mobile: false });
+  await sleep(150);
+  const narrow = await cdp.evalJs(`(() => {
+    const ctx = document.getElementById("ctx-bar");
+    const kbd = document.getElementById("layer-filter-kbd");
+    const ltEl = document.getElementById("live-text");
+    const lt = ltEl.getBoundingClientRect();
+    const ag = document.getElementById("agent-status").getBoundingClientRect();
+    return {
+      overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      ctxOverflow: ctx.scrollWidth > ctx.clientWidth + 1,
+      kbdDisplay: getComputedStyle(kbd).display,
+      liveNoOverlap: lt.right <= ag.left + 1,
+      liveNotTruncated: ltEl.scrollWidth <= ltEl.clientWidth + 1,
+    };
+  })()`);
+  assert.equal(narrow.overflow, false, "no page horizontal overflow at 768x700");
+  assert.equal(narrow.ctxOverflow, false, "ctx-bar fits without horizontal scroll at 768x700");
+  assert.equal(narrow.kbdDisplay, "none", "layer-filter-kbd hidden at 768px");
+  assert.equal(narrow.liveNoOverlap, true, "live status does not overlap agent pill");
+  assert.equal(narrow.liveNotTruncated, true, "live status does not truncate at 768px");
+});

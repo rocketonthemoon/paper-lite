@@ -6,7 +6,7 @@ import { ed } from "./state.ts";
 import { $, errMsg, api, elOf, inspector, inspectorFoot, num, patch, patchStyles, px, setSmartGuides, toast } from "./core.ts";
 import { alignContextModel, alignScopeEffective, runAlignAction, wrapSelectionInFlex } from "./guides.ts";
 import type { AlignAction } from "./align.ts";
-import { classUsage, definedClassList, rootOf, setViewportOverride } from "./render.ts";
+import { classUsage, definedClassList, effectiveClassStyles, rootOf, setViewportOverride } from "./render.ts";
 import { duplicateSelected, removeSelected } from "./selection.ts";
 import { zoomCmd } from "./view.ts";
 import { fontStack, uploadFonts } from "./fonts.ts";
@@ -206,8 +206,14 @@ export function toggleFlex(id: string) {
   const n = ed.S?.nodes[id];
   if (!n) return;
   const st = n.styles;
-  const isFlex = st.display === "flex" || st.display === "inline-flex";
-  return patchStyles(id, isFlex ? UNFLEX : { display: "flex", flexDirection: st.flexDirection || "column", gap: st.gap || 8 });
+  const cls = effectiveClassStyles(n);
+  const effDisplay = st.display ?? cls.display;
+  const isFlex = effDisplay === "flex" || effDisplay === "inline-flex";
+  if (isFlex) {
+    const clsFlex = cls.display === "flex" || cls.display === "inline-flex";
+    return patchStyles(id, clsFlex ? { ...UNFLEX, display: "block" } : UNFLEX);
+  }
+  return patchStyles(id, { display: "flex", flexDirection: st.flexDirection || cls.flexDirection || "column", gap: st.gap ?? cls.gap ?? 8 });
 }
 
 export async function copyText(text: string, msg: string) {
@@ -419,7 +425,10 @@ export async function inspectorAction(b: HTMLElement) {
   if (act === "flex" || act === "unflex") return toggleFlex(ed.sel);
   if (act === "dir") return patchStyles(ed.sel, { flexDirection: b.dataset.dir });
   if (act === "align") return patchStyles(ed.sel, { justifyContent: b.dataset.j, alignItems: b.dataset.a });
-  if (act === "textAlign") return patchStyles(ed.sel, { textAlign: b.dataset.v === "left" ? null : b.dataset.v });
+  if (act === "textAlign") {
+    const curCls = effectiveClassStyles(S.nodes[ed.sel]).textAlign;
+    return patchStyles(ed.sel, { textAlign: b.dataset.v === "left" && (!curCls || curCls === "left") ? null : b.dataset.v });
+  }
   if (act === "clear" && b.dataset.key) return patchStyles(ed.sel, { [b.dataset.key]: null });
   if (act === "apply-css") {
     const cssEl = (document.querySelector("#css-json") as HTMLTextAreaElement | null);

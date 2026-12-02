@@ -78,10 +78,23 @@ export function markSelected() {
 export const isArtboard = (id: string | null | undefined) => Boolean(id && ed.S && ed.S.nodes[id] && ed.S.nodes[id].parentId === ed.S.rootId);
 export const isTextNode = (id: string) => { const n = ed.S?.nodes[id]; return Boolean(n && !n.children.length && !VOID_TAGS.has(n.tag) && !SVG_TAGS.has(n.tag) && (n.text !== "" || TEXT_TAGS.has(n.tag))); };
 export const isDarkColor = (c: string | null | undefined) => {
-  const m = /^#?([0-9a-f]{6})$/i.exec((c || "").trim());
-  if (!m) return false;
-  const n = parseInt(m[1], 16);
-  const lum = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+  const raw = (c || "").trim();
+  const m6 = /^#?([0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(raw);
+  let r: number, g: number, b: number;
+  if (m6) {
+    const n = parseInt(m6[1], 16);
+    r = (n >> 16) & 255; g = (n >> 8) & 255; b = n & 255;
+  } else {
+    const m3 = /^#?([0-9a-f]{3})$/i.exec(raw);
+    if (m3) {
+      r = parseInt(m3[1][0] + m3[1][0], 16); g = parseInt(m3[1][1] + m3[1][1], 16); b = parseInt(m3[1][2] + m3[1][2], 16);
+    } else {
+      const mRgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(raw);
+      if (!mRgb) return false;
+      r = Number(mRgb[1]); g = Number(mRgb[2]); b = Number(mRgb[3]);
+    }
+  }
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
   return lum < 0.45;
 };
 let toastTimer: ReturnType<typeof setTimeout> | undefined;

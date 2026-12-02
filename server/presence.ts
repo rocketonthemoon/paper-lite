@@ -5,7 +5,7 @@ import { newId } from "./model.ts";
 
 const CURSOR_TTL_MS = 8_000;
 const PRESENCE_TTL = 90_000;
-const AGENT_COLORS = ["#d97757", "#4c7dff", "#2c7a3f", "#9a5b12", "#7c3aed", "#c2417e"];
+const AGENT_COLORS = ["#d97757", "#0f766e", "#2c7a3f", "#9a5b12", "#7c3aed", "#c2417e"];
 // A session that made a request this recently still "owns" its colour and name.
 const AGENT_ACTIVE_MS = 30 * 60_000;
 const GENERIC_UA_RE = /^(node|undici|node-fetch|axios|curl|wget|python|go-http-client|okhttp|mozilla)/i;

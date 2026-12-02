@@ -12,7 +12,7 @@
 
 {#each labels as l (l.id)}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="ab-label" class:sel={l.sel} class:vp-on={Boolean(l.vp)} data-id={l.id} onpointerdown={(e) => weft.labelPointerDown(e, l.id)} ondblclick={() => weft.renameRow(l.id)} style:left="{l.x}px" style:top="{l.y}px" style:max-width={l.sel || l.vp ? "none" : `${l.maxW}px`}>
+  <div class="ab-label" class:sel={l.sel} class:vp-on={Boolean(l.vp)} class:occluded={l.occluded} data-id={l.id} onpointerdown={(e) => weft.labelPointerDown(e, l.id)} ondblclick={() => weft.renameRow(l.id)} style:left="{l.x}px" style:top="{l.y}px" style:max-width={l.sel || l.vp ? "none" : `${l.maxW}px`}>
     <span class="ab-nm">{l.name}</span>
     {#if l.dim}<span class="ab-dim">{l.dim}</span>{/if}
     <span class="ab-vp" role="group" aria-label="Viewport preview presets" onpointerdown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()}>
