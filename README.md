@@ -4,7 +4,7 @@ A self-hosted HTML/CSS design canvas with a built-in MCP server. AI agents build
 
 **Discover website & documentation:** [weftdesign.vercel.app](https://weftdesign.vercel.app/)
 
-![The weft editor: layers and pages on the left, the live canvas with a section selected, and the Design inspector bound to the project's root CSS](docs/images/weft-studio.png)
+![The weft studio: pages and layers on the left, the live canvas with a floating prompt card selected and floating context bar, and the Design inspector with Smart guides on the right](docs/images/weft-studio.png)
 
 ## Why weft
 
@@ -19,7 +19,7 @@ Most design tools store vectors that your coding agent has to guess how to rebui
 | History | Cloud version history | Checkpoints as git commits, pushable to any remote |
 | Where it lives | Someone else's servers | Your machine: plain JSON files, Apache 2.0 |
 
-![The weft dashboard: project cards with an "Agent editing" badge, and the Agent activity feed with a Revert session button per agent run](docs/images/weft-dashboard.png)
+![The weft dashboard: live project thumbnails, an Open badge, search/sort controls, and the MCP server connection card](docs/images/weft-dashboard.png)
 
 ## Features
 
@@ -28,9 +28,7 @@ Most design tools store vectors that your coding agent has to guess how to rebui
 - **One root CSS per project.** Variables, classes, states (`:hover`, `:focus-visible`, …), `@media` and nesting (`&:hover`, `& .title`, `&--primary`) live in one shared stylesheet. Layers use `class="card"` and `var(--color-primary)` and keep only their own overrides. On the canvas, width `@media` queries follow each artboard's width; the ZIP export links every screen to `tokens.css` (fonts and variables) and `components.css` (classes and layer styles), with the same tokens in `tokens.json` (W3C Design Tokens format) for design tools, and adds `icons.svg`, a sprite with every icon in the project (registered icons under their names).
 - **Live collaboration.** Agent edits, live cursors, selections, comments, checkpoints, and labelled undo history sync to the browser over SSE.
 
-![A comment thread pinned to a layer: threaded replies, resolve, and live agent replies as edits happen](docs/images/weft-comment-thread.png)
-
-![A second comment thread showing multiple agents replying in sequence and the resolved state](docs/images/weft-comment-thread-2.png)
+![A comment thread pinned to a layer: threaded user feedback, live MCP agent reply with View/Undo step link, and Resolve toggle](docs/images/weft-comment-thread.png)
 
 - **Screenshots & design audits.** Headless Chrome renders artboards for `get_screenshot` (multi-viewport captures with a compact one-line diagnostic summary by default, or full JSON on request), `get_computed_styles`, and `audit_artboard` (overflow, broken images, missing fonts and `.notdef` glyphs, contrast, tap targets, and sibling overlap/stacking checks).
 - **Export.** Export to React JSX, standalone HTML, or a ZIP bundle (comments are excluded from all exports). Exports stay compact: identical styles share one rule, repeated icons are one SVG `<symbol>`, and in JSX repeated parts (a sidebar on every screen) become one component, in `components/` in the ZIP.
@@ -186,7 +184,7 @@ Any number of agents can work on the same canvas alongside you.
 
 `npm run fuzz:undo` (also run in CI) checks these rules against random interleaved edits.
 
-![Two agents editing on the same canvas with distinct cursor colors, labels and selections](docs/images/weft-multi-agent.png)
+![Three agents (Claude Opus, Google Gemini, OpenAI Codex) editing on the same canvas with distinct cursor colors, tool labels, and top-bar presence avatars](docs/images/weft-multi-agent.png)
 
 ## Syncing checkpoints to a git host
 
@@ -198,7 +196,7 @@ Each project's checkpoints are commits in a git repo (`DATA_DIR/projects/<id>.gi
 - **Pull never changes your design.** It adds the remote's checkpoints to the list; restore one to apply it. If both sides have new checkpoints, a merge commit keeps both sets, so nothing is lost.
 - Agents can call `git_status`, `git_push` and `git_pull`; only a person can connect a remote.
 
-![The Git remote panel in History: connect dialog, Push after each checkpoint toggle, and the push log](docs/images/weft-git-workflow.png)
+![The History panel in the studio: saved Before agent run checkpoints, Git remote connect action, and per-agent undo history](docs/images/weft-git-workflow.png)
 
 ## Configuration
 
