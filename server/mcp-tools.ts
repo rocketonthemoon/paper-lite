@@ -1074,22 +1074,49 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   }, async ({ status, nodeId, summaryOnly, markRead }) => text(ctx.comments.list({ status, nodeId, summaryOnly, markRead })));
 
   server.registerTool("reply_to_comment", {
-    description: "Reply to a comment thread. By default links your most recent canvas edit step so the reviewer can inspect or undo it directly. A thread the user resolved stays resolved unless you pass reopen: true.",
-    inputSchema: { id: z.string(), text: z.string().min(1), linkStep: z.boolean().optional(), reopen: z.boolean().optional().describe("Reopen a resolved thread (default false)") },
+    description: "Reply to a comment thread (pass thread `id`, or `commentId` alias, and `text`). By default links your most recent canvas edit step so the reviewer can inspect or undo it directly. A thread the user resolved stays resolved unless you pass reopen: true.",
+    inputSchema: {
+      id: z.string().optional().describe("Comment thread id"),
+      commentId: z.string().optional().describe("Alias for id"),
+      text: z.string().min(1),
+      linkStep: z.boolean().optional(),
+      reopen: z.boolean().optional().describe("Reopen a resolved thread (default false)"),
+    },
     annotations: WRITE,
-  }, async ({ id, text: msg, linkStep = true, reopen = false }) => text({ ...ctx.comments.reply(id, msg, linkStep, reopen), historyId: null }));
+  }, async ({ id, commentId, text: msg, linkStep = true, reopen = false }) => {
+    if (id !== undefined && commentId !== undefined && id !== commentId) throw new Error("Pass either id or commentId, not different values");
+    const targetId = id ?? commentId;
+    if (!targetId) throw new Error("Provide id (comment thread id)");
+    return text({ ...ctx.comments.reply(targetId, msg, linkStep, reopen), historyId: null });
+  });
 
   server.registerTool("resolve_comment", {
-    description: "Mark a comment thread as resolved.",
-    inputSchema: { id: z.string() },
+    description: "Mark a comment thread as resolved (pass thread `id` or `commentId` alias).",
+    inputSchema: {
+      id: z.string().optional().describe("Comment thread id"),
+      commentId: z.string().optional().describe("Alias for id"),
+    },
     annotations: WRITE,
-  }, async ({ id }) => text({ ...ctx.comments.resolve(id), historyId: null }));
+  }, async ({ id, commentId }) => {
+    if (id !== undefined && commentId !== undefined && id !== commentId) throw new Error("Pass either id or commentId, not different values");
+    const targetId = id ?? commentId;
+    if (!targetId) throw new Error("Provide id (comment thread id)");
+    return text({ ...ctx.comments.resolve(targetId), historyId: null });
+  });
 
   server.registerTool("set_session_title", {
-    description: "Set a short summary title for your current agent activity session on the dashboard (e.g. \"Rebuilt pricing cards\").",
-    inputSchema: { text: z.string().min(1) },
+    description: "Set a short summary title for your current agent activity session on the dashboard (pass `text` or `title`, e.g. \"Rebuilt pricing cards\").",
+    inputSchema: {
+      text: z.string().min(1).optional().describe("Short summary title"),
+      title: z.string().min(1).optional().describe("Alias for text"),
+    },
     annotations: WRITE,
-  }, async ({ text: title }) => text({ ...ctx.session.setTitle(title), historyId: null }));
+  }, async ({ text: msg, title }) => {
+    if (msg !== undefined && title !== undefined && msg !== title) throw new Error("Pass either text or title, not different values");
+    const next = msg ?? title;
+    if (!next) throw new Error("Provide text (or title) for the session title");
+    return text({ ...ctx.session.setTitle(next), historyId: null });
+  });
 
   // ---------------------------------------------------------------- checkpoints & history
   server.registerTool("save_checkpoint", {
