@@ -1,9 +1,10 @@
 // Who is on the canvas: each agent's identity (name, colour) per MCP session, the layers agents are working on
-// (presence outlines), each agent's live cursor, and the person's selection in the editor. The server calls
-// setupPresence() once; it also starts the timer that drops stale outlines and cursors.
+// (presence outlines), each agent's live cursor, active pre-layer session activity, and the person's selection in the editor.
+// The server calls setupPresence() once; it also starts the timer that drops stale outlines, cursors and activity.
 import { newId } from "./model.ts";
 
-const CURSOR_TTL_MS = 8_000;
+const CURSOR_TTL_MS = 45_000;
+const ACTIVITY_TTL_MS = 45_000;
 const PRESENCE_TTL = 90_000;
 const AGENT_COLORS = ["#d97757", "#0f766e", "#2c7a3f", "#9a5b12", "#7c3aed", "#c2417e"];
 // A session that made a request this recently still "owns" its colour and name.
@@ -16,6 +17,8 @@ export type AgentSession = { id: string, name: string, color: string, seenAt?: n
 export type AgentContext = { agent?: AgentSession, tool?: string, detail?: string } | undefined;
 export type Outline = { label: string, agentId: string | null, color: string, at: number };
 export type Cursor = { id: string, name: string, color: string, nodeIds: string[], tool: string, detail: string, mode: string, at: number };
+export type AgentMode = "plan" | "build" | "edit" | "look";
+export type AgentActivity = { id: string, name: string, color: string, tool: string, detail: string, phase: string, mode: AgentMode, at: number };
 export type UiSelection = { ids: string[], at: number };
 export type PresenceDeps = {
   getState: () => import("./types.ts").Doc | undefined,
@@ -30,19 +33,22 @@ export type PresenceDeps = {
 let deps: PresenceDeps;
 export function setupPresence(d: PresenceDeps) {
   deps = d;
-  // Outlines and cursors expire on their own; tell the editor when one did.
+  // Outlines, cursors and session activity expire on their own; tell the editor when one did.
   setInterval(() => {
     const pBefore = presence.size;
     const cBefore = agentCursors.size;
+    const aBefore = activeAgents.size;
     const pAfter = presenceList().length;
     const cAfter = agentCursorList().length;
-    if (pAfter !== pBefore || cAfter !== cBefore) emitPresence(pBefore > 0 && pAfter === 0);
+    const aAfter = activeAgentList().length;
+    if (pAfter !== pBefore || cAfter !== cBefore || aAfter !== aBefore) emitPresence(pBefore > 0 && pAfter === 0);
   }, 1000).unref();
 }
 
 export const presence: Map<string, Outline> = new Map();
 export const agentSessions: Map<string, AgentSession> = new Map();
 export const agentCursors: Map<string, Cursor> = new Map();
+export const activeAgents: Map<string, AgentActivity> = new Map();
 let uiSelection: UiSelection = { ids: [], at: 0 };
 export const getUiSelection = () => uiSelection;
 export const setUiSelection = (sel: UiSelection) => { uiSelection = sel; };
@@ -155,13 +161,88 @@ function agentCursorList() {
   return out;
 }
 
+function activeAgentList() {
+  const now = Date.now();
+  const out: AgentActivity[] = [];
+  for (const [id, a] of activeAgents) {
+    if (now - a.at > ACTIVITY_TTL_MS) {
+      activeAgents.delete(id);
+      continue;
+    }
+    out.push(a);
+  }
+  return out;
+}
+
 export function presencePayload() {
-  return { nodes: presenceList(), agents: agentCursorList() };
+  return { nodes: presenceList(), agents: agentCursorList(), active: activeAgentList() };
 }
 
 export function emitPresence(projectsMaybeChanged = false) {
   deps.sendEvent("presence", presencePayload());
   if (projectsMaybeChanged) deps.sendEvent("projects", { projects: deps.projectList() });
+}
+
+function classifyTool(tool: string, detail?: string | null): { mode: AgentMode, phase: string } {
+  const d = String(detail || "").trim();
+  if (tool === "get_guide") return { mode: "plan", phase: "Reading guide" };
+  if (tool === "get_basic_info" || tool === "list_projects") return { mode: "plan", phase: "Reading project" };
+  if (tool === "get_root_css") return { mode: "plan", phase: "Inspecting styles" };
+  if (tool === "create_project" || tool === "open_project" || tool === "create_page" || tool === "switch_page") {
+    return { mode: "plan", phase: "Setting up canvas" };
+  }
+  if (tool === "update_root_css" || tool === "import_root_css" || tool === "import_design_tokens" || tool === "add_font" || tool === "register_icons") {
+    return { mode: "plan", phase: "Setting tokens" };
+  }
+  if (tool === "create_artboard") return { mode: "build", phase: d ? `Scaffolding ${d}` : "Scaffolding screen" };
+  if (tool === "write_html" || tool === "create_node" || tool === "instantiate_component") {
+    return { mode: "build", phase: d ? `Building ${d}` : "Writing layout" };
+  }
+  if (
+    tool === "update_styles" || tool === "update_node" || tool === "update_nodes_matching" ||
+    tool === "set_text_content" || tool === "move_nodes" || tool === "duplicate_nodes" ||
+    tool === "rename_nodes" || tool === "update_component" || tool === "create_component"
+  ) {
+    return { mode: "edit", phase: "Refining design" };
+  }
+  if (
+    tool === "get_screenshot" || tool === "audit_artboard" || tool === "get_computed_styles" ||
+    tool === "get_node_info" || tool === "get_tree_summary" || tool === "get_selection" ||
+    tool === "get_comments" || tool === "get_jsx" || tool === "find_nodes" || tool === "get_children"
+  ) {
+    return { mode: "look", phase: tool === "get_screenshot" || tool === "audit_artboard" ? "Reviewing render" : "Inspecting" };
+  }
+  return { mode: "plan", phase: tool || "Working" };
+}
+
+function recordActiveAgent({ tool, detail, modeOverride }: { tool?: string | null, detail?: string | null, modeOverride?: AgentMode }) {
+  const store = deps.agentContext();
+  const agent = store?.agent || { id: "default", name: "Agent", color: AGENT_COLORS[0] };
+  const t = tool || store?.tool || "";
+  const det = detail ?? store?.detail ?? "";
+  const { mode, phase } = classifyTool(t, det);
+  activeAgents.set(agent.id, {
+    id: agent.id,
+    name: agent.name,
+    color: agent.color,
+    tool: t,
+    detail: det,
+    phase,
+    mode: modeOverride || mode,
+    at: Date.now(),
+  });
+}
+
+// Track any MCP tool call right as it arrives so the UI shows activity even before layers exist.
+export function noteMcpActivity(tool: string, detail?: string | null) {
+  if (!tool || tool === "finish_working_on_nodes" || tool === "set_selection") return;
+  recordActiveAgent({ tool, detail });
+  emitPresence(false);
+}
+
+export function clearAgentActivity(agentId?: string | null) {
+  if (agentId) activeAgents.delete(agentId);
+  else activeAgents.clear();
 }
 
 function setAgentCursor({ nodeIds, tool, detail, mode = "edit" }: { nodeIds: string[], tool?: string | null, detail?: string | null, mode?: string }) {
@@ -191,6 +272,7 @@ export function touch(nodeIds: string[], toolName: string | null = null, detail:
   const now = Date.now();
   for (const id of nodeIds) if (layerExists(id) && !deps.isPage(id)) presence.set(id, { label, agentId, color, at: now });
   setAgentCursor({ nodeIds, tool: toolName || store?.tool, detail: detail || store?.detail, mode: "edit" });
+  recordActiveAgent({ tool: toolName || store?.tool, detail: detail || store?.detail });
   const nowNonEmpty = presenceList().length > 0;
   emitPresence(wasEmpty !== nowNonEmpty);
 }
@@ -199,6 +281,7 @@ export function touch(nodeIds: string[], toolName: string | null = null, detail:
 export function look(nodeIds: string[], toolName: string | null = null, detail: string | null = null) {
   const store = deps.agentContext();
   setAgentCursor({ nodeIds, tool: toolName || store?.tool, detail: detail || store?.detail, mode: "look" });
+  recordActiveAgent({ tool: toolName || store?.tool, detail: detail || store?.detail, modeOverride: "look" });
   emitPresence(false);
 }
 
@@ -210,11 +293,20 @@ export function finishWorking(nodeIds: string[] | null | undefined) {
   const mine = (id: string) => !agentId || presence.get(id)?.agentId === agentId;
   if (!nodeIds?.length) {
     for (const id of [...presence.keys()]) if (mine(id)) presence.delete(id);
-    if (agentId) agentCursors.delete(agentId);
-    else agentCursors.clear();
+    if (agentId) {
+      agentCursors.delete(agentId);
+      activeAgents.delete(agentId);
+    } else {
+      agentCursors.clear();
+      activeAgents.clear();
+    }
   } else {
     nodeIds.forEach((id) => { if (mine(id)) presence.delete(id); });
-    if (agentId) agentCursors.delete(agentId);
+    if (agentId) {
+      agentCursors.delete(agentId);
+      const stillHasNodes = [...presence.values()].some((p) => p.agentId === agentId);
+      if (!stillHasNodes) activeAgents.delete(agentId);
+    }
   }
   const nowEmpty = presenceList().length === 0;
   if (nowEmpty) {

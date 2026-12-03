@@ -11,7 +11,7 @@ import { findHistoryIndex, getHistoryState } from "./history.ts";
 export const SERVER_INSTRUCTIONS = `weft is a live HTML/CSS design canvas. Layers are real DOM nodes styled by the project's shared root CSS (variables + classes) plus camelCase inline overrides.
 Start every session with get_guide (once) and get_basic_info (open project, pages, artboards, fonts, openComments). Use get_selection to see what the user is focused on, and get_comments to check reviewer notes.
 Style through the project's root CSS: get_root_css shows the shared variables, classes, states, @media and nested rules; update_root_css adds them (real CSS with nesting). Layers use class="card" and var(--color-primary); inline style="" only holds what differs.
-Work in few, large calls: every tool call costs a full round trip. Write a whole section or screen per write_html call, batch all style tweaks into one update_styles call and all text into one set_text_content call, and get_screenshot once a section is built, not after every small edit. save_checkpoint before major rewrites, set_session_title to label your run, reply_to_comment if responding to feedback, and call finish_working_on_nodes when done. All writes are undoable (undo).`;
+Work in few, large calls: every tool call costs a full round trip. When starting a new screen, call create_artboard first (name, width, background) so the frame appears live with a loading indicator while you author update_root_css and write_html. Write a whole section or screen per write_html call, batch all style tweaks into one update_styles call and all text into one set_text_content call, and get_screenshot once a section is built, not after every small edit. save_checkpoint before major rewrites, set_session_title to label your run, reply_to_comment if responding to feedback, and call finish_working_on_nodes when done. All writes are undoable (undo).`;
 
 const GUIDE = `# weft MCP guide
 
@@ -78,7 +78,7 @@ takes. Aim for 2–4 calls per screen, not 10–15:
 2. get_selection / get_tree_summary / find_nodes / get_node_info / get_comments: read before you write. Ids are short hex strings.
 3. Safety & runs: save_checkpoint before big rewrites; set_session_title("Short run summary") to name your activity session.
 4. Create:
-   - create_artboard for a new screen (default 390×844; use height "fit-content" to grow with content).
+   - create_artboard first for a new screen (default 390×844; use height "fit-content" to grow with content) — this shows the screen shell + loading state immediately on the canvas while you prepare update_root_css and write_html.
    - write_html({ parentId, html }) to add content: a complete section or whole screen per call (see above).
    - write_html({ targetNodeId, mode: "replace", html }) to rebuild a layer in place.
 5. Edit: update_styles, set_text_content, rename_nodes, move_nodes, duplicate_nodes, delete_nodes: one call each with every change in its list.

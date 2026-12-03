@@ -6,6 +6,7 @@ export type { Doc, Comment, FontEntry };
 export type ProjectRow = import("../../../server/types.ts").ProjectMeta & { active?: boolean, agentEditing?: boolean };
 export type AgentNode = { id: string, label: string, color: string };
 export type AgentCursor = { id: string, name: string, color: string, nodeIds: string[], tool: string, detail: string, mode: string, at: number };
+export type AgentActivity = { id: string, name: string, color: string, tool: string, detail: string, phase: string, mode: "plan" | "build" | "edit" | "look", at: number };
 export type ToastModel = { msg: string, agent: boolean, action: string | null, onAction: (() => unknown) | null };
 export type DashModalOpts = { title: string, message?: string, value?: string, okText?: string, danger?: boolean, input?: boolean,
   onOk?: (value: string | true) => unknown };
@@ -54,6 +55,7 @@ export const ed = {
   comments: ([]) as Comment[], // thread comments synced via SSE
   agentNodes: ([]) as AgentNode[], // [{ id, label, color }] nodes an MCP agent is working on, in that agent's color
   agentCursors: ([]) as AgentCursor[], // live MCP agent cursors
+  agentActive: ([]) as AgentActivity[], // active MCP agent sessions (even before any layer exists)
   followAgent: localStorage.getItem("weft:follow-agent") === "1",
   followTimer: (0) as ReturnType<typeof setTimeout> | 0,
   activeThreadId: (null) as string | null,

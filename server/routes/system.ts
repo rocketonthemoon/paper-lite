@@ -20,6 +20,8 @@ export type SystemRouteDeps = {
   agentCursors: Map<string, unknown>,
   agentFromRequest: (req: Request, clientName: string | null, issuedKey?: string | null) => AgentSession,
   emitPresence: (includeNodes?: boolean) => void,
+  noteMcpActivity?: (tool: string, detail?: string | null) => void,
+  clearAgentActivity?: (agentId?: string | null) => void,
   mcpContextStore: import("node:async_hooks").AsyncLocalStorage<{ agent?: AgentSession, tool?: string, detail?: string, target?: string }>,
   acquireMcpServer: () => McpServer,
   releaseMcpServer: (server: McpServer, transport: StreamableHTTPServerTransport) => Promise<void>,
@@ -34,6 +36,7 @@ function mcpToolDetail(toolName: string, args: any) {
   if (toolName === "update_node" && args.styles) return Object.keys(args.styles).slice(0, 3).join(", ");
   if (toolName === "write_html") return args.mode === "replace" ? "replace" : "";
   if (toolName === "create_artboard" && args.name) return String(args.name).slice(0, 28);
+  if (toolName === "create_project" && args.name) return String(args.name).slice(0, 28);
   if (toolName === "get_screenshot" && args.scale) return `${args.scale}x`;
   if (toolName === "audit_artboard" && args.width) return `${args.width}px`;
   if (toolName === "get_jsx" && args.format) return String(args.format);
@@ -91,7 +94,10 @@ export function registerSystemRoutes(app: import("express").Express, d: SystemRo
     res.on("close", () => { d.releaseMcpServer(server, transport); });
     try {
       await server.connect(transport);
-      await d.mcpContextStore.run({ agent, tool, detail }, () => transport.handleRequest(req, res, req.body));
+      await d.mcpContextStore.run({ agent, tool, detail }, async () => {
+        if (tool) d.noteMcpActivity?.(tool, detail);
+        await transport.handleRequest(req, res, req.body);
+      });
     } catch (err) {
       console.error("[weft] MCP error:", err);
       if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "Internal server error" }, id: null });
@@ -102,13 +108,14 @@ export function registerSystemRoutes(app: import("express").Express, d: SystemRo
     res.status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed (stateless server)" }, id: null });
   app.get("/mcp", methodNotAllowed);
 
-  // A client ending a session we issued: forget it and take its cursor off the canvas.
+  // A client ending a session we issued: forget it and take its cursor and active indicator off the canvas.
   app.delete("/mcp", (req, res) => {
     const key = req.get("mcp-session-id");
     const sess = key?.startsWith("weft-") ? d.agentSessions.get(key) : null;
     if (!key || !sess) return methodNotAllowed(req, res);
     d.agentSessions.delete(key);
     d.agentCursors.delete(sess.id);
+    d.clearAgentActivity?.(sess.id);
     d.emitPresence(false);
     res.status(200).end();
   });

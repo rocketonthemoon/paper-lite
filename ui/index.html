@@ -152,11 +152,24 @@
   }
   .top-actions { flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
   @container topbar (max-width: 440px) {
-    .crumbs .pg, .crumbs .sep, .crumb-badge { display: none; }
+    .crumbs .pg, .crumbs .sep, .crumb-badge, .agent-live-pill { display: none; }
     .top-actions { gap: 6px; }
   }
 
-  .agent-avatars { display: inline-flex; align-items: center; flex-shrink: 0; }
+  .agent-avatars { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .agent-avatars .agent-avatar + .agent-avatar { margin-left: -12px; }
+  .agent-live-pill {
+    display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px 0 8px;
+    border-radius: 999px; background: var(--agent-chip); border: 1px solid var(--agent-line);
+    color: var(--agent-text); font-size: 11.5px; font-weight: 600; max-width: 220px;
+  }
+  .agent-live-pill i {
+    width: 6px; height: 6px; border-radius: 999px; background: var(--agent); flex-shrink: 0;
+    animation: weftAgentDot 1.4s ease-in-out infinite;
+  }
+  .agent-live-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-live-pill.look { background: var(--fill); border-color: var(--line-2); color: var(--text-2); }
+  .agent-live-pill.look i { animation: none; }
   .agent-avatar {
     position: relative; width: 28px; height: 28px; border-radius: 999px; border: 0;
     background: var(--agent-strong); color: #ffffff;
@@ -458,6 +471,88 @@
   .align-scope { height: 24px; padding: 0 8px; font-size: 11px; }
 
   .agent-box { position: absolute; border: 1.5px dashed var(--agent); border-radius: 10px; }
+  .agent-shimmer {
+    position: absolute; pointer-events: none; z-index: 8; border-radius: 10px; overflow: hidden;
+    border: 1.5px solid var(--shimmer-accent, var(--agent));
+    background: linear-gradient(180deg, rgba(253, 241, 236, 0.72), rgba(255, 255, 255, 0.86));
+    box-shadow: 0 0 0 3px rgba(217, 107, 67, 0.12);
+  }
+  .agent-shimmer::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(105deg, transparent 22%, rgba(255, 255, 255, 0.65) 50%, transparent 78%);
+    animation: weftShimmer 1.6s ease-in-out infinite;
+  }
+  .agent-shimmer-pill {
+    position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px;
+    margin: 12px; padding: 4px 10px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.95); border: 1px solid var(--agent-line);
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08); font-size: 11px; color: var(--ink);
+    max-width: calc(100% - 24px);
+  }
+  .agent-shimmer-pill i {
+    width: 7px; height: 7px; border-radius: 999px; background: var(--agent); flex-shrink: 0;
+    animation: weftAgentDot 1.4s ease-in-out infinite;
+  }
+  .agent-shimmer-pill strong { font-weight: 600; flex-shrink: 0; }
+  .agent-shimmer-pill span {
+    color: var(--agent-text); font-family: var(--font-mono); font-size: 10.5px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .agent-shimmer.compact .agent-shimmer-pill { margin: 6px; padding: 2px 7px; font-size: 10px; max-width: calc(100% - 12px); }
+  .agent-shimmer-body {
+    position: relative; z-index: 1; padding: 8px 24px 24px;
+    display: flex; flex-direction: column; gap: 18px; opacity: 0.72;
+  }
+  .agent-skel-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .agent-skel-hero { display: flex; flex-direction: column; gap: 10px; padding: 14px 0 6px; }
+  .agent-skel-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .agent-skel-bar { display: block; height: 12px; border-radius: 999px; background: rgba(15, 23, 42, 0.08); }
+  .agent-skel-card {
+    display: block; height: 84px; border-radius: 10px;
+    background: rgba(15, 23, 42, 0.05); border: 1px solid rgba(15, 23, 42, 0.05);
+  }
+  .agent-ghost {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 8;
+    width: min(460px, calc(100% - 40px)); overflow: hidden;
+    background: var(--pop); border: 1px solid var(--agent-line); border-radius: 16px;
+    padding: 22px; box-shadow: var(--shadow-float), 0 0 0 4px rgba(217, 107, 67, 0.08);
+    display: flex; flex-direction: column; gap: 10px; pointer-events: none;
+  }
+  .agent-ghost::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(105deg, transparent 22%, rgba(217, 107, 67, 0.08) 50%, transparent 78%);
+    animation: weftShimmer 1.8s ease-in-out infinite;
+  }
+  .agent-ghost-pill {
+    position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+    padding: 3px 9px; border-radius: 999px; background: var(--agent-chip);
+    border: 1px solid var(--agent-line); font-size: 11px; max-width: 100%;
+  }
+  .agent-ghost-pill i {
+    width: 7px; height: 7px; border-radius: 999px; background: var(--agent); flex-shrink: 0;
+    animation: weftAgentDot 1.4s ease-in-out infinite;
+  }
+  .agent-ghost-pill strong { font-weight: 600; color: var(--ink); flex-shrink: 0; }
+  .agent-ghost-pill span {
+    font-family: var(--font-mono); font-size: 10.5px; color: var(--agent-text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .agent-ghost-title { position: relative; z-index: 1; font-size: 15px; font-weight: 600; color: var(--ink); margin-top: 2px; }
+  .agent-ghost-sub { position: relative; z-index: 1; font-size: 12.5px; color: var(--text-3); line-height: 1.45; }
+  .agent-ghost-bars { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+  @keyframes weftShimmer {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
+  }
+  @keyframes weftAgentDot {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.82); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .agent-shimmer::after, .agent-ghost::after, .agent-live-pill i, .agent-shimmer-pill i, .agent-ghost-pill i {
+      animation: none !important;
+    }
+  }
 
   /* ---------------------------------------------------------------- canvas controls (3-part floating HUD) */
   #stage-hud.stage-hud-bar {

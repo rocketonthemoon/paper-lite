@@ -17,7 +17,9 @@ export type OverlayLabel = { id: string, name: string, dim: string, vp: number |
 export type OverlayCtx = { name: string, preview: boolean, canFlex: boolean, isFlex: boolean, multiCount: number, canAlign: boolean, canDistribute: boolean, canTidy: boolean, canWrapFlex: boolean };
 export type OverlayBox = { x: number, y: number, w: number, h: number, color: string };
 export type OverlayCursor = { nodeId: string, look: boolean, color: string, name: string, sub: string, x: number, y: number, flipX: boolean, flipY: boolean };
-export type Overlay = { labels: OverlayLabel[], ctx: OverlayCtx | null, agents: { boxes: OverlayBox[], cursors: OverlayCursor[] },
+export type OverlayShimmer = { id: string, x: number, y: number, w: number, h: number, color: string, name: string, phase: string, compact: boolean };
+export type OverlayGhost = { color: string, name: string, phase: string } | null;
+export type Overlay = { labels: OverlayLabel[], ctx: OverlayCtx | null, agents: { boxes: OverlayBox[], cursors: OverlayCursor[], shimmers: OverlayShimmer[], ghost: OverlayGhost },
   crumbs: { page: string, artboard: string, badge: string, snapped: boolean } };
 export type LayerRow = { id: string, name: string, depth: number, twist: string, draggable: boolean, artboard: boolean, sel: boolean,
   agent: boolean, icon: string, dim: string | null, comments: { count: number, replied: boolean } | null };
@@ -175,6 +177,25 @@ function renderCanvasCss() {
   if ((tailCreated || rootChanged) && tailEl.textContent !== tail) tailEl.textContent = tail;
 }
 
+function syncEmptyOnboarding(hasGhost: boolean) {
+  const S = ed.S;
+  if (!S) return;
+  const isEmpty = S.nodes[S.rootId].children.length === 0;
+  const onb = $("#empty-onboarding");
+  if (!onb) return;
+  const shouldHide = !isEmpty || hasGhost;
+  if (onb.hidden !== shouldHide) onb.hidden = shouldHide;
+  if (isEmpty && !hasGhost) {
+    const pgName = S.nodes[S.rootId].name || "Page 1";
+    const desc = `Create a screen preset below, press F to draw a frame, or let Claude Code write HTML directly to ${pgName}.`;
+    const descEl = $("#onb-desc");
+    if (descEl.textContent !== desc) descEl.textContent = desc;
+    const cmd = `claude mcp add --transport http weft ${location.origin}/mcp`;
+    const cmdEl = $("#onb-mcp-cmd");
+    if (cmdEl.textContent !== cmd) cmdEl.textContent = cmd;
+  }
+}
+
 export function render() {
   const S = ed.S;
   if (!S) return;
@@ -213,15 +234,7 @@ export function render() {
   const isEmpty = S.nodes[S.rootId].children.length === 0;
   const prevBtn = document.getElementById("top-preview-btn") as HTMLButtonElement | null;
   if (prevBtn) prevBtn.disabled = isEmpty;
-  const onb = $("#empty-onboarding");
-  if (onb) {
-    onb.hidden = !isEmpty;
-    if (isEmpty) {
-      const pgName = S.nodes[S.rootId].name || "Page 1";
-      $("#onb-desc").textContent = `Create a screen preset below, press F to draw a frame, or let Claude Code write HTML directly to ${pgName}.`;
-      $("#onb-mcp-cmd").textContent = `claude mcp add --transport http weft ${location.origin}/mcp`;
-    }
-  }
+  syncEmptyOnboarding(Boolean(isEmpty && ed.agentActive.some((a) => a.mode !== "look")));
   markSelected();
   updateCommentsBadge();
   renderLayers();
@@ -398,6 +411,7 @@ export function updateOverlay() {
     const el = elOf(id);
     return el ? [{ id, el, r: rectOnStage(el, stageRect) }] : [];
   });
+  const abById = new Map(abItems.map((item) => [item.id, item]));
   const labels = abItems.map(({ id, r }) => {
     const st = S.nodes[id].styles;
     const vp = ed.viewportOverrides[id] || null;
@@ -461,6 +475,37 @@ export function updateOverlay() {
     const r = rectOnStage(el, stageRect);
     return [{ x: r.x - 9, y: r.y - 9, w: r.w + 18, h: r.h + 18, color }]; // the color of the agent working there
   });
+  const activeWorking = [...ed.agentActive].filter((a) => a.mode !== "look").sort((a, b) => b.at - a.at);
+  const seenShimmer = new Set<string>();
+  const shimmers: OverlayShimmer[] = ed.agentNodes.flatMap(({ id, label, color }) => {
+    if (seenShimmer.has(id)) return [];
+    const n = S.nodes[id];
+    if (!n || n.parentId !== S.rootId || (n.children || []).length > 0) return [];
+    const ab = abById.get(id);
+    if (!ab) return [];
+    seenShimmer.add(id);
+    const cur = ed.agentCursors.find((c) => c.nodeIds.includes(id));
+    const act = ed.agentActive.find((a) => a.color === color || a.name === label) || activeWorking[0] || ed.agentActive[0];
+    const phase = act?.phase || (cur ? [cur.tool, cur.detail].filter(Boolean).join(" · ") : "Building layout");
+    return [{
+      id,
+      x: Math.round(ab.r.x),
+      y: Math.round(ab.r.y),
+      w: Math.round(ab.r.w),
+      h: Math.round(ab.r.h),
+      color: color || act?.color || "#d96b43",
+      name: label || act?.name || "Agent",
+      phase,
+      compact: ab.r.w < 260 || ab.r.h < 220,
+    }];
+  });
+  const ghost: OverlayGhost = S.nodes[S.rootId].children.length === 0 && activeWorking.length > 0
+    ? {
+        color: activeWorking[0].color || "#d96b43",
+        name: activeWorking[0].name || "Agent",
+        phase: activeWorking[0].phase || "Planning design",
+      }
+    : null;
   const cursors = ed.agentCursors.flatMap((c) => {
     const els = (c.nodeIds || []).flatMap((id) => { const el = elOf(id); return el ? [el] : []; });
     if (!els.length) return [];
@@ -521,8 +566,9 @@ export function updateOverlay() {
   }
 
   // Phase 2: Commit DOM / Svelte mutations; only re-measure pills if their content or visibility changed.
-  window.weft.overlay = { labels, ctx, agents: { boxes, cursors }, crumbs };
+  window.weft.overlay = { labels, ctx, agents: { boxes, cursors, shimmers, ghost }, crumbs };
   window.weft.events.dispatchEvent(new Event("overlay"));
+  syncEmptyOnboarding(Boolean(ghost));
 
   placeBox(selBoxEl, selRect);
   selBoxEl.classList.toggle("multi", multiRects.length > 0);
@@ -615,7 +661,7 @@ export function iconFor(n: Layer) {
 export function layerRows() {
   const S = ed.S;
   const selected = new Set(selectedIds());
-  if (!S) return { rows: (([]) as LayerRow[]), filtered: false };
+  if (!S) return { rows: (([] as LayerRow[])), filtered: false };
   for (let p = ed.sel && S.nodes[ed.sel]?.parentId; p && p !== S.rootId; p = S.nodes[p]?.parentId) expanded.add(p);
   const agentIds = new Set(ed.agentNodes.map((a) => a.id));
   const q = ed.layerFilter.trim().toLowerCase();
