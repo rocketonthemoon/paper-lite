@@ -1,7 +1,7 @@
 // Editor chrome: the tool rail, export menu, layer filter, Hide UI, zoom menu and the add-artboard button.
 import { ed } from "./state.ts";
 import { $, closestTo, $input, api, app, plural, stage, world } from "./core.ts";
-import { renderLayers, updateOverlay } from "./render.ts";
+import { renderLayers, scheduleOverlay } from "./render.ts";
 import { copyExport, downloadZip, openPreview } from "./inspector.ts";
 import { createNode, setTool } from "./selection.ts";
 import { worldBounds, zoomCmd } from "./view.ts";
@@ -62,7 +62,7 @@ export function setUiHidden(on = !app.classList.contains("ui-hidden")) {
   b.textContent = on ? "Show UI" : "Hide";
   b.classList.toggle("show-ui-btn", on);
   b.title = on ? "Show UI (Ctrl+\\)" : "Hide UI (Ctrl+\\)";
-  setTimeout(updateOverlay);
+  setTimeout(scheduleOverlay);
 }
 export function setZoomMenuOpen(open: boolean) {
   $("#zoom-menu").hidden = !open;
@@ -119,6 +119,6 @@ export function setup() {
     createNode({ parentId: S.rootId, tag: "section", name: `Frame ${S.nodes[S.rootId].children.length + 1}`,
       styles: { left: b ? Math.round(b.x + b.w + 80) : 0, top: b ? Math.round(b.y) : 0 } });
   });
-  window.addEventListener("resize", updateOverlay);
-  if (typeof ResizeObserver !== "undefined") new ResizeObserver(updateOverlay).observe(stage);
+  window.addEventListener("resize", scheduleOverlay);
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(scheduleOverlay).observe(stage);
 }

@@ -7,12 +7,12 @@ import { setFollowAgent } from "./comments.ts";
 export type Bounds = { x: number, y: number, w: number, h: number };
 
 const clampZ = (z: number) => Math.min(8, Math.max(0.03, z));
-function zoomAt(factor: number, sx: number, sy: number) {
+function zoomAt(factor: number, sx: number, sy: number, coalesce: boolean = false) {
   const nz = clampZ(ed.view.z * factor);
   ed.view.x = sx - (sx - ed.view.x) * (nz / ed.view.z);
   ed.view.y = sy - (sy - ed.view.y) * (nz / ed.view.z);
   ed.view.z = nz;
-  applyView();
+  applyView(coalesce);
 }
 function stageCenter() { const r = stage.getBoundingClientRect(); return [r.width / 2, r.height / 2]; }
 
@@ -64,7 +64,7 @@ export function startPan(e: PointerEvent) {
   stage.setPointerCapture(e.pointerId);
   stage.classList.add("panning");
   let lx = e.clientX, ly = e.clientY;
-  const move = (m: PointerEvent) => { ed.view.x += m.clientX - lx; ed.view.y += m.clientY - ly; lx = m.clientX; ly = m.clientY; applyView(); };
+  const move = (m: PointerEvent) => { ed.view.x += m.clientX - lx; ed.view.y += m.clientY - ly; lx = m.clientX; ly = m.clientY; applyView(true); };
   const up = () => {
     stage.classList.remove("panning");
     stage.removeEventListener("pointermove", move);
@@ -82,7 +82,7 @@ export function setup() {
     e.preventDefault();
     const r = stage.getBoundingClientRect();
     if (ed.followAgent) setFollowAgent(false, true);
-    if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.0025), e.clientX - r.left, e.clientY - r.top);
-    else { ed.view.x -= e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX; ed.view.y -= e.shiftKey && !e.deltaX ? 0 : e.deltaY; applyView(); }
+    if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.0025), e.clientX - r.left, e.clientY - r.top, true);
+    else { ed.view.x -= e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX; ed.view.y -= e.shiftKey && !e.deltaX ? 0 : e.deltaY; applyView(true); }
   }, { passive: false });
 }

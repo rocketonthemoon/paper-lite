@@ -7,10 +7,11 @@ import { $, nodeOf, GRID, SVG_NS, SVG_TAGS, VOID_TAGS, app, commentsPanelEl, elO
 import { renderInspector } from "./inspector.ts";
 import { shareSelection, startEdit } from "./selection.ts";
 import { renderPages } from "./pages.ts";
-import { renderCommentPins, renderCommentsPanel, updateCommentsBadge } from "./comments.ts";
-import { alignContextModel, renderGuidesOverlay } from "./guides.ts";
+import { measureCommentPins, renderCommentPins, renderCommentsPanel, updateCommentsBadge } from "./comments.ts";
+import { alignContextModel, applyGuidesOverlay, measureGuidesOverlay } from "./guides.ts";
 import { createCanvasCssCache } from "./css-cache.ts";
 import type { Layer, Comment, RootCss } from "../../../server/types.ts";
+export type StageRect = { x: number, y: number, w: number, h: number };
 export type OverlayLabel = { id: string, name: string, dim: string, vp: number | null, sel: boolean, occluded: boolean, x: number, y: number, maxW: number };
 export type OverlayCtx = { name: string, preview: boolean, canFlex: boolean, isFlex: boolean, multiCount: number, canAlign: boolean, canDistribute: boolean, canTidy: boolean, canWrapFlex: boolean };
 export type OverlayBox = { x: number, y: number, w: number, h: number, color: string };
@@ -227,13 +228,86 @@ export function render() {
   if (ed.pendingEdit && elOf(ed.pendingEdit)) { const id = ed.pendingEdit; ed.pendingEdit = null; startEdit(id); }
 }
 
-export function applyView() {
+const VIEW_SAVE_MS = 150;
+let viewSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingViewSave: { key: string, json: string } | null = null;
+
+export function flushViewSave() {
+  if (viewSaveTimer !== null) { clearTimeout(viewSaveTimer); viewSaveTimer = null; }
+  if (pendingViewSave) {
+    localStorage.setItem(pendingViewSave.key, pendingViewSave.json);
+    pendingViewSave = null;
+  }
+}
+
+function scheduleViewSave(key: string) {
+  const json = JSON.stringify(ed.view);
+  if (pendingViewSave && pendingViewSave.key !== key) {
+    localStorage.setItem(pendingViewSave.key, pendingViewSave.json);
+  }
+  pendingViewSave = { key, json };
+  if (viewSaveTimer !== null) clearTimeout(viewSaveTimer);
+  viewSaveTimer = setTimeout(() => {
+    viewSaveTimer = null;
+    if (pendingViewSave) {
+      localStorage.setItem(pendingViewSave.key, pendingViewSave.json);
+      pendingViewSave = null;
+    }
+  }, VIEW_SAVE_MS);
+}
+
+let overlayRaf = 0;
+let overlayDirty = false;
+let hoverRaf = 0;
+let hoverDirty = false;
+
+export function scheduleOverlay() {
+  if (overlayRaf) { overlayDirty = true; return; }
+  updateOverlay();
+  overlayRaf = requestAnimationFrame(() => {
+    overlayRaf = 0;
+    if (overlayDirty) {
+      overlayDirty = false;
+      updateOverlay();
+    }
+  });
+}
+
+export function updateHoverBox() {
+  hoverDirty = false;
+  const hovEl = ed.hoverId && ed.hoverId !== ed.sel && elOf(ed.hoverId);
+  placeBox($("#hover-box"), hovEl ? rectOnStage(hovEl) : null);
+}
+
+export function scheduleHoverBox() {
+  if (hoverRaf) { hoverDirty = true; return; }
+  updateHoverBox();
+  hoverRaf = requestAnimationFrame(() => {
+    hoverRaf = 0;
+    if (hoverDirty) {
+      hoverDirty = false;
+      updateHoverBox();
+    }
+  });
+}
+
+export function applyView(coalesce: boolean = false) {
   world.style.transform = `translate(${ed.view.x}px, ${ed.view.y}px) scale(${ed.view.z})`;
   updateGrid();
-  $("#zoom-btn").textContent = `${Math.round(ed.view.z * 100)}%`;
+  const zoomBtn = $("#zoom-btn");
+  const pct = `${Math.round(ed.view.z * 100)}%`;
+  if (zoomBtn.textContent !== pct) zoomBtn.textContent = pct;
   const key = viewKey();
-  if (key) localStorage.setItem(key, JSON.stringify(ed.view));
-  updateOverlay();
+  if (key) {
+    if (coalesce) scheduleViewSave(key);
+    else {
+      pendingViewSave = null;
+      if (viewSaveTimer !== null) { clearTimeout(viewSaveTimer); viewSaveTimer = null; }
+      localStorage.setItem(key, JSON.stringify(ed.view));
+    }
+  }
+  if (coalesce) scheduleOverlay();
+  else updateOverlay();
 }
 
 // Keep the snap grid aligned with world coordinates as you pan and zoom.
@@ -252,9 +326,9 @@ function updateGrid() {
   st.setProperty("--grid-ab-minor", showMinor ? "rgba(59, 102, 245, 0.08)" : "transparent");
 }
 
-export function rectOnStage(el: Element) {
-  const s = stage.getBoundingClientRect(), r = el.getBoundingClientRect();
-  return { x: r.left - s.left, y: r.top - s.top, w: r.width, h: r.height };
+export function rectOnStage(el: Element, stageRect: DOMRect = stage.getBoundingClientRect()): StageRect {
+  const r = el.getBoundingClientRect();
+  return { x: r.left - stageRect.left, y: r.top - stageRect.top, w: r.width, h: r.height };
 }
 
 // Layout size in canvas px. SVG shapes (svg, circle, path, …) have no offsetWidth/offsetHeight, so fall back to
@@ -266,7 +340,7 @@ export function layoutSize(el: Element) {
   return { w: r.width / z, h: r.height / z };
 }
 
-export function placeBox(box: HTMLElement, r: { x: number, y: number, w: number, h: number } | null) {
+export function placeBox(box: HTMLElement, r: StageRect | null) {
   if (!r) { box.style.display = "none"; return; }
   Object.assign(box.style, { display: "block", left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
 }
@@ -300,17 +374,26 @@ export function commentPinMap() {
   return map;
 }
 
+let lastCtxSig: string | null = null;
+
 // The overlay's labels, context-bar contents, agent boxes and cursors, and the breadcrumb are
 // ui/src/components/canvas/*.svelte. This measures where everything sits (it owns the canvas DOM and view), hands that
 // over as window.weft.overlay, and still places the selection and hover boxes and the context bar itself.
 export function updateOverlay() {
   const S = ed.S;
   if (!S || !window.weft) return;
+  overlayDirty = false;
+  hoverDirty = false;
+
+  // Phase 1: Batch all DOM geometry reads before any DOM style/Svelte mutations.
+  const stageRect = stage.getBoundingClientRect();
+  const stageW = stage.clientWidth;
+  const stageH = stage.clientHeight;
   const selected = new Set(selectedIds());
   const hug = (v: string | undefined) => (!v || v === "auto" || v === "fit-content" ? "Hug" : px(v));
   const abItems = S.nodes[S.rootId].children.flatMap((id) => {
     const el = elOf(id);
-    return el ? [{ id, el, r: rectOnStage(el) }] : [];
+    return el ? [{ id, el, r: rectOnStage(el, stageRect) }] : [];
   });
   const labels = abItems.map(({ id, r }) => {
     const st = S.nodes[id].styles;
@@ -325,14 +408,18 @@ export function updateOverlay() {
   });
   const selEl = ed.sel && elOf(ed.sel);
   // Several layers: the selection box goes around all of them (no resize handles), and each gets its own outline.
-  const multiRects = ed.multi.length ? ed.multi.flatMap((id) => { const el = elOf(id); return el ? [rectOnStage(el)] : []; }) : [];
-  const unionOf = (rs: { x: number, y: number, w: number, h: number }[]) => {
+  const multiRects = ed.multi.length ? ed.multi.flatMap((id) => { const el = elOf(id); return el ? [rectOnStage(el, stageRect)] : []; }) : [];
+  const unionOf = (rs: StageRect[]) => {
     const x0 = Math.min(...rs.map((r) => r.x)), y0 = Math.min(...rs.map((r) => r.y));
     return { x: x0, y: y0, w: Math.max(...rs.map((r) => r.x + r.w)) - x0, h: Math.max(...rs.map((r) => r.y + r.h)) - y0 };
   };
-  const selRect = multiRects.length ? unionOf(multiRects) : selEl ? rectOnStage(selEl) : null;
+  const selRect = multiRects.length ? unionOf(multiRects) : selEl ? rectOnStage(selEl, stageRect) : null;
+  let selSizeText: string | null = null;
+  if (multiRects.length) selSizeText = `${ed.multi.length} layers`;
+  else if (selEl) { const { w, h } = layoutSize(selEl); selSizeText = `${Math.round(w)} × ${Math.round(h)}`; }
+
   const selNode = nodeOf(ed.sel);
-  const onStage = selRect && selRect.x + selRect.w > 0 && selRect.x < stage.clientWidth && selRect.y + selRect.h > 44 && selRect.y < stage.clientHeight;
+  const onStage = selRect && selRect.x + selRect.w > 0 && selRect.x < stageW && selRect.y + selRect.h > 44 && selRect.y < stageH;
   const isMultiCtx = multiRects.length >= 2;
   const showCtx = Boolean(onStage && (selNode || isMultiCtx) && !ed.busy && !ed.editingId && ed.tool === "select");
   let ctx: OverlayCtx | null = null;
@@ -368,19 +455,19 @@ export function updateOverlay() {
   const boxes = ed.agentNodes.flatMap(({ id, color }) => {
     const el = elOf(id);
     if (!el) return [];
-    const r = rectOnStage(el);
+    const r = rectOnStage(el, stageRect);
     return [{ x: r.x - 9, y: r.y - 9, w: r.w + 18, h: r.h + 18, color }]; // the color of the agent working there
   });
   const cursors = ed.agentCursors.flatMap((c) => {
     const els = (c.nodeIds || []).flatMap((id) => { const el = elOf(id); return el ? [el] : []; });
     if (!els.length) return [];
-    const rs = els.map(rectOnStage);
-    const cx = Math.max(12, Math.min(stage.clientWidth - 24, Math.max(...rs.map((r) => r.x + r.w)) - 6));
-    const cy = Math.max(12, Math.min(stage.clientHeight - 24, Math.max(...rs.map((r) => r.y + r.h)) - 6));
+    const rs = els.map((el) => rectOnStage(el, stageRect));
+    const cx = Math.max(12, Math.min(stageW - 24, Math.max(...rs.map((r) => r.x + r.w)) - 6));
+    const cy = Math.max(12, Math.min(stageH - 24, Math.max(...rs.map((r) => r.y + r.h)) - 6));
     return [{
       nodeId: c.nodeIds[0], look: c.mode === "look", color: c.color || "#b84a27", name: c.name || "Agent",
       sub: [c.tool, c.detail].filter(Boolean).join(" · "),
-      x: Math.round(cx), y: Math.round(cy), flipX: cx > stage.clientWidth - 210, flipY: cy > stage.clientHeight - 86,
+      x: Math.round(cx), y: Math.round(cy), flipX: cx > stageW - 210, flipY: cy > stageH - 86,
     }];
   });
   // Two agents working on the same spot: stack their cursor tags instead of drawing one on top of the other.
@@ -405,24 +492,63 @@ export function updateOverlay() {
     if (w > 0) badge = `${w}px`;
   }
   const crumbs = { page: root.name || "Page 1", artboard: abNode ? abNode.name : (root.children.length ? "" : "Empty canvas"), badge, snapped };
-  window.weft.overlay = { labels, ctx, agents: { boxes, cursors }, crumbs };
-  window.weft.events.dispatchEvent(new Event("overlay"));
+
+  const hovEl = ed.hoverId && ed.hoverId !== ed.sel && elOf(ed.hoverId);
+  const hovRect = hovEl ? rectOnStage(hovEl, stageRect) : null;
+  const commentPlan = measureCommentPins(stageRect, stageW, stageH);
+  const guidesPlan = measureGuidesOverlay(stageRect);
 
   const selBoxEl = $("#sel-box");
   const selSizeEl = $("#sel-size");
+  const ctxBar = $("#ctx-bar");
+  const selSizeStable = Boolean(selRect && selBoxEl.style.display === "block" && (selSizeText === null || selSizeEl.textContent === selSizeText));
+  let sw = 72, sh = 19;
+  if (selSizeStable) {
+    sw = selSizeEl.offsetWidth || 72;
+    sh = selSizeEl.offsetHeight || 19;
+  }
+  const ctxSig = showCtx && ctx
+    ? `${ctx.name}\0${ctx.preview}\0${ctx.canFlex}\0${ctx.isFlex}\0${ctx.multiCount}\0${ctx.canAlign}\0${ctx.canDistribute}\0${ctx.canTidy}\0${ctx.canWrapFlex}`
+    : null;
+  const ctxBarStable = Boolean(ctxSig !== null && selRect && ctxBar.style.display === "flex" && ctxSig === lastCtxSig);
+  let bw = 260, bh = 30;
+  if (ctxBarStable) {
+    bw = ctxBar.offsetWidth || 260;
+    bh = ctxBar.offsetHeight || 30;
+  }
+
+  // Phase 2: Commit DOM / Svelte mutations; only re-measure pills if their content or visibility changed.
+  window.weft.overlay = { labels, ctx, agents: { boxes, cursors }, crumbs };
+  window.weft.events.dispatchEvent(new Event("overlay"));
+
   placeBox(selBoxEl, selRect);
   selBoxEl.classList.toggle("multi", multiRects.length > 0);
-  if (multiRects.length) selSizeEl.textContent = `${ed.multi.length} layers`;
-  else if (selEl) { const { w, h } = layoutSize(selEl); selSizeEl.textContent = `${Math.round(w)} × ${Math.round(h)}`; }
+  if (selSizeText !== null && selSizeEl.textContent !== selSizeText) selSizeEl.textContent = selSizeText;
+  if (showCtx && selRect) {
+    if (ctxBar.style.display !== "flex") ctxBar.style.display = "flex";
+    lastCtxSig = ctxSig;
+  } else {
+    if (ctxBar.style.display !== "none") ctxBar.style.display = "none";
+    lastCtxSig = null;
+  }
+
+  if (selRect && !selSizeStable) {
+    sw = selSizeEl.offsetWidth || 72;
+    sh = selSizeEl.offsetHeight || 19;
+  }
+  if (showCtx && selRect && !ctxBarStable) {
+    bw = ctxBar.offsetWidth || 260;
+    bh = ctxBar.offsetHeight || 30;
+  }
+
   if (selRect) {
-    const sw = selSizeEl.offsetWidth || 72, sh = selSizeEl.offsetHeight || 19;
     const cx = selRect.x + selRect.w / 2;
-    const minCx = 8 + sw / 2, maxCx = stage.clientWidth - 8 - sw / 2;
-    const clampedCx = maxCx >= minCx ? Math.max(minCx, Math.min(maxCx, cx)) : stage.clientWidth / 2;
+    const minCx = 8 + sw / 2, maxCx = stageW - 8 - sw / 2;
+    const clampedCx = maxCx >= minCx ? Math.max(minCx, Math.min(maxCx, cx)) : stageW / 2;
     const dx = Math.round(clampedCx - cx);
     const bx0 = clampedCx - sw / 2, bx1 = clampedCx + sw / 2;
     const belowY0 = selRect.y + selRect.h + 8, belowY1 = belowY0 + sh;
-    const hitsHud = belowY1 > stage.clientHeight - 56;
+    const hitsHud = belowY1 > stageH - 56;
     const hitsLabel = labels.some((l) => {
       const lw = l.sel || l.vp ? Math.max(l.maxW, 200) : l.maxW;
       return bx0 < l.x + lw && bx1 > l.x && belowY0 < l.y + 22 && belowY1 > l.y;
@@ -451,22 +577,14 @@ export function updateOverlay() {
   while (outlines.children.length > multiRects.length) outlines.lastChild?.remove();
   while (outlines.children.length < multiRects.length) outlines.append(Object.assign(document.createElement("span"), { className: "multi-box" }));
   multiRects.forEach((r, i) => placeBox((outlines.children[i] as HTMLElement), r));
-  // Contextual quick-action bar above the selection (kept clear of the artboard label, pill and HUD), placed after
-  // its contents are rendered so its size is known.
-  const ctxBar = $("#ctx-bar");
   if (showCtx && selRect) {
-    ctxBar.style.display = "flex";
     const abOffset = !isMultiCtx && isArtboard(ed.sel) ? 24 : 8;
-    const bw = ctxBar.offsetWidth || 260, bh = ctxBar.offsetHeight || 30;
-    ctxBar.style.left = `${Math.max(12, Math.min(Math.max(12, stage.clientWidth - bw - 12), selRect.x))}px`;
-    ctxBar.style.top = `${Math.max(48, Math.min(Math.max(48, stage.clientHeight - bh - 68), selRect.y - bh - abOffset))}px`;
-  } else {
-    ctxBar.style.display = "none";
+    ctxBar.style.left = `${Math.max(12, Math.min(Math.max(12, stageW - bw - 12), selRect.x))}px`;
+    ctxBar.style.top = `${Math.max(48, Math.min(Math.max(48, stageH - bh - 68), selRect.y - bh - abOffset))}px`;
   }
-  renderCommentPins();
-  const hovEl = ed.hoverId && ed.hoverId !== ed.sel && elOf(ed.hoverId);
-  placeBox($("#hover-box"), hovEl ? rectOnStage(hovEl) : null);
-  renderGuidesOverlay();
+  renderCommentPins(commentPlan);
+  placeBox($("#hover-box"), hovRect);
+  applyGuidesOverlay(guidesPlan);
 }
 
 export const ICONS = {

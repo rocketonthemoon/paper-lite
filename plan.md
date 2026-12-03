@@ -6,7 +6,7 @@ Prioritized performance opportunities identified during the codebase and MCP aud
 
 ## High Impact
 
-### 1. Cache Per-Artboard Canvas Stylesheets Instead of Rebuilding All Sheets on Every Render
+### 1. [Completed] Cache Per-Artboard Canvas Stylesheets Instead of Rebuilding All Sheets on Every Render
 - **Where:** `ui/src/editor/render.ts:142-161` (`renderCanvasCss`), `ui/src/editor/render.ts:43-48` (`layerStyleList`), `shared/root-css.ts:408-428` (`canvasCssParts`, `layerCss`)
 - **Root Cause:** `render()` calls `renderCanvasCss()` on every document update or view/UI render that runs `render()`. Even when only one node or one artboard changes, `renderCanvasCss()` recomputes `canvasCssParts(rootOf(), "#world")` and iterates **all** artboards on the active page, walking every subtree via `layerStyleList()` and regenerating full CSS strings before comparing `el.textContent !== css`.
 - **Proposed Fix:**
@@ -14,9 +14,9 @@ Prioritized performance opportunities identified during the codebase and MCP aud
   - Track a lightweight per-artboard subtree dirty flag or shallow node-reference signature; only recompute `WeftRootCss.layerCss(layerStyleList(...))` for artboards whose root/descendants changed or whose artboard `<style>` element does not yet exist.
 - **Expected Impact:** Eliminates $O(\text{page layers} \times \text{rules})$ string generation and redundant `style.textContent` comparisons during single-node edits on multi-artboard pages.
 
-### 2. Eliminate DOM Layout Thrashing in Canvas `updateOverlay()` During Pan, Zoom, and Pointer Move
+### 2. [Completed] Eliminate DOM Layout Thrashing in Canvas `updateOverlay()` During Pan, Zoom, and Pointer Move
 - **Where:** `ui/src/editor/render.ts:219-226` (`applyView`), `ui/src/editor/render.ts:295-459` (`updateOverlay`), `ui/src/editor/render.ts:244-256` (`rectOnStage`, `layoutSize`)
-- **Root Cause:** `applyView()` calls `updateOverlay()` synchronously on every wheel/pan event (plus `localStorage.setItem` on every zoom/pan tick). Inside `updateOverlay()`, DOM style writes (`placeBox`, `selBoxEl`, `ctxBar`, `hover-box`) are interleaved with forced synchronous layout reads (`stage.getBoundingClientRect()`, `el.getBoundingClientRect()`, `offsetWidth`/`offsetHeight`, `clientWidth`/`clientHeight`) across all artboard labels (`O(N^2)` occlusion loop at lines 304-314), multi-selection boxes, agent cursors, and hover highlights.
+- **Root Cause:** `applyView()` calls `updateOverlay()` synchronously on every wheel/pan event (plus `localStorage.setItem` on every zoom/pan tick). Inside `updateOverlay()`, DOM style writes (`placeBox`, `selBoxEl`, `ctxBar`, `hover-box`) are interleaved with forced synchronous layout reads (`stage.getBoundingClientRect()`, `el.getBoundingClientRect()`, `offsetWidth`/`offsetHeight`, `clientWidth`/`clientHeight`) across all artboard labels ($O(N^2)$ occlusion loop at lines 304-314), multi-selection boxes, agent cursors, and hover highlights.
 - **Proposed Fix:**
   - Coalesce `updateOverlay()` (and debounce `localStorage.setItem(key, ...)`) behind `requestAnimationFrame` when triggered by high-frequency pan/zoom/hover events.
   - Batch all `getBoundingClientRect()` / `offsetWidth` reads **before** any DOM style mutations (`placeBox`, `ctxBar.style`, `selSizeEl.style`) to avoid forced synchronous reflows mid-frame.

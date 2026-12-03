@@ -27,6 +27,11 @@ export type MeasuredContext = {
   items: AlignItem[];
 };
 
+export type GuidesPlan = {
+  g: NonNullable<typeof ed.guides>;
+  origin: { ox: number; oy: number };
+} | null;
+
 function readPadding(el: HTMLElement | null): PaddingBox | null {
   if (!el) return null;
   const cs = getComputedStyle(el);
@@ -37,14 +42,14 @@ function readPadding(el: HTMLElement | null): PaddingBox | null {
   return top || right || bottom || left ? { top, right, bottom, left } : null;
 }
 
-export function measureSnapContext(targetIds: string[]): MeasuredContext | null {
+export function measureSnapContext(targetIds: string[], stageRect?: DOMRect): MeasuredContext | null {
   const S = ed.S;
   if (!S || !targetIds.length) return null;
   const firstNode = S.nodes[targetIds[0]];
   if (!firstNode) return null;
 
   const z = ed.view.z || 1;
-  const sr = stage.getBoundingClientRect();
+  const sr = stageRect ?? stage.getBoundingClientRect();
   const targetSet = new Set(targetIds);
   const parentId = firstNode.parentId;
 
@@ -148,11 +153,11 @@ export function measureSnapContext(targetIds: string[]): MeasuredContext | null 
   };
 }
 
-function originOnStage(originEl: HTMLElement | null, isWorld: boolean): { ox: number; oy: number } | null {
+function originOnStage(originEl: HTMLElement | null, isWorld: boolean, stageRect?: DOMRect): { ox: number; oy: number } | null {
   const z = ed.view.z || 1;
   if (isWorld) return { ox: ed.view.x, oy: ed.view.y };
   if (!originEl || !originEl.isConnected) return null;
-  const sr = stage.getBoundingClientRect();
+  const sr = stageRect ?? stage.getBoundingClientRect();
   const rr = originEl.getBoundingClientRect();
   return {
     ox: rr.left - sr.left + originEl.clientLeft * z,
@@ -174,17 +179,12 @@ export function clearGuides() {
   renderGuidesOverlay();
 }
 
-export function renderGuidesOverlay() {
-  const wrap = $("#guides-overlay");
-  const svg = $("#guides-svg");
-  const badges = $("#guides-badges");
-  if (!wrap || !svg || !badges) return;
-
+export function measureGuidesOverlay(stageRect?: DOMRect): GuidesPlan {
   let g = ed.guides;
 
   // When Alt is held idle on a selected node, show distance measurements to parent/siblings.
   if (!g && ed.altDown && !ed.busy && !ed.editingId && ed.tool === "select" && ed.sel && !ed.multi.length) {
-    const measured = measureSnapContext([ed.sel]);
+    const measured = measureSnapContext([ed.sel], stageRect);
     if (measured && measured.items.length === 1) {
       const distances = computeDistanceGuides(measured.items[0].rect, measured.context);
       if (distances.length) {
@@ -200,21 +200,26 @@ export function renderGuidesOverlay() {
     }
   }
 
-  if (!g || (!g.lines.length && !g.gaps.length && !g.distances.length && !g.hud)) {
-    svg.replaceChildren();
-    badges.replaceChildren();
-    wrap.style.display = "none";
+  if (!g || (!g.lines.length && !g.gaps.length && !g.distances.length && !g.hud)) return null;
+  const origin = originOnStage(g.originEl, g.isWorld, stageRect);
+  if (!origin) return null;
+  return { g, origin };
+}
+
+export function applyGuidesOverlay(plan: GuidesPlan) {
+  const wrap = $("#guides-overlay");
+  const svg = $("#guides-svg");
+  const badges = $("#guides-badges");
+  if (!wrap || !svg || !badges) return;
+
+  if (!plan) {
+    if (svg.childElementCount) svg.replaceChildren();
+    if (badges.childElementCount) badges.replaceChildren();
+    if (wrap.style.display !== "none") wrap.style.display = "none";
     return;
   }
 
-  const origin = originOnStage(g.originEl, g.isWorld);
-  if (!origin) {
-    svg.replaceChildren();
-    badges.replaceChildren();
-    wrap.style.display = "none";
-    return;
-  }
-
+  const { g, origin } = plan;
   const z = ed.view.z || 1;
   const toStageX = (dx: number) => origin.ox + dx * z;
   const toStageY = (dy: number) => origin.oy + dy * z;
@@ -272,7 +277,7 @@ export function renderGuidesOverlay() {
         const uniq = [...new Set(line.ticks.map((t) => Math.round(toStageX(t))))];
         for (const tx of uniq) drawTick(tx, sy, color);
       }
-      if (isCenterPage && !g!.lines.some((l) => l.axis === "x" && l.kind === "page-center")) {
+      if (isCenterPage && !g.lines.some((l) => l.axis === "x" && l.kind === "page-center")) {
         const pill = document.createElement("span");
         pill.className = "guide-pill center";
         pill.textContent = "Page center";
@@ -346,6 +351,10 @@ export function renderGuidesOverlay() {
   svg.replaceChildren(...svgNodes);
   badges.replaceChildren(...badgeNodes);
   wrap.style.display = "block";
+}
+
+export function renderGuidesOverlay() {
+  applyGuidesOverlay(measureGuidesOverlay());
 }
 
 export function alignScopeEffective(): "parent" | "selection" {

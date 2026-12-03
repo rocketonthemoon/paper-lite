@@ -3,7 +3,7 @@
 import { ed } from "./state.ts";
 import { answerMeasure } from "./measure.ts";
 import { $, closestTo, GENERIC_FONTS, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, toast, viewKey, world } from "./core.ts";
-import { applyView, baseStylesOf, kebabCss, layerRows, render, renderLayers, resolveVars, rootOf, rulesUsing, setViewportOverride, updateOverlay } from "./render.ts";
+import { applyView, baseStylesOf, flushViewSave, kebabCss, layerRows, render, renderLayers, resolveVars, rootOf, rulesUsing, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel } from "./inspector.ts";
 import { createNode, select, shareSelection, toggleSelected } from "./selection.ts";
 import { fitTo, worldBounds } from "./view.ts";
@@ -73,6 +73,7 @@ export function connect() {
     if (!dashEl.hidden) $("#dash-back-label").textContent = "Back to canvas";
     if (source === "mcp") toast("Updated by agent (MCP)");
     if (viewKey() === prevKey) return render();
+    flushViewSave();
     if (prevProject && prevProject !== ed.S.id) expanded.clear();
     ed.sel = null; ed.hoverId = null; ed.pendingSel = ed.pendingSel && ed.S.nodes[ed.pendingSel] ? ed.pendingSel : null;
     const saved = localStorage.getItem(viewKey() ?? "");

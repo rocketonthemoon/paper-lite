@@ -2,7 +2,7 @@
 // select several, double-click to edit text, hover, comment placement, and the artboard labels.
 import { ed } from "./state.ts";
 import { $, closestTo, tgt, commentThreadEl, elOf, isArtboard, isTextNode, selectedIds, stage } from "./core.ts";
-import { placeBox, rectOnStage, render, updateOverlay } from "./render.ts";
+import { placeBox, rectOnStage, render, scheduleHoverBox } from "./render.ts";
 import { finishEdit, pathTo, pickTarget, previewSelection, select, selectMany, setTool, startEdit, toggleSelected } from "./selection.ts";
 import { startPan } from "./view.ts";
 import { startCreate } from "./draw.ts";
@@ -17,7 +17,7 @@ function pickHover(deepest: string) { const p = pathTo(deepest); const i = p.ind
 
 // Drag a rectangle to select the layers it touches. From empty canvas it selects artboards; from an artboard's own
 // background (an artboard that isn't selected; a selected one is dragged instead) it selects that artboard's layers.
-// With Shift the covered layers are added to the selection. A press without a drag is a click on `clickTarget`.
+// With Shift the covered layers are added to the selection. A press without a drag is a click on `clickTarget``.
 function startMarquee(e: PointerEvent, scopeId: string | null, clickTarget: string | null) {
   const s = stage.getBoundingClientRect();
   const a = { x: e.clientX - s.left, y: e.clientY - s.top };
@@ -32,10 +32,11 @@ function startMarquee(e: PointerEvent, scopeId: string | null, clickTarget: stri
     if (!rect || !S) return [];
     const r = rect;
     const ids = (scopeId ? S.nodes[scopeId]?.children : S.nodes[S.rootId].children) || [];
+    const sr = stage.getBoundingClientRect();
     return ids.filter((id) => {
       const el = elOf(id);
       if (!el) return false;
-      const b = rectOnStage(el);
+      const b = rectOnStage(el, sr);
       return b.x < r.x + r.w && b.x + b.w > r.x && b.y < r.y + r.h && b.y + b.h > r.y;
     });
   };
@@ -123,9 +124,9 @@ export function setup() {
     if (ed.tool === "comment" && !ed.busy) {
       const hit = closestTo(e, "#world [data-node-id]");
       const id = hit?.dataset.nodeId ? pickTarget(hit.dataset.nodeId) : null;
-      if (id !== ed.hoverId) { ed.hoverId = id; updateOverlay(); }
-      if (id && ed.S?.nodes[id]) {
-        const sr = stage.getBoundingClientRect();
+      const sr = id && ed.S?.nodes[id] ? stage.getBoundingClientRect() : null;
+      if (id !== ed.hoverId) { ed.hoverId = id; scheduleHoverBox(); }
+      if (sr && id && ed.S?.nodes[id]) {
         placingEl.style.display = "flex";
         placingEl.style.left = `${Math.round(e.clientX - sr.left + 10)}px`;
         placingEl.style.top = `${Math.round(e.clientY - sr.top + 10)}px`;
@@ -137,7 +138,7 @@ export function setup() {
     if (ed.busy || ed.tool !== "select") return;
     const hit = closestTo(e, "#world [data-node-id]");
     const id = hit?.dataset.nodeId ? pickHover(hit.dataset.nodeId) : null;
-    if (id !== ed.hoverId) { ed.hoverId = id; updateOverlay(); }
+    if (id !== ed.hoverId) { ed.hoverId = id; scheduleHoverBox(); }
   });
-  stage.addEventListener("pointerleave", () => { ed.hoverId = null; const p = $("#comment-placing"); if (p) p.style.display = "none"; updateOverlay(); });
+  stage.addEventListener("pointerleave", () => { ed.hoverId = null; const p = $("#comment-placing"); if (p) p.style.display = "none"; scheduleHoverBox(); });
 }

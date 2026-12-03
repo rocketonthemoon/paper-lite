@@ -6,6 +6,14 @@ import { commentPageId, commentPinMap, iconFor, pageCommentsList, rectOnStage, r
 import { select } from "./selection.ts";
 import { fitTo, worldBounds, zoomCmd } from "./view.ts";
 
+export type CommentPinItem = { id: string, status: string, sel: boolean, x: number, y: number, title: string, pin: string };
+export type CommentPinsSnapshot = {
+  pins: CommentPinItem[],
+  threadPos: { left: string, top: string } | null,
+};
+
+let activePinSnapshot: CommentPinItem[] | null = null;
+
 const followBtn = $("#follow-agent-btn");
 export function setFollowAgent(on: boolean, notify: boolean = false) {
   ed.followAgent = Boolean(on);
@@ -21,38 +29,67 @@ export function updateCommentsBadge() {
   if (b) { b.textContent = String(openCount); b.hidden = openCount === 0; }
 }
 
+function measureThreadPos(stageRect?: DOMRect, stageW?: number, stageH?: number): { left: string, top: string } | null {
+  if (!ed.activeThreadId && !ed.draftCommentNodeId) return null;
+  const nid = ed.draftCommentNodeId || ed.comments.find((c) => c.id === ed.activeThreadId)?.nodeId;
+  const el = nid && elOf(nid);
+  if (!el) return { left: "24px", top: "24px" };
+  const r = rectOnStage(el, stageRect);
+  const w = stageW ?? stage.clientWidth;
+  const h = stageH ?? stage.clientHeight;
+  const left = Math.max(16, Math.min(w - 376, r.x + 18));
+  const top = Math.max(16, Math.min(h - 360, r.y + 18));
+  return { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
+}
+
+export function measureCommentPins(stageRect: DOMRect, stageW: number, stageH: number): CommentPinsSnapshot {
+  return {
+    pins: commentPins(stageRect),
+    threadPos: measureThreadPos(stageRect, stageW, stageH),
+  };
+}
+
 // The pins and the thread popover are ui/src/components/comments/*.svelte. This script decides which thread is open
 // and where things sit on the stage (it owns the canvas DOM and view), and tells them when to re-read that.
-export function commentPins() {
+export function commentPins(stageRect?: DOMRect): CommentPinItem[] {
+  if (activePinSnapshot) return activePinSnapshot;
   const S = ed.S;
   if (!S) return [];
   const pinMap = commentPinMap();
-  return pageCommentsList().filter((c) => S.nodes[c.nodeId] && (ed.showResolvedPins || c.status !== "resolved")).flatMap((c) => {
+  const visible = pageCommentsList().filter((c) => S.nodes[c.nodeId] && (ed.showResolvedPins || c.status !== "resolved"));
+  if (!visible.length) return [];
+  const sr = stageRect ?? stage.getBoundingClientRect();
+  return visible.flatMap((c) => {
     const el = elOf(c.nodeId);
     if (!el) return [];
-    const r = rectOnStage(el);
+    const r = rectOnStage(el, sr);
     return [{ id: c.id, status: c.status, sel: ed.activeThreadId === c.id, x: Math.round(r.x), y: Math.round(r.y), title: S.nodes[c.nodeId].name, pin: String(pinMap.get(c.id) || "") }];
   });
 }
-export function renderCommentPins() {
+export function renderCommentPins(measured?: CommentPinsSnapshot) {
   if (!ed.S) return;
+  if (measured) {
+    activePinSnapshot = measured.pins;
+    try {
+      window.weft.events.dispatchEvent(new Event("comment-pins"));
+    } finally {
+      activePinSnapshot = null;
+    }
+    if (measured.threadPos) {
+      commentThreadEl.style.left = measured.threadPos.left;
+      commentThreadEl.style.top = measured.threadPos.top;
+    }
+    return;
+  }
   window.weft.events.dispatchEvent(new Event("comment-pins"));
   if (ed.activeThreadId || ed.draftCommentNodeId) positionCommentThread();
 }
 
 function positionCommentThread() {
-  const nid = ed.draftCommentNodeId || ed.comments.find((c) => c.id === ed.activeThreadId)?.nodeId;
-  const el = nid && elOf(nid);
-  if (!el) {
-    commentThreadEl.style.left = "24px";
-    commentThreadEl.style.top = "24px";
-    return;
-  }
-  const r = rectOnStage(el);
-  const left = Math.max(16, Math.min(stage.clientWidth - 376, r.x + 18));
-  const top = Math.max(16, Math.min(stage.clientHeight - 360, r.y + 18));
-  commentThreadEl.style.left = `${Math.round(left)}px`;
-  commentThreadEl.style.top = `${Math.round(top)}px`;
+  const pos = measureThreadPos();
+  if (!pos) return;
+  commentThreadEl.style.left = pos.left;
+  commentThreadEl.style.top = pos.top;
 }
 
 export function closeCommentThread() {

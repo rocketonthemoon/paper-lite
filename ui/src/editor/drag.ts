@@ -4,7 +4,7 @@
 import interact from "interactjs";
 import { ed } from "./state.ts";
 import { GRID, elOf, num, patchStyles, snapInput, topmostSelected } from "./core.ts";
-import { layoutSize, markStale, render, updateOverlay } from "./render.ts";
+import { layoutSize, markStale, render, scheduleOverlay, updateOverlay } from "./render.ts";
 import { batchEdit, select } from "./selection.ts";
 import {
   computeDistanceGuides,
@@ -157,7 +157,7 @@ function dragMove(e: InteractEvent) {
         centered: res.centeredX || res.centeredY,
       } : null,
     } : null;
-    updateOverlay();
+    scheduleOverlay();
     return;
   }
   if (!("dx" in op)) return;
@@ -198,7 +198,7 @@ function dragMove(e: InteractEvent) {
       centered: res.centeredX || res.centeredY,
     } : null,
   } : null;
-  updateOverlay();
+  scheduleOverlay();
 }
 
 function dragEnd() {
@@ -302,7 +302,7 @@ function applyResize(d: DeltaRect, edges: ResizeEdges, mods = readModifiers()) {
     } : null,
   } : null;
 
-  updateOverlay();
+  scheduleOverlay();
 }
 function resizeMove(e: InteractEvent) {
   applyResize(e.deltaRect, e.edges, readModifiers(e));
