@@ -2,7 +2,7 @@
 // handles the browser tests and the devtools console use.
 import { ed } from "./state.ts";
 import { api, app, stage, toast } from "./core.ts";
-import { applyView, render, updateOverlay } from "./render.ts";
+import { applyView, flushViewSave, render, updateOverlay } from "./render.ts";
 import { select, setTool } from "./selection.ts";
 import interact from "interactjs";
 import { setupInteract } from "./drag.ts";
@@ -19,6 +19,7 @@ export function setup() {
   // Opened at /#dashboard: show it once everything above (including window.weft) is set up.
   if (location.hash === "#dashboard") openDashboard(true);
   document.fonts?.ready.then(updateOverlay);
+  window.addEventListener("pagehide", flushViewSave);
   setupInteract();
 
   // Read-only handles on the editor state for the browser tests and the devtools console (the editor's module-level

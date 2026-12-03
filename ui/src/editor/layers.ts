@@ -2,7 +2,7 @@
 // dropping a layer onto or between others.
 import { ed } from "./state.ts";
 import { SVG_TAGS, VOID_TAGS, expanded, isTextNode, patch, saveExpanded, toast, nodeOf } from "./core.ts";
-import { renderLayers, updateOverlay } from "./render.ts";
+import { renderLayers, scheduleHoverBox } from "./render.ts";
 import { select } from "./selection.ts";
 
 // Clicks, hover, rename and drag & drop on rows are handled in LayersPanel.svelte, which calls back into the
@@ -13,7 +13,7 @@ export function toggleExpanded(id: string) {
   renderLayers();
 }
 export function hoverLayer(id: string | null) {
-  if (id !== ed.hoverId) { ed.hoverId = id; updateOverlay(); }
+  if (id !== ed.hoverId) { ed.hoverId = id; scheduleHoverBox(); }
 }
 // Start renaming a layer in the tree (also used by double-clicking an artboard's label on the canvas).
 export function renameRow(id: string) {

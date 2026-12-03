@@ -1404,4 +1404,97 @@ test("browser: UI polish regressions (ellipsis, dark stage contrast, #sel-size c
   assert.equal(narrow.kbdDisplay, "none", "layer-filter-kbd hidden at 768px");
   assert.equal(narrow.liveNoOverlap, true, "live status does not overlap agent pill");
   assert.equal(narrow.liveNotTruncated, true, "live status does not truncate at 768px");
+
+  // 7. Overlay batching: hover isolates from full overlay, wheel burst coalesces behind rAF, debounces view persistence, and avoids reads after writes during pan
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await sleep(100);
+  await cdp.evalJs(`select(${JSON.stringify(cardId)})`);
+  await sleep(100);
+  const perfCheck = await cdp.evalJs(`(() => {
+    const origDispatch = weft.events.dispatchEvent.bind(weft.events);
+    const origGetRect = Element.prototype.getBoundingClientRect;
+    const origSetItem = Storage.prototype.setItem;
+    let overlayCount = 0;
+    let commentPinCount = 0;
+    let stageRectReads = 0;
+    let readsAfterOverlayWrite = 0;
+    let viewSaves = 0;
+    let phaseAfterOverlay = false;
+    const st = document.getElementById("stage");
+    weft.events.dispatchEvent = (ev) => {
+      if (ev.type === "overlay") { overlayCount++; phaseAfterOverlay = true; }
+      if (ev.type === "comment-pins") commentPinCount++;
+      return origDispatch(ev);
+    };
+    Element.prototype.getBoundingClientRect = function (...args) {
+      if (this === st) stageRectReads++;
+      if (phaseAfterOverlay) readsAfterOverlayWrite++;
+      return origGetRect.apply(this, args);
+    };
+    Storage.prototype.setItem = function (k, v) {
+      if (String(k).startsWith("weft:view:")) viewSaves++;
+      return origSetItem.call(this, k, v);
+    };
+    try {
+      const botRow = document.querySelector('#layers .row[data-id="' + ${JSON.stringify(botAb.id)} + '"]');
+      botRow.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+      const hoverOnDisplay = getComputedStyle(document.getElementById("hover-box")).display;
+      document.getElementById("layers").dispatchEvent(new PointerEvent("pointerleave"));
+      const hoverOverlayCount = overlayCount;
+      const hoverCommentCount = commentPinCount;
+
+      // Reset counters for wheel burst test
+      overlayCount = 0;
+      commentPinCount = 0;
+      stageRectReads = 0;
+      readsAfterOverlayWrite = 0;
+      viewSaves = 0;
+      for (let i = 0; i < 6; i++) {
+        phaseAfterOverlay = false;
+        st.dispatchEvent(new WheelEvent("wheel", { deltaY: 16, cancelable: true }));
+      }
+      phaseAfterOverlay = false;
+      window.__overlayPerfCheck = {
+        hoverOnDisplay,
+        hoverOverlayCount,
+        hoverCommentCount,
+        syncOverlayCount: overlayCount,
+        syncStageRectReads: stageRectReads,
+        readsAfterOverlayWrite,
+        syncViewSaves: viewSaves,
+        getStats: () => ({ overlayCount, stageRectReads, viewSaves }),
+        restore: () => {
+          weft.events.dispatchEvent = origDispatch;
+          Element.prototype.getBoundingClientRect = origGetRect;
+          Storage.prototype.setItem = origSetItem;
+        },
+      };
+      return {
+        hoverOnDisplay,
+        hoverOverlayCount,
+        hoverCommentCount,
+        syncOverlayCount: overlayCount,
+        syncStageRectReads: stageRectReads,
+        readsAfterOverlayWrite,
+        syncViewSaves: viewSaves,
+      };
+    } catch (err) {
+      weft.events.dispatchEvent = origDispatch;
+      Element.prototype.getBoundingClientRect = origGetRect;
+      Storage.prototype.setItem = origSetItem;
+      throw err;
+    }
+  })()`);
+  assert.equal(perfCheck.hoverOnDisplay, "block", "hover shows #hover-box");
+  assert.equal(perfCheck.hoverOverlayCount, 0, "hover does not trigger full overlay rebuild");
+  assert.equal(perfCheck.hoverCommentCount, 0, "hover does not trigger comment pin rebuild");
+  assert.equal(perfCheck.syncOverlayCount, 1, "6 wheel ticks coalesce to 1 leading overlay update in the same frame");
+  assert.equal(perfCheck.syncStageRectReads, 7, "6 wheel ticks read stage rect once per wheel + once in leading updateOverlay");
+  assert.equal(perfCheck.readsAfterOverlayWrite, 0, "steady-state pan performs zero DOM rect reads after overlay writes");
+  assert.equal(perfCheck.syncViewSaves, 0, "wheel burst does not write localStorage synchronously");
+
+  await sleep(220);
+  const settledPerf = await cdp.evalJs(`(() => { const r = window.__overlayPerfCheck.getStats(); window.__overlayPerfCheck.restore(); return r; })()`);
+  assert.equal(settledPerf.overlayCount, 2, "wheel burst flushes exactly 1 trailing rAF overlay update (leading + trailing = 2 total)");
+  assert.equal(settledPerf.viewSaves, 1, "debounced localStorage view save flushes once after burst settles");
 });
