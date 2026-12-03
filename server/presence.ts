@@ -24,7 +24,7 @@ export type PresenceDeps = {
   projectList: () => unknown,
   getProjectSessions: () => { source: string, live?: boolean }[],
   saveSessions: () => unknown,
-  sendActivity: () => unknown,
+  sendActivity: (opts?: { immediate?: boolean }) => unknown,
   sendEvent: (event: string, data: unknown) => void,
 };
 let deps: PresenceDeps;
@@ -222,7 +222,7 @@ export function finishWorking(nodeIds: string[] | null | undefined) {
     for (const s of deps.getProjectSessions()) {
       if (s.source === "mcp" && s.live) { s.live = false; updated = true; }
     }
-    if (updated) { deps.saveSessions(); deps.sendActivity(); }
+    if (updated) { deps.saveSessions(); deps.sendActivity({ immediate: true }); }
   }
   emitPresence(wasNonEmpty && nowEmpty);
 }

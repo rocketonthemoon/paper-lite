@@ -26,7 +26,9 @@ export type HistoryDeps = {
   repoOf: (id: string) => CheckpointRepo,
   historyLogFile: (id: string) => string,
   legacyCheckpointFile: (id: string) => string,
+  persistThrottleMs?: number,
   sessionsOf: (id: string) => Promise<ActivitySession[]>,
+  sortedSessionsOf?: (id: string) => Promise<ActivitySession[]>,
   storedSessions: (id: string) => Promise<ActivitySession[]>,
   cacheSessions: (id: string, list: ActivitySession[]) => void,
   deleteCachedSessions: (id: string) => void,
@@ -49,7 +51,14 @@ const CLOSED_HISTORY_LIMIT = 8;
 const SESSION_GAP_MS = 120_000;
 
 let deps: HistoryDeps;
+let activityTimer: NodeJS.Timeout | null = null;
+let activityInFlight: Promise<void> | null = null;
+let activityPendingAfterInFlight = false;
 export function setupHistory(d: HistoryDeps) {
+  clearTimeout(activityTimer ?? undefined);
+  activityTimer = null;
+  activityInFlight = null;
+  activityPendingAfterInFlight = false;
   deps = d;
 }
 
@@ -163,7 +172,7 @@ export async function searchHistory({ nodeId, after, before, source, limit }: { 
   let text = "";
   try { text = await fs.readFile(deps.historyLogFile(deps.getState().id), "utf8"); } catch {}
   const live = new Set(historyTimeline.map((e) => e.id));
-  const out = [];
+  const out: Record<string, unknown>[] = [];
   const lines = text.split("\n");
   for (let i = lines.length - 1; i >= 0 && out.length < max; i--) {
     if (!lines[i]) continue;
@@ -408,35 +417,64 @@ export async function allActivitySessions() {
   const state = deps.getState();
   const nameById = new Map(projects.map((p) => [p.id, p.name]));
   const colorById = new Map(projects.map((p) => [p.id, p.accentColor || deps.projectColors[0]]));
-  const now = Date.now();
-  const all = [];
-  for (const p of projects) {
-    const list = await deps.sessionsOf(p.id);
+  const fetchList = deps.sortedSessionsOf || deps.sessionsOf;
+  const perProject = await Promise.all(projects.map((p) => fetchList(p.id)));
+  const combined: ActivitySession[] = [];
+  for (const list of perProject) {
     for (const s of list) {
-      if (!s || !s.id) continue;
-      const isLive = Boolean(
-        s.source === "mcp" &&
-        s.live &&
-        !s.reverted &&
-        s.projectId === state?.id &&
-        (deps.getPresenceSize() > 0 || now - Date.parse(s.updatedAt) < SESSION_GAP_MS),
-      );
-      all.push({
-        ...s,
-        projectName: nameById.get(s.projectId) || s.projectName || "Project",
-        accentColor: colorById.get(s.projectId) || deps.projectColors[0],
-        live: isLive,
-      });
+      if (s && s.id) combined.push(s);
     }
   }
-  all.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
-  return all.slice(0, 50);
+  if (perProject.length > 1 || !deps.sortedSessionsOf) {
+    combined.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  }
+  const now = Date.now();
+  return combined.slice(0, 50).map((s) => {
+    const isLive = Boolean(
+      s.source === "mcp" &&
+      s.live &&
+      !s.reverted &&
+      s.projectId === state?.id &&
+      (deps.getPresenceSize() > 0 || now - Date.parse(s.updatedAt) < SESSION_GAP_MS),
+    );
+    return {
+      ...s,
+      projectName: nameById.get(s.projectId) || s.projectName || "Project",
+      accentColor: colorById.get(s.projectId) || deps.projectColors[0],
+      live: isLive,
+    };
+  });
 }
 
-export function sendActivity() {
-  allActivitySessions()
+function flushActivity() {
+  clearTimeout(activityTimer ?? undefined);
+  activityTimer = null;
+  if (activityInFlight) {
+    activityPendingAfterInFlight = true;
+    return;
+  }
+  activityInFlight = allActivitySessions()
     .then((sessions) => deps.sendEvent("activity", { sessions }))
-    .catch(() => {});
+    .catch(() => {})
+    .finally(() => {
+      activityInFlight = null;
+      if (activityPendingAfterInFlight) {
+        activityPendingAfterInFlight = false;
+        flushActivity();
+      }
+    });
+}
+
+export function sendActivity({ immediate = false }: { immediate?: boolean } = {}) {
+  const throttleMs = deps.persistThrottleMs ?? 300;
+  if (immediate || throttleMs <= 0) {
+    flushActivity();
+    return;
+  }
+  if (!activityTimer) {
+    activityTimer = setTimeout(flushActivity, throttleMs);
+    activityTimer.unref?.();
+  }
 }
 
 // Every edit goes through here: snapshot for undo, apply, bump version, save, push to browsers.
@@ -653,7 +691,7 @@ function agentRedo(mine: Mine) {
     return { redone: true, mode: "history", step: stepInfo(next, mine) };
   }
   // The latest selective undo of this agent that wasn't redone yet, unless the agent has edited since.
-  let undoEntry = null;
+  let undoEntry: HistoryEntry | null = null;
   for (let i = historyCursor; i >= 0; i--) {
     const e = historyTimeline[i];
     if (!mine(e)) continue;
@@ -839,7 +877,7 @@ export function setSessionTitle(text: unknown) {
   if (last && !last.reverted && (last.live || now - Date.parse(last.updatedAt) < SESSION_GAP_MS * 2)) {
     last.title = title;
     deps.saveSessions();
-    sendActivity();
+    sendActivity({ immediate: true });
     return { title, sessionId: last.id };
   }
   pendingSessionTitles.set(agentId, title);
@@ -873,8 +911,8 @@ function editsByOthersSince(session: { startedAt: string, source: string, agentI
 }
 
 export async function revertActivitySession(sid: string, body: { mode?: string, force?: boolean }, source: string) {
-  let targetProject = null;
-  let targetSession = null;
+  let targetProject: string | null = null;
+  let targetSession: ActivitySession | null = null;
   for (const p of deps.getWorkspaceProjects()) {
     const list = await deps.sessionsOf(p.id);
     const found = list.find((s) => s.id === sid);
@@ -888,7 +926,7 @@ export async function revertActivitySession(sid: string, body: { mode?: string, 
     activeSession.reverted = true;
     activeSession.live = false;
     deps.saveSessions();
-    sendActivity();
+    sendActivity({ immediate: true });
   };
 
   // Default: take back only this session's own changes and keep everything anyone else did since.

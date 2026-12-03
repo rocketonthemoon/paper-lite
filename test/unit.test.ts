@@ -1639,3 +1639,175 @@ test("export/render cache: bounds LRU, hits on same version/fontsRev, and invali
   }
   assert.ok(exportCache.size() <= 32, `expected cache <= 32, got ${exportCache.size()}`);
 });
+
+test("projects & activity: persist() and sendActivity() coalesce bursts and sortedSessionsOf() caches until saveSessions", async () => {
+  const {
+    setupProjects,
+    persist,
+    flushWrites,
+    projectList,
+    saveSessions,
+    sortedSessionsOf,
+    createProject,
+  } = await import("../server/projects.ts");
+  const {
+    setupHistory,
+    sendActivity,
+    allActivitySessions,
+  } = await import("../server/history.ts");
+  const { emptyRootCss } = await import("../server/model.ts");
+
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "weft-coalesce-"));
+  try {
+    await fs.mkdir(path.join(tmp, "projects"), { recursive: true });
+    let activeSessions: any[] = [];
+    let state: any = {
+      version: 1,
+      id: "init0001",
+      name: "Init",
+      pages: ["p1"],
+      rootId: "p1",
+      nodes: { p1: { id: "p1", name: "Page 1", tag: "div", parentId: null, children: [], text: "", styles: {}, attrs: {} } },
+      rootCss: emptyRootCss(),
+      icons: {},
+      components: {},
+      comments: [],
+    };
+    const events: { event: string, data: any }[] = [];
+
+    setupProjects({
+      dataDir: tmp,
+      persistThrottleMs: 60,
+      projectColors: ["#9ad6a4"],
+      getState: () => state,
+      setState: (doc) => { state = doc; },
+      getProjectSessions: () => activeSessions,
+      getPresenceSize: () => 0,
+      stashHistoryOnClose: () => {},
+      prepareProjectHistory: () => async () => {},
+      dropClosedHistory: () => {},
+      makeCheckpointEntry: (name, opts) => ({ id: "cp1", name, auto: Boolean(opts?.auto), kind: opts?.kind || "init", at: new Date().toISOString(), historyId: null, layerCount: 0, commit: null }),
+      commitCheckpoint: async () => "oid1",
+      onProjectOpened: () => {},
+      broadcast: () => {},
+      broadcastPatch: () => {},
+      sendEvent: (event, data) => { events.push({ event, data }); },
+      sendHistory: () => {},
+      sendActivity: () => {},
+    });
+
+    const created = await createProject("Burst Project", { open: true, source: "api" });
+    events.length = 0;
+
+    // Spy on Object.keys(state.nodes) indirectly by mutating nodes in a rapid burst
+    for (let i = 0; i < 15; i++) {
+      const id = `n${i}`;
+      state.nodes[id] = { id, name: `Box ${i}`, tag: "div", parentId: state.rootId, children: [], text: "", styles: {}, attrs: {} };
+      state.nodes[state.rootId].children.push(id);
+      persist();
+    }
+
+    // No "projects" SSE event should have fired synchronously during the burst
+    assert.equal(events.filter((e) => e.event === "projects").length, 0, "persist() must coalesce projects SSE during burst");
+
+    // projectList() called mid-throttle still computes fresh layer count synchronously
+    const midList = projectList();
+    assert.equal(midList.find((p) => p.id === created.id)?.layers, 15);
+
+    // Wait past throttle window -> exactly 1 "projects" SSE broadcast emitted
+    await new Promise((r) => setTimeout(r, 120));
+    await flushWrites();
+    assert.equal(events.filter((e) => e.event === "projects").length, 1, "burst emits only one coalesced projects SSE");
+    const savedDoc = JSON.parse(await fs.readFile(path.join(tmp, "projects", `${created.id}.json`), "utf8"));
+    assert.equal(Object.keys(savedDoc.nodes).length, 16);
+
+    // sortedSessionsOf() caches sorted descending order until saveSessions() invalidates it
+    activeSessions = [
+      { id: "s1", projectId: created.id, projectName: "Burst Project", source: "you", agentName: "You", title: null, artboard: "Page 1", startedAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:01:00.000Z", editCount: 1, toolCounts: {}, checkpointId: null, live: false, reverted: false },
+      { id: "s2", projectId: created.id, projectName: "Burst Project", source: "mcp", agentName: "Agent", title: null, artboard: "Page 1", startedAt: "2026-01-01T00:02:00.000Z", updatedAt: "2026-01-01T00:03:00.000Z", editCount: 2, toolCounts: {}, checkpointId: null, live: false, reverted: false },
+      { id: "s3", projectId: created.id, projectName: "Burst Project", source: "you", agentName: "You", title: null, artboard: "Page 1", startedAt: "2026-01-01T00:01:30.000Z", updatedAt: "2026-01-01T00:02:00.000Z", editCount: 1, toolCounts: {}, checkpointId: null, live: false, reverted: false },
+    ];
+    saveSessions(created.id, activeSessions);
+    const sorted1 = await sortedSessionsOf(created.id);
+    const sorted2 = await sortedSessionsOf(created.id);
+    assert.deepEqual(sorted1.map((x) => x.id), ["s2", "s3", "s1"]);
+    assert.equal(sorted1, sorted2, "repeated sortedSessionsOf() returns cached array");
+
+    activeSessions.push({
+      id: "s4", projectId: created.id, projectName: "Burst Project", source: "you", agentName: "You", title: null, artboard: "Page 1", startedAt: "2026-01-01T00:04:00.000Z", updatedAt: "2026-01-01T00:05:00.000Z", editCount: 1, toolCounts: {}, checkpointId: null, live: false, reverted: false,
+    });
+    saveSessions(created.id, activeSessions);
+    const sorted3 = await sortedSessionsOf(created.id);
+    assert.notEqual(sorted3, sorted1, "saveSessions() invalidates sortedSessionsOf cache");
+    assert.deepEqual(sorted3.map((x) => x.id), ["s4", "s2", "s3", "s1"]);
+    await flushWrites();
+
+    // sendActivity() coalescing + single-flight serialization
+    let sortedFetches = 0;
+    let inFlight = 0;
+    let maxConcurrent = 0;
+    events.length = 0;
+    setupHistory({
+      getState: () => state,
+      getWorkspaceProjects: () => [{ id: created.id, name: "Burst Project", accentColor: "#9ad6a4", createdAt: "", updatedAt: "" }],
+      projectColors: ["#9ad6a4"],
+      isPage: (id) => id === "p1",
+      safePageOf: () => "p1",
+      getMcpStore: () => undefined,
+      getPresenceSize: () => 0,
+      agentCursors: new Map(),
+      emitPresence: () => {},
+      touch: () => {},
+      repoOf: () => ({} as any),
+      historyLogFile: () => path.join(tmp, "h.jsonl"),
+      legacyCheckpointFile: () => path.join(tmp, "c.json"),
+      persistThrottleMs: 60,
+      sessionsOf: async () => activeSessions,
+      storedSessions: async () => activeSessions,
+      sortedSessionsOf: async (id) => {
+        sortedFetches += 1;
+        inFlight += 1;
+        maxConcurrent = Math.max(maxConcurrent, inFlight);
+        await new Promise((r) => setTimeout(r, 20));
+        inFlight -= 1;
+        return sortedSessionsOf(id);
+      },
+      cacheSessions: () => {},
+      deleteCachedSessions: () => {},
+      saveSessions: () => {},
+      scheduleLogAppend: () => {},
+      queueDisk: async () => {},
+      writeAtomic: async () => {},
+      flushWrites: async () => {},
+      readJsonSafe: async (_f, fb) => fb,
+      layerCountOf: () => 15,
+      persist: () => {},
+      broadcastPatch: () => {},
+      sendEvent: (event, data) => { events.push({ event, data }); },
+      openProject: async () => state,
+    });
+
+    for (let i = 0; i < 12; i++) sendActivity();
+    assert.equal(sortedFetches, 0, "sendActivity() does not scan during burst");
+    assert.equal(events.filter((e) => e.event === "activity").length, 0);
+
+    await new Promise((r) => setTimeout(r, 130));
+    assert.equal(sortedFetches, 1, "12 rapid sendActivity() calls scan once");
+    assert.equal(events.filter((e) => e.event === "activity").length, 1, "12 rapid sendActivity() calls emit one SSE event");
+
+    // Overlapping immediate flushes serialize cleanly (single-flight + trailing rerun)
+    events.length = 0;
+    sortedFetches = 0;
+    sendActivity({ immediate: true });
+    sendActivity({ immediate: true });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(maxConcurrent, 1, "overlapping sendActivity flushes never run concurrently");
+    assert.equal(sortedFetches, 2, "trailing rerun executes after in-flight completes");
+    assert.equal(events.filter((e) => e.event === "activity").length, 2);
+
+    const listed = await allActivitySessions();
+    assert.deepEqual(listed.map((x) => x.id), ["s4", "s2", "s3", "s1"]);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});

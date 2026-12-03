@@ -78,7 +78,7 @@ Prioritized performance opportunities identified during the codebase and MCP aud
 - **Root Cause:** `renderPageHtml`, `toHtml`, and `toJsx` walk the target subtree, run `subtreeKeys` + `exportStyles` + CSS layer assembly on every request, even across repeated `/render/:id` or `get_jsx` calls at the same `state.version`.
 - **Proposed Fix:** Maintain a bounded LRU cache (e.g. 16-32 entries) keyed on `${doc.id}:${doc.version}:${fontsRev}:${format}:${nodeId}:${width ?? ""}`.
 
-### 8. Throttle / Coalesce Workspace SSE Broadcasts and Activity Scans During Rapid Edits
+### 8. [Completed] Throttle / Coalesce Workspace SSE Broadcasts and Activity Scans During Rapid Edits
 - **Where:** `server/projects.ts:228-257` (`persist`, `projectList`), `server/history.ts:479-513` (`allActivitySessions`, `sendActivity`)
 - **Root Cause:** Every `commit()` synchronously runs `projectSummary(state)` (scanning all nodes), updates workspace metadata, and broadcasts the full `projects` SSE payload (`projectList()`) plus an async `allActivitySessions()` scan across all workspace projects (`sessionsOf(p.id)` + sort) to every connected SSE client.
 - **Proposed Fix:** Cache `layerCount` / `artboardCount` incrementally or only emit `projects` + `activity` SSE events at most once per `PERSIST_THROTTLE_MS` (trailing-edge coalesce alongside `scheduleWrite`), and cache sorted `sessions` per project until `saveSessions` updates them.

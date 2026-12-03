@@ -28,7 +28,7 @@ export type ProjectDeps = {
   broadcastPatch: (source: string, ids: Iterable<string>, baseVersion?: number) => void,
   sendEvent: (event: string, data: unknown) => void,
   sendHistory: () => void,
-  sendActivity: () => void,
+  sendActivity: (opts?: { immediate?: boolean }) => void,
 };
 
 let deps: ProjectDeps;
@@ -36,25 +36,53 @@ let PROJECTS_DIR = "";
 let WORKSPACE_FILE = "";
 let LEGACY_FILE = "";
 
+let workspace: Workspace = { activeProjectId: null, projects: [] };
+let diskQueue: Promise<void> = Promise.resolve();
+const sessionsCache: Map<string, ActivitySession[]> = new Map();
+const sortedSessionsCache: Map<string, ActivitySession[]> = new Map();
+const sessionsGen: Map<string, number> = new Map();
+const repos: Map<string, CheckpointRepo> = new Map();
+const pendingWrites: Map<string, { file: string, getText: () => string | null }> = new Map();
+let flushTimer: NodeJS.Timeout | null = null;
+const pendingLogLines: Map<string, string[]> = new Map();
+const previewCache: Map<string, { key: string, data: ReturnType<typeof buildPreview> }> = new Map();
+let dirtySummaryProjectId: string | null = null;
+let pendingProjectsBroadcast = false;
+
 export function setupProjects(d: ProjectDeps) {
+  clearTimeout(flushTimer ?? undefined);
+  flushTimer = null;
+  pendingWrites.clear();
+  pendingLogLines.clear();
+  sessionsCache.clear();
+  sortedSessionsCache.clear();
+  sessionsGen.clear();
+  repos.clear();
+  previewCache.clear();
+  workspace = { activeProjectId: null, projects: [] };
+  diskQueue = Promise.resolve();
+  dirtySummaryProjectId = null;
+  pendingProjectsBroadcast = false;
   deps = d;
   PROJECTS_DIR = path.join(d.dataDir, "projects");
   WORKSPACE_FILE = path.join(d.dataDir, "workspace.json");
   LEGACY_FILE = path.join(d.dataDir, "canvas.json");
 }
 
-let workspace: Workspace = { activeProjectId: null, projects: [] };
-let diskQueue: Promise<void> = Promise.resolve();
-const sessionsCache: Map<string, ActivitySession[]> = new Map();
-const repos: Map<string, CheckpointRepo> = new Map();
-const pendingWrites: Map<string, { file: string, getText: () => string | null }> = new Map();
-let flushTimer: NodeJS.Timeout | null = null;
-const pendingLogLines: Map<string, string[]> = new Map();
-const previewCache: Map<string, { key: string, data: ReturnType<typeof buildPreview> }> = new Map();
+function invalidateSortedSessions(id: string) {
+  sortedSessionsCache.delete(id);
+  sessionsGen.set(id, (sessionsGen.get(id) || 0) + 1);
+}
 
 export const getWorkspaceProjects = () => workspace.projects;
-export const cacheSessions = (id: string, list: ActivitySession[]) => { sessionsCache.set(id, list); };
-export const deleteCachedSessions = (id: string) => { sessionsCache.delete(id); };
+export const cacheSessions = (id: string, list: ActivitySession[]) => {
+  sessionsCache.set(id, list);
+  invalidateSortedSessions(id);
+};
+export const deleteCachedSessions = (id: string) => {
+  sessionsCache.delete(id);
+  invalidateSortedSessions(id);
+};
 
 export const projectFile = (id: string) => {
   if (!ID_RE.test(id)) throw new HttpError(400, "Invalid project id");
@@ -110,25 +138,48 @@ export function queueDisk(job: () => Promise<unknown>): Promise<void> {
   return diskQueue;
 }
 
+function refreshActiveProjectMeta() {
+  const state = deps.getState();
+  if (!state || dirtySummaryProjectId !== state.id) {
+    dirtySummaryProjectId = null;
+    return;
+  }
+  const meta = workspace.projects.find((p) => p.id === state.id);
+  if (meta) Object.assign(meta, projectSummary(state));
+  dirtySummaryProjectId = null;
+}
+
+function emitProjects() {
+  pendingProjectsBroadcast = false;
+  deps.sendEvent("projects", { projects: projectList() });
+}
+
 // Throttled writes: a burst of edits to the same file becomes one write. `getText` runs at flush time so the
 // latest content is written; returning null skips the write. flushWrites() runs before anything reads these
 // files back or switches project, and on shutdown.
 export function scheduleWrite(key: string, file: string, getText: () => string | null) {
   pendingWrites.set(key, { file, getText });
   if (deps.persistThrottleMs <= 0) return flushWrites();
-  if (!flushTimer) flushTimer = setTimeout(flushWrites, deps.persistThrottleMs);
+  if (!flushTimer) {
+    flushTimer = setTimeout(flushWrites, deps.persistThrottleMs);
+    flushTimer.unref?.();
+  }
   return diskQueue;
 }
 export function scheduleLogAppend(id: string, entry: Record<string, unknown>) {
   const line = JSON.stringify(entry);
   pendingLogLines.set(id, [...(pendingLogLines.get(id) || []), line]);
   if (deps.persistThrottleMs <= 0) return flushWrites();
-  if (!flushTimer) flushTimer = setTimeout(flushWrites, deps.persistThrottleMs);
+  if (!flushTimer) {
+    flushTimer = setTimeout(flushWrites, deps.persistThrottleMs);
+    flushTimer.unref?.();
+  }
   return diskQueue;
 }
 export function flushWrites() {
   clearTimeout(flushTimer ?? undefined);
   flushTimer = null;
+  refreshActiveProjectMeta();
   for (const [id, lines] of pendingLogLines) {
     queueDisk(() => fs.appendFile(historyLogFile(id), `${lines.join("\n")}\n`, "utf8"));
   }
@@ -139,6 +190,7 @@ export function flushWrites() {
     const text = getText();
     if (text != null) queueDisk(() => writeAtomic(file, text));
   }
+  if (pendingProjectsBroadcast) emitProjects();
   return diskQueue;
 }
 
@@ -146,8 +198,10 @@ export const saveWorkspace = () => {
   const text = JSON.stringify(workspace, null, 2);
   return queueDisk(() => writeAtomic(WORKSPACE_FILE, text));
 };
-export const saveSessions = (id = deps.getState().id, list = deps.getProjectSessions()) =>
-  scheduleWrite(`sessions:${id}`, sessionsFile(id), () => JSON.stringify(list));
+export const saveSessions = (id = deps.getState().id, list = deps.getProjectSessions()) => {
+  invalidateSortedSessions(id);
+  return scheduleWrite(`sessions:${id}`, sessionsFile(id), () => JSON.stringify(list));
+};
 
 // A project's sessions: the open project's live list, or the cached / on-disk list of another project.
 export async function sessionsOf(id: string): Promise<ActivitySession[]> {
@@ -160,6 +214,18 @@ export async function storedSessions(id: string): Promise<ActivitySession[]> {
     sessionsCache.set(id, Array.isArray(list) ? list.filter((x) => x && x.id) : []);
   }
   return sessionsCache.get(id) || [];
+}
+export async function sortedSessionsOf(id: string): Promise<ActivitySession[]> {
+  const cached = sortedSessionsCache.get(id);
+  if (cached) return cached;
+  const gen = sessionsGen.get(id) || 0;
+  const raw = id === deps.getState()?.id ? deps.getProjectSessions() : await storedSessions(id);
+  const sorted = raw
+    .filter((s) => s && s.id)
+    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+    .slice(0, 50);
+  if ((sessionsGen.get(id) || 0) === gen) sortedSessionsCache.set(id, sorted);
+  return sorted;
 }
 
 export async function readJsonSafe<T>(file: string, fallback: T): Promise<T> {
@@ -234,16 +300,16 @@ export function persist({ touchUpdatedAt = true } = {}) {
       meta.updatedAt = new Date().toISOString();
       delete meta.placeholder; // edited: it's the user's project now
     }
-    Object.assign(meta, projectSummary(state));
+    dirtySummaryProjectId = id;
   }
   previewCache.delete(id);
+  pendingProjectsBroadcast = true;
   scheduleWrite(`project:${id}`, projectFile(id), () => (deps.getState()?.id === id ? JSON.stringify(deps.getState()) : null));
-  const out = scheduleWrite("workspace", WORKSPACE_FILE, () => JSON.stringify(workspace, null, 2));
-  deps.sendEvent("projects", { projects: projectList() });
-  return out;
+  return scheduleWrite("workspace", WORKSPACE_FILE, () => JSON.stringify(workspace, null, 2));
 }
 
 export function projectList() {
+  refreshActiveProjectMeta();
   const state = deps.getState();
   const hasEditing = deps.getPresenceSize() > 0;
   return [...workspace.projects]
@@ -348,9 +414,9 @@ export async function openProject(id: string, source: string = "api"): Promise<D
   workspace.activeProjectId = id;
   await saveWorkspace();
   deps.broadcast(source);
-  deps.sendEvent("projects", { projects: projectList() });
+  emitProjects();
   deps.sendHistory();
-  deps.sendActivity();
+  deps.sendActivity({ immediate: true });
   return doc;
 }
 
@@ -373,11 +439,12 @@ export async function createProject(name: unknown, { open = true, source = "api"
   });
   await deps.commitCheckpoint(id, initCp, doc);
   sessionsCache.set(id, []);
+  sortedSessionsCache.set(id, []);
   const accentColor = deps.projectColors[workspace.projects.length % deps.projectColors.length];
   workspace.projects.push({ id, name: doc.name, accentColor, createdAt: now, updatedAt: now, ...(placeholder && { placeholder: true }), ...projectSummary(doc) });
   await saveWorkspace();
   if (open) await openProject(id, source);
-  else deps.sendEvent("projects", { projects: projectList() });
+  else emitProjects();
   if (!placeholder) await dropPlaceholders(id, source);
   return { id, name: doc.name };
 }
@@ -398,8 +465,8 @@ export async function renameProject(id: string, name: unknown, source: string = 
     await queueDisk(() => writeAtomic(projectFile(id), JSON.stringify(doc)));
     await saveWorkspace();
   }
-  deps.sendEvent("projects", { projects: projectList() });
-  deps.sendActivity();
+  emitProjects();
+  deps.sendActivity({ immediate: true });
   return { id, name: meta.name };
 }
 
@@ -416,10 +483,11 @@ export async function duplicateProject(id: string, name?: unknown) {
   });
   await deps.commitCheckpoint(copyId, initCp, doc);
   sessionsCache.set(copyId, []);
+  sortedSessionsCache.set(copyId, []);
   const accentColor = deps.projectColors[workspace.projects.length % deps.projectColors.length];
   workspace.projects.push({ id: copyId, name: doc.name, accentColor, createdAt: now, updatedAt: now, ...projectSummary(doc) });
   await saveWorkspace();
-  deps.sendEvent("projects", { projects: projectList() });
+  emitProjects();
   return { id: copyId, name: doc.name };
 }
 
@@ -446,6 +514,8 @@ export async function deleteProject(id: string, source: string = "api") {
   workspace.projects = workspace.projects.filter((p) => p.id !== id);
   previewCache.delete(id);
   sessionsCache.delete(id);
+  invalidateSortedSessions(id);
+  sessionsGen.delete(id);
   deps.dropClosedHistory(id);
   for (const key of [`project:${id}`, `sessions:${id}`]) pendingWrites.delete(key);
   await queueDisk(async () => {
@@ -467,8 +537,8 @@ export async function deleteProject(id: string, source: string = "api") {
     // Reseed an Untitled placeholder and open it; createProject broadcasts the new project list.
     await createProject("Untitled", { open: true, source, placeholder: true });
   } else {
-    deps.sendEvent("projects", { projects: projectList() });
+    emitProjects();
   }
-  deps.sendActivity();
+  deps.sendActivity({ immediate: true });
   return { deleted: id };
 }
