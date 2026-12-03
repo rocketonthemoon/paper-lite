@@ -1,84 +1,88 @@
-# Weft Performance Improvement Plan
+# Weft MCP Agent Loading & Live Presence Plan
 
-Prioritized performance opportunities identified during the codebase and MCP audit of `weft` (`v0.3.0`).
+Design and implementation plan for Paper-style progressive agent loading and live MCP presence in `weft`.
 
----
-
-## High Impact
-
-### 1. [Completed] Cache Per-Artboard Canvas Stylesheets Instead of Rebuilding All Sheets on Every Render
-- **Where:** `ui/src/editor/render.ts:142-161` (`renderCanvasCss`), `ui/src/editor/render.ts:43-48` (`layerStyleList`), `shared/root-css.ts:408-428` (`canvasCssParts`, `layerCss`)
-- **Root Cause:** `render()` calls `renderCanvasCss()` on every document update or view/UI render that runs `render()`. Even when only one node or one artboard changes, `renderCanvasCss()` recomputes `canvasCssParts(rootOf(), "#world")` and iterates **all** artboards on the active page, walking every subtree via `layerStyleList()` and regenerating full CSS strings before comparing `el.textContent !== css`.
-- **Proposed Fix:**
-  - Key `canvasCssParts()` cache by `ed.S.rootCss` object reference (Server SSE patches preserve `rootCss` identity unless modified).
-  - Track a lightweight per-artboard subtree dirty flag or shallow node-reference signature; only recompute `WeftRootCss.layerCss(layerStyleList(...))` for artboards whose root/descendants changed or whose artboard `<style>` element does not yet exist.
-- **Expected Impact:** Eliminates $O(\text{page layers} \times \text{rules})$ string generation and redundant `style.textContent` comparisons during single-node edits on multi-artboard pages.
-
-### 2. [Completed] Eliminate DOM Layout Thrashing in Canvas `updateOverlay()` During Pan, Zoom, and Pointer Move
-- **Where:** `ui/src/editor/render.ts:219-226` (`applyView`), `ui/src/editor/render.ts:295-459` (`updateOverlay`), `ui/src/editor/render.ts:244-256` (`rectOnStage`, `layoutSize`)
-- **Root Cause:** `applyView()` calls `updateOverlay()` synchronously on every wheel/pan event (plus `localStorage.setItem` on every zoom/pan tick). Inside `updateOverlay()`, DOM style writes (`placeBox`, `selBoxEl`, `ctxBar`, `hover-box`) are interleaved with forced synchronous layout reads (`stage.getBoundingClientRect()`, `el.getBoundingClientRect()`, `offsetWidth`/`offsetHeight`, `clientWidth`/`clientHeight`) across all artboard labels ($O(N^2)$ occlusion loop at lines 304-314), multi-selection boxes, agent cursors, and hover highlights.
-- **Proposed Fix:**
-  - Coalesce `updateOverlay()` (and debounce `localStorage.setItem(key, ...)`) behind `requestAnimationFrame` when triggered by high-frequency pan/zoom/hover events.
-  - Batch all `getBoundingClientRect()` / `offsetWidth` reads **before** any DOM style mutations (`placeBox`, `ctxBar.style`, `selSizeEl.style`) to avoid forced synchronous reflows mid-frame.
-  - Separate hover-only overlay updates (`#hover-box`) from full artboard label / selection / context-bar geometry calculation when only `ed.hoverId` changed.
-- **Expected Impact:** Smooth 60fps panning, zooming, and hover interaction on canvases with dozens of artboards or hundreds of layers.
-
-### 3. [Completed] Replace $O(N)$ / $O(N^2)$ Linked-Artboard Scans with a Group Index
-- **Where:** `server/index.ts:675-701` (`linkedArtboards`, `syncLinkedChildren`, `linkedSource`), `server/index.ts:324-328` (`insertChild`), `server/index.ts:790-840` (`addSubtree`), `server/index.ts:826` (`definedRootClasses`)
-- **Root Cause:**
-  - `linkedArtboards(s, groupId)` iterates `Object.values(s.nodes)` across the entire document and sorts matches. Because `insertChild()` calls `syncLinkedChildren()` on **every** inserted node, bulk HTML writes (`addSubtree`) into a linked artboard trigger a full-document scan per inserted element ($O(\text{total nodes} \times \text{inserted nodes})$).
-  - Inside `addSubtree()`, `new Set(definedRootClasses(state.rootCss))` is recomputed recursively for every node in the tree rather than once per `writeHtml()` batch.
-  - `nextArtboardPosition()` (`server/index.ts:725-731`) is called on every top-level `spec` during multi-artboard `write_html`.
-- **Proposed Fix:**
-  - Maintain (or lazily compute per mutation/batch) a `Map<string, string[]>` of `linkedGroupId -> artboardIds`, or pass pre-resolved sibling IDs across batch operations and call `syncLinkedChildren` once per touched linked parent at the end of `addSubtree()` / `batch()`.
-  - Compute `const defined = new Set(definedRootClasses(state.rootCss))` once in `writeHtml()` and pass it down to `addSubtree()`.
-- **Expected Impact:** Linear $O(K)$ batch HTML insertion even on large multi-page, multi-thousand-layer documents with linked artboards.
+Visual spec project in `weft`: **`Agent Loading UX`** (`5ee59ffb`, page **`Loading States Plan`**)
+- `01 · Pre-Layer MCP Active` (`5ca7f779`)
+- `02 · First Artboard + Shimmer` (`238b798a`)
+- `03 · Refinement & Done` (`1302af06`)
 
 ---
 
-## Medium Impact
+## Problem Statement & Current Gaps
 
-### 4. [Completed] Index Comments, Class Usage Counts, and Base Class Styles in the Layers Panel & Inspector
-- **Where:** `ui/src/editor/render.ts:28-35` (`baseStylesOf`, `effectiveClassStyles`, `classUsage`), `ui/src/editor/render.ts:470-527` (`iconFor`, `layerRows`)
-- **Root Cause:** On every render of the layers tree:
-  - `layerRows()` runs `ed.comments.filter((c) => c.nodeId === id && ...)` per visible row ($O(\text{rows} \times \text{comments})$).
-  - `iconFor(n)` calls `effectiveClassStyles(n)` -> `baseStylesOf(c)` which filters the entire `rootOf().rules` array per class per container row.
-  - `classUsage(name)` scans `Object.values(ed.S.nodes)` on every call from inspector/root-CSS panels.
-- **Proposed Fix:**
-  - Build a per-render `Map<string, { count: number, replied: boolean }>` of open comments by `nodeId` once at the top of `layerRows()`.
-  - Memoize `Map<string, Record<string, string>>` for base class styles keyed on `ed.S.rootCss` reference, and memoize class usage counts keyed on `ed.S.version`.
-- **Expected Impact:** Eliminates quadratic tree-panel & inspector work on projects with large root CSS stylesheets or many comment threads.
+When a user asks an AI agent to design via MCP, the editor often appears frozen for 15–60 seconds:
 
-### 5. [Completed] Scope Headless Chrome `contentKey` Per Artboard and Support Selective Cache Invalidations
-- **Where:** `server/index.ts:965` (`contentKey`), `server/renderer.ts:236-258` (`load`), `server/index.ts:991-1059` (`auditArtboards`)
-- **Root Cause:**
-  - `renderer` sets `contentKey: () => `${state.id}:${state.version}:${fontsRev}``. Any edit anywhere in the project (even on a different page or unrelated artboard) bumps `state.version`, invalidating `renderer.shown` and forcing a full `Page.navigate` + `document.fonts.ready` round trip on the next `get_screenshot`, `audit_artboard`, or `get_computed_styles` call.
-  - `auditArtboards()` awaits `renderer.audit()` strictly sequentially across artboards, even when only one artboard changed or when multiple widths/artboards are audited together.
-- **Proposed Fix:**
-  - Compute per-artboard content fingerprints (e.g., hash/version of that artboard's subtree + `state.rootCss` + `state.icons` + `fontsRev`) or track touched artboard IDs per commit in `server/history.ts` so untouched artboards reuse the loaded Chrome page when `this.shown` matches.
-  - When capturing multiple viewports (`widths: [...]`) of the same artboard in `get_screenshot` (`server/mcp-tools.ts`), avoid full `Page.navigate` reloads between widths; reuse the loaded DOM and only update `Emulation.setDeviceMetricsOverride` + wait one animation frame.
-- **Expected Impact:** Faster multi-viewport responsive screenshots and zero unnecessary reloads when auditing/screenshotting untouched artboards.
+1. **No UI feedback before a layer exists**
+   - `server/presence.ts` (`setAgentCursor`) returns early unless `validIds.length > 0` (`layerExists(id) && !isPage(id)`).
+   - `ui/src/editor/sync.ts` keeps `#top-agent-chip` hidden (`chip.hidden = ed.agentNodes.length === 0`) and `#agent-status` stuck on `"MCP · ready"` until a node is touched.
+   - During `get_guide`, `get_basic_info`, `create_project`, `update_root_css`, and initial LLM planning, the user sees zero activity.
 
-### 6. [Completed] Reduce `structuredClone` & `JSON.stringify` Overhead in Undo Tracking and Metadata Diffs
-- **Where:** `server/history.ts:299-359` (`docMeta`, `sameJson`, `beginTracking`, `endTracking`), `server/history.ts:371-384` (`applyPatchSide`)
-- **Root Cause:**
-  - `beginTracking()` calls `docMeta(state)` on **every** mutation (`mutate` / `batch`), performing `structuredClone` of the entire `rootCss`, `icons`, and `components` objects up front, and `endTracking()` calls `docMeta(state)` + `sameJson(tr.meta, meta)` (`JSON.stringify` of both full objects) even when a node edit never touched `rootCss`, `icons`, or `components`.
-  - Every property read inside the `state.nodes` Proxy during an edit clones the node (`structuredClone(raw[id])`) even for read-only lookups (`getNode`, `isPage`, ancestor walks).
-- **Proposed Fix:**
-  - Copy-on-write / reference-equality check for metadata: capture original object references `(doc.pages, doc.rootCss, doc.icons, doc.components)` in `beginTracking()` and only clone/diff a metadata field if its object identity changed or when a metadata-mutating helper runs.
-  - Perform shallow structural / dirty comparison or separate read helpers from the write proxy for read-only lookups (`isPage`, `artboardOf`, `safePageOf`) inside mutations so reading ancestor nodes does not eagerly `structuredClone` untouched layers.
-- **Expected Impact:** Lower CPU and GC pressure during bulk node edits, drags, and HTML writes on large documents.
+2. **Live cursor expires too quickly (`CURSOR_TTL_MS = 8_000`)**
+   - In `server/presence.ts`, if the LLM takes more than 8 seconds between `create_artboard` and `write_html` to generate HTML/CSS, the agent cursor disappears mid-task.
+
+3. **Empty artboards look dead while waiting for `write_html`**
+   - `ui/src/components/canvas/AgentsLayer.svelte` only draws a static dashed `.agent-box` border (`ui/index.html`). An empty artboard waiting on content looks like a blank white box rather than an active generation.
+
+4. **MCP guide doesn't encourage immediate scaffolding**
+   - `SERVER_INSTRUCTIONS` and `get_guide` in `server/mcp-tools.ts` do not instruct agents to emit the first `create_artboard` shell immediately before authoring large `update_root_css` / `write_html` payloads.
 
 ---
 
-## Low Impact / Nice-to-Have
+## Target UX (3 Progressive States)
 
-### 7. [Completed] Cache Export / Render Outputs by `(doc.id, doc.version, fontsRev)`
-- **Where:** `server/export.ts:205-242` (`toHtml`), `server/export.ts:549-571` (`toJsx`, `exportCode`), `server/routes/canvas.ts:102-107` (`/render/:id`, `/api/export`)
-- **Root Cause:** `renderPageHtml`, `toHtml`, and `toJsx` walk the target subtree, run `subtreeKeys` + `exportStyles` + CSS layer assembly on every request, even across repeated `/render/:id` or `get_jsx` calls at the same `state.version`.
-- **Proposed Fix:** Maintain a bounded LRU cache (e.g. 16-32 entries) keyed on `${doc.id}:${doc.version}:${fontsRev}:${format}:${nodeId}:${width ?? ""}`.
+All loading skeletons, borders, and status badges must live strictly in **ephemeral UI/presence state** so saved project JSON, git checkpoints, screenshots, and exports remain untouched.
 
-### 8. [Completed] Throttle / Coalesce Workspace SSE Broadcasts and Activity Scans During Rapid Edits
-- **Where:** `server/projects.ts:228-257` (`persist`, `projectList`), `server/history.ts:479-513` (`allActivitySessions`, `sendActivity`)
-- **Root Cause:** Every `commit()` synchronously runs `projectSummary(state)` (scanning all nodes), updates workspace metadata, and broadcasts the full `projects` SSE payload (`projectList()`) plus an async `allActivitySessions()` scan across all workspace projects (`sessionsOf(p.id)` + sort) to every connected SSE client.
-- **Proposed Fix:** Cache `layerCount` / `artboardCount` incrementally or only emit `projects` + `activity` SSE events at most once per `PERSIST_THROTTLE_MS` (trailing-edge coalesce alongside `scheduleWrite`), and cache sorted `sessions` per project until `saveSessions` updates them.
+### 1. Pre-Layer Activity (`01 · Pre-Layer MCP Active`)
+- **When:** Any `/mcp` tool call arrives (`get_guide`, `get_basic_info`, `list_projects`, `create_project`, `update_root_css`), before any artboard/layer exists.
+- **Behavior:**
+  - Topbar (`#top-agent-chip` + `#agent-status`) activates immediately (`MCP · Claude reading project…`) with the agent's avatar and live indicator.
+  - When the active page has `0` artboards and an agent session is active, render a centered ephemeral ghost planning frame + shimmer bars + status pill (`Claude · Planning design`) in the canvas overlay.
+
+### 2. First Artboard Scaffold + Paper-Style Shimmer (`02 · First Artboard + Shimmer`)
+- **When:** Agent creates an artboard (`create_artboard`) first, then authors root CSS / HTML.
+- **Behavior:**
+  - Instruct agents via `SERVER_INSTRUCTIONS` / `get_guide` to call `create_artboard` up front (with final name, width, background) before spending 20–45s generating full HTML/CSS, and optionally stream large pages section-by-section.
+  - While an artboard has `0` children and is owned by an active editing agent, render a Paper-style shimmer skeleton overlay (faux nav/hero/card placeholder rows + subtle animated terracotta border `#f2cfc1`/`#d96b43` + high-contrast cursor pill `#b84a27`) directly over that artboard.
+  - Keep the cursor/building presence alive across LLM thinking gaps (e.g., 45–60s active TTL, cleared immediately on `finish_working_on_nodes` or `DELETE /mcp`).
+
+### 3. Section Refinement & Completion (`03 · Refinement & Done`)
+- **When:** `write_html` lands children on the artboard, followed by iterative style/layout tweaks.
+- **Behavior:**
+  - As soon as children exist, stop showing the opaque skeleton and switch to a localized dashed pulse + cursor tag on the targeted section (`Claude · update_styles`) so rendered layers remain legible underneath.
+  - Calling `finish_working_on_nodes` clears all active overlays, cursors, and agent status back to `MCP · ready`.
+
+---
+
+## Proposed Implementation Workstreams
+
+### 1. Server Presence & Session Activity (`server/presence.ts`, `server/routes/system.ts`, `server/types.ts`)
+- Extend presence payload with session-level active agent status (`agents` / `activeAgents`) so tools without `nodeIds` (`get_guide`, `get_basic_info`, `create_project`, `update_root_css`) still broadcast live agent identity, tool, and human-readable phase over SSE.
+- Separate short cursor idle vs active-work TTL (e.g., extend active session/building TTL to 45–60s while `finish_working_on_nodes` / `DELETE /mcp` clears immediately).
+- Track `buildingArtboardIds` (or `empty && ownedByActiveAgent` signal) in presence state so empty artboards created during an active run automatically trigger the shimmer state until `write_html` inserts children.
+
+### 2. MCP Tool Hooks & Prompting (`server/mcp-tools.ts`, `server/index.ts`)
+- Emit pre-layer activity automatically in `/mcp` dispatch (`server/routes/system.ts`) for `tools/call` requests, with clean phase labels (e.g. `"Reading project"`, `"Setting tokens"`, `"Scaffolding screen"`, `"Writing layout"`).
+- Update `SERVER_INSTRUCTIONS` and `get_guide` (`workflow` / `few-calls`) to recommend scaffolding the first artboard immediately via `create_artboard` before building full `update_root_css` + `write_html` payloads.
+
+### 3. Editor UI & Canvas Overlays (`ui/src/editor/`, `ui/src/components/canvas/AgentsLayer.svelte`, `ui/index.html`)
+- Update `ui/src/editor/state.ts` and `ui/src/editor/sync.ts` so `#top-agent-chip` and `#agent-status` reflect active MCP agents even when `ed.agentNodes.length === 0`.
+- Update `ui/src/editor/render.ts` (`updateOverlay`) to compute:
+  - Ghost canvas center card geometry when the page is empty and an agent is active.
+  - Artboard shimmer overlay flags/rects when an artboard is empty and touched by an active agent.
+  - Refinement pulse state for non-empty targeted layers.
+- Update `ui/src/components/canvas/AgentsLayer.svelte` and `ui/index.html` CSS with shimmer keyframes, reduced-motion support (`@media (prefers-reduced-motion: reduce)`), and WCAG-passing `--agent-strong` (`#b84a27`) cursor tags.
+
+### 4. Tests & Verification
+- Unit tests (`test/unit.test.ts`): presence emitted for node-less MCP calls, longer working TTL expiry, cleanup on `finish_working_on_nodes` and `DELETE /mcp`, multiple concurrent agents with distinct colors/labels.
+- UI interaction tests (`test/ui-interactions.test.ts`): topbar `#top-agent-chip` visibility before layers exist, ghost canvas overlay on empty page, shimmer overlay on empty artboard clearing automatically after `write_html`, and clean restoration on `finish_working_on_nodes`.
+- Export/screenshot sanity: verify `/render/:id`, `get_screenshot`, and `audit_artboard` never render ephemeral overlays.
+
+---
+
+## Open Questions to Finalize Before Coding
+
+- [ ] **Trigger for ghost frame on empty canvas:** Show ghost planning frame on *any* MCP tool call (including `get_guide` / `get_basic_info`), or show subtle topbar pill on read calls and ghost frame on write/design intent?
+- [ ] **Shimmer scope on existing artboards:** Only when an artboard is empty (`children.length === 0`), or also when adding a new empty container/section inside an existing artboard?
+- [ ] **TTL / Cancel UX:** Should active presence auto-expire after 45–60s of silence, and should the user be able to dismiss a stuck agent overlay manually from the topbar pill?
+- [ ] **Optional explicit tool vs automatic inference:** Is automatic inference (`create_artboard` → shimmer → `write_html` clears shimmer) enough, or should we also expose a parameter/tool (e.g. `status: "building"`) for agents?
