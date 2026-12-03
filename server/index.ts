@@ -931,7 +931,7 @@ const fontsChanged = () => {
 };
 async function addFont(input: any) {
   let entry;
-  if (input.source === "google" || (input.family && !input.data && !input.filePath)) entry = await fonts.addGoogle(input);
+  if (input.source === "google" || (input.family && !input.data && !input.filePath)) entry = await fonts.addGoogle({ family: input.family, axes: input.axes });
   else if (input.filePath) entry = await fonts.addFromPath(input.filePath, input);
   else entry = await fonts.addUpload(input);
   fontsChanged();

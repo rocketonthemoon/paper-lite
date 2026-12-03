@@ -3,7 +3,8 @@
 // → review (screenshot) → reply_to_comment / finish_working_on_nodes. Every write is one undoable step and shows live in the UI.
 import * as z from "zod";
 import type { Doc, Layer } from "./types.ts";
-import { didYouMean, isBaseRule } from "./model.ts";
+import { HttpError, didYouMean, isBaseRule } from "./model.ts";
+import { MAX_MCP_BASE64_BYTES } from "./assets.ts";
 import { findHistoryIndex, getHistoryState } from "./history.ts";
 
 export const SERVER_INSTRUCTIONS = `weft is a live HTML/CSS design canvas. Layers are real DOM nodes styled by the project's shared root CSS (variables + classes) plus camelCase inline overrides.
@@ -24,6 +25,7 @@ const GUIDE = `# weft MCP guide
 - Tools act on the open project and the current page unless you pass ids from elsewhere.
 - Fonts: list_fonts shows the font library (Geist + Geist Mono built in, plus user-uploaded files and Google Fonts).
   Use the returned cssFamily as fontFamily. add_font adds a Google family or a local .woff2/.woff/.ttf/.otf file.
+- Assets / Images: NEVER base64-encode local or generated images into upload_asset (it burns LLM tokens and > 4 KB is refused). Use upload_asset({ url }) for remote URLs, or upload local/generated files directly over HTTP with zero tokens: curl -sS -F "file=@/path/to/image.jpg" <canvas>/api/assets (returns { url } for <img src="…">).
 
 ## Root CSS (shared styles)
 - Every project has one root CSS: variables in :root and shared classes. It is the single source of truth for
@@ -95,7 +97,7 @@ takes. Aim for 2–4 calls per screen, not 10–15:
 - Reusable components: create_component({ name, html|nodeId }), instantiate_component / <div data-component="nf-card"> with data-slot="..." overrides, and update_component to propagate changes across every artboard.
 - SVG: presentation attributes only (viewBox, d, fill, stroke, stroke-width, cx, cy, r, …). No url() or href.
   For repeated icons, register them once with register_icons and reference <icon name="nf-n" /> in write_html (exported HTML deduplicates repeated icons with <symbol>/<use>).
-- Images: <img src="https://…" alt="…">.
+- Images: <img src="https://…" alt="…"> or an uploaded asset URL from list_assets / upload_asset / POST <canvas>/api/assets (upload generated/local files via \`curl -sS -F "file=@/path/to/img.jpg" <canvas>/api/assets\`, never base64).
 - Attributes: src / href / alt, title, role, aria-* (plain text, no < >, max 200 chars), tabindex (-999…999), type on <button> (button | submit | reset), target (_blank | _self) and rel on <a>. aria-label also names the layer when there is no data-name. Event handlers (on*) are dropped with a warning; id, style and data-* are dropped.
 
 ## Styling
@@ -1276,17 +1278,32 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
   }, async ({ kind }) => text(ctx.assets.list(kind ? { kind } : undefined).map((a) => ({ ...a, url: ctx.assets.publicUrl(a.file) }))));
 
   server.registerTool("upload_asset", {
-    description: "Upload an image or other file to the project asset library. Pass url (an http:// or https:// URL fetched directly by the server), filePath (a path the server can read, like add_font), or fileName + dataBase64 (the file bytes base64-encoded). Returns { id, name, file, format, url, kind } — put `url` in <img src=\"…\"> or href=\"…\". Stored under DATA_DIR/assets/files/ and bundled into project .zip exports. Pass kind: \"reference\" for documentation uploads (PDFs, screenshots) so list_assets({ kind: \"asset\" }) can skip them.",
+    description: "Upload an image or other file to the project asset library. Pass url (an http:// or https:// URL fetched directly by the server) or filePath (a path the server can read, like add_font). IMPORTANT: Do NOT base64-encode generated or local images into dataBase64 (it wastes LLM tokens and payloads > 4 KB are rejected). If filePath cannot see host paths (e.g. server runs in Docker/Podman), upload directly over HTTP with zero tokens: curl -sS -F \"file=@/path/to/image.jpg\" \"<canvas>/api/assets\" (returns { id, name, file, format, url, kind } — put `url` in <img src=\"…\"> or href=\"…\">). Stored under DATA_DIR/assets/files/ and bundled into project .zip exports. Pass kind: \"reference\" for documentation uploads (PDFs, screenshots) so list_assets({ kind: \"asset\" }) can skip them.",
     inputSchema: {
       url: z.string().optional().describe("Remote http:// or https:// URL to fetch directly into the project asset library"),
       filePath: z.string().optional().describe("Local path the server can read; gets uploaded to the project asset library"),
       fileName: z.string().optional().describe("File name including extension, e.g. \"hero.png\"; required with dataBase64"),
-      dataBase64: z.string().optional().describe("Base64-encoded file bytes; required with fileName"),
+      dataBase64: z.string().optional().describe("Tiny inline payloads only (<= 4 KB decoded). Larger base64 payloads are rejected to prevent wasting LLM tokens — use curl -F \"file=@...\" <canvas>/api/assets, url, or filePath instead."),
       mime: z.string().optional().describe("MIME type override for non-image files"),
       kind: z.enum(["asset", "reference"]).optional().describe("\"asset\" (default) = designed image safe to embed; \"reference\" = background docs"),
     },
     annotations: { ...WRITE, openWorldHint: true },
   }, async ({ url, filePath, fileName, dataBase64, mime, kind }) => {
+    if (dataBase64) {
+      const approxMaxChars = Math.ceil((MAX_MCP_BASE64_BYTES * 4) / 3) + 16;
+      const decodedBytes = dataBase64.length > approxMaxChars
+        ? Math.floor((dataBase64.replace(/\s+/g, "").length * 3) / 4)
+        : Buffer.from(dataBase64, "base64").length;
+      if (decodedBytes > MAX_MCP_BASE64_BYTES) {
+        throw new HttpError(
+          400,
+          `Refusing dataBase64 (${decodedBytes} bytes > ${MAX_MCP_BASE64_BYTES} byte MCP cap) to prevent burning LLM tokens. `
+          + `Upload local or generated files directly over HTTP with zero tokens: `
+          + `curl -sS -F "file=@/path/to/file" "${ctx.urls.ui}/api/assets" `
+          + `(or pass a public http/https url, or a server-readable filePath).`,
+        );
+      }
+    }
     const a = await ctx.assets.add({ url, filePath, fileName, dataBase64, mime, kind });
     return text({ ...a, url: ctx.assets.publicUrl(a.file), historyId: null });
   });

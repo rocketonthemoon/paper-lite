@@ -26,7 +26,7 @@ import {
 } from "../server/model.ts";
 import { htmlToSpecs, parseInlineStyle } from "../server/html-import.ts";
 import { expandIconSpecs, parseSvgIcon } from "../server/icons.ts";
-import { AssetLibrary, isPrivateIp } from "../server/assets.ts";
+import { AssetLibrary, inferUploadMeta, isPrivateIp, parseMultipartAsset } from "../server/assets.ts";
 import { FontLibrary, familiesIn, parseFontFileName, renameWithRetry } from "../server/fonts.ts";
 import { analyzeDesignLint, exportDesignTokens, importDesignTokens } from "../server/design-tokens.ts";
 import { extractCustomFontFamilies, parseRgbaColor, blendColor, contrastRatio, isLargeText, buildDomAuditScript } from "../server/audit.ts";
@@ -318,6 +318,78 @@ test("fonts: overlapping library changes all succeed and are all saved", async (
     const onDisk = JSON.parse(await fs.readFile(path.join(tmp, "fonts.json"), "utf8")).map((f) => f.family).sort();
     assert.deepEqual(onDisk, families.slice(3).sort(), "fonts.json reflects every change");
     assert.deepEqual((await fs.readdir(tmp)).filter((f) => f.endsWith(".tmp")), [], "no temp files left");
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("fonts: addGoogle rejects 400/404 from Google Fonts and accepts with warning when offline", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "pl-fonts-google-"));
+  try {
+    const lib = new FontLibrary(tmp);
+    await lib.load();
+
+    // 1. Google Fonts 400 / 404 refuses the family without adding it
+    await assert.rejects(
+      () => lib.addGoogle({
+        family: "Definitely Not A Font 123",
+        fetchImpl: async (url) => {
+          assert.equal(String(url), "https://fonts.googleapis.com/css2?family=Definitely+Not+A+Font+123&display=swap");
+          return new Response("Missing font family", { status: 400 });
+        },
+      }),
+      (err) => err instanceof HttpError && err.status === 400 && /was not found/.test(err.message),
+    );
+    await assert.rejects(
+      () => lib.addGoogle({
+        family: "Inter",
+        axes: "wght@999",
+        fetchImpl: async () => new Response("Missing axes", { status: 404 }),
+      }),
+      (err) => err instanceof HttpError && err.status === 400 && /axes "wght@999"/.test(err.message),
+    );
+    assert.equal(lib.list().some((f) => f.family === "Definitely Not A Font 123"), false);
+
+    // 2. Network error (offline) accepts with a warning, without persisting the warning on disk
+    const offline = await lib.addGoogle({
+      family: "Offline Sans",
+      fetchImpl: async () => { throw new TypeError("fetch failed"); },
+    });
+    assert.equal(offline.family, "Offline Sans");
+    assert.match(offline.warning || "", /Could not reach Google Fonts/);
+
+    // 3. Upstream 5xx accepts with a warning
+    const flaky = await lib.addGoogle({
+      family: "Flaky Sans",
+      fetchImpl: async () => new Response("Unavailable", { status: 503 }),
+    });
+    assert.match(flaky.warning || "", /HTTP 503/);
+
+    // 4. Verified 200 succeeds without a warning
+    const verified = await lib.addGoogle({
+      family: "Verified Sans",
+      axes: "wght@400;700",
+      fetchImpl: async (url) => {
+        assert.equal(String(url), "https://fonts.googleapis.com/css2?family=Verified+Sans:wght@400;700&display=swap");
+        return new Response("@font-face {}", { status: 200 });
+      },
+    });
+    assert.equal(verified.warning, undefined);
+
+    // 5. Concurrent duplicate requests for the same family reject the second after verification
+    const slowOk = async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      return new Response("@font-face {}", { status: 200 });
+    };
+    const [r1, r2] = await Promise.allSettled([
+      lib.addGoogle({ family: "Race Sans", fetchImpl: slowOk }),
+      lib.addGoogle({ family: "Race Sans", fetchImpl: slowOk }),
+    ]);
+    assert.equal([r1, r2].filter((r) => r.status === "fulfilled").length, 1);
+    assert.equal([r1, r2].filter((r) => r.status === "rejected").length, 1);
+
+    const onDisk = JSON.parse(await fs.readFile(path.join(tmp, "fonts.json"), "utf8"));
+    assert.ok(onDisk.every((f) => f.warning === undefined), "warning is transient and never persisted to fonts.json");
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }
@@ -990,4 +1062,24 @@ test("assets: AssetLibrary.addFromUrl enforces SSRF protections, infers extensio
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }
+});
+
+test("assets: parseMultipartAsset extracts binary file and fields without utf8 corruption", () => {
+  const boundary = "----WeftBoundary123";
+  const bin = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00, 0xfe]);
+  const body = Buffer.concat([
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="kind"\r\n\r\nreference\r\n`),
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="robot.png"\r\nContent-Type: image/png\r\n\r\n`),
+    bin,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+  const parsed = parseMultipartAsset(body, `multipart/form-data; boundary=${boundary}`);
+  assert.equal(parsed.fileName, "robot.png");
+  assert.equal(parsed.mime, "image/png");
+  assert.equal(parsed.kind, "reference");
+  assert.equal(Buffer.compare(parsed.data, bin), 0);
+
+  const meta = inferUploadMeta(bin, { fileName: "generated", contentType: "application/octet-stream" });
+  assert.equal(meta.fileName, "generated.png");
+  assert.equal(meta.mime, "image/png");
 });
