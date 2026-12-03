@@ -2,7 +2,7 @@
 // them: /preview/:id is a slim shell that shows the screen in an iframe sized to the artboard (so @media breakpoints
 // match the canvas), can switch to filling the window, and reloads the frame when the project changes;
 // /preview/:id/frame is the screen itself, the same HTML + CSS as the export; /render/:id is that for the renderer.
-import { escHtml, toHtml } from "./export.ts";
+import { cachedRenderPage, escHtml, toHtml } from "./export.ts";
 
 export function previewFrameHtml({ ab, name, projectName, fill }: { ab: string, name: string, projectName: string, fill: boolean }) {
   return `<!doctype html>
@@ -129,8 +129,6 @@ es.addEventListener("fonts", () => { if (!fontsSeen) { fontsSeen = true; return;
 
 // What the screenshot renderer loads: the artboard alone, optionally at another width.
 export function renderPageHtml({ ab, width }: { ab: string, width?: number }) {
-  const w = Number(width);
-  const widthCss = Number.isFinite(w) && w > 0 ? `body>[data-layer="${ab}"]{width:${Math.round(w)}px!important}` : "";
-  return `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/fonts.css">
-<style id="weft-render-style">html,body{margin:0;background:transparent}${widthCss}</style></head><body>${toHtml(ab, { fontBase: "", markIds: true })}</body></html>`;
+  return cachedRenderPage(ab, width, (bodyHtml, widthCss) => `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/fonts.css">
+<style id="weft-render-style">html,body{margin:0;background:transparent}${widthCss}</style></head><body>${bodyHtml}</body></html>`);
 }

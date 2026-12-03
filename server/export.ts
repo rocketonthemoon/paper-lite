@@ -8,6 +8,7 @@ import {
 } from "./model.ts";
 import { familiesIn } from "./fonts.ts";
 import { exportDesignTokens } from "./design-tokens.ts";
+import { createStringCache } from "./render-cache.ts";
 import type { Doc, Layer, RootCss, RootCssRule, Component, ComponentTree } from "./types.ts";
 
 export type Styled = { name: string, tag: string, styles: Record<string, string>, parentId?: string | null, classes?: string[] };
@@ -19,13 +20,21 @@ export type Shape = { tag: string, attrs: Record<string, string>, styles: Record
 export type ExportDeps = {
   getState: () => import("./types.ts").Doc,
   getFonts: () => import("./fonts.ts").FontLibrary,
+  getFontsRev?: () => number,
   publicUrl: string,
   readProject: (id: string) => Promise<import("./types.ts").Doc>,
   dataDir: string,
 };
 let deps: ExportDeps;
+const EXPORT_CACHE_LIMIT = 32;
+export const exportCache = createStringCache(EXPORT_CACHE_LIMIT);
 export function setupExport(d: ExportDeps) {
   deps = d;
+  exportCache.clear();
+}
+function exportCacheKey(doc: Doc, format: string, nodeId: string | undefined, extra: string) {
+  const fontsRev = deps.getFontsRev?.() ?? 0;
+  return `${doc.id}:${doc.version}:${fontsRev}:${format}:${nodeId ?? `root:${doc.rootId}`}:${extra}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -202,7 +211,17 @@ const canShareSvgs = (doc: Doc) => !(doc.rootCss?.rules || []).some((r) => SVG_S
 // markIds tags every element with data-layer="<id>" so the renderer can find layers that have no class of their own.
 // Exports stay small: layers with identical styles share one rule (named after the first such layer), and an SVG
 // that appears more than once is written once as a <symbol> and reused with <use>.
-export function toHtml(nodeId?: string, { fontBase = deps.publicUrl, filesBase, doc = deps.getState(), sheet, markIds = false }: { fontBase?: string, filesBase?: string, doc?: Doc, sheet?: Sheet, markIds?: boolean } = {}) {
+export function toHtml(nodeId?: string, opts: { fontBase?: string, filesBase?: string, doc?: Doc, sheet?: Sheet, markIds?: boolean } = {}) {
+  const { fontBase = deps.publicUrl, filesBase, doc: customDoc, sheet, markIds = false } = opts;
+  const state = deps.getState();
+  const doc = customDoc ?? state;
+  const cacheKey = !sheet && doc === state
+    ? exportCacheKey(doc, markIds ? "html-marked" : "html", nodeId, `${fontBase || ""}|${filesBase || ""}`)
+    : "";
+  if (cacheKey) {
+    const hit = exportCache.get(cacheKey);
+    if (hit !== undefined) return hit;
+  }
   const roots = exportRoots(nodeId, doc);
   const css: string[] = [];
   const byDecl: Map<string, string> = new Map();
@@ -268,7 +287,9 @@ export function toHtml(nodeId?: string, { fontBase = deps.publicUrl, filesBase, 
   const fontCss = fam.length ? `${deps.getFonts().css({ families: fam, baseUrl: fontBase, filesBase })}\n\n` : "";
   const l = cssLayers(usedRootCss(roots, doc), css.join("\n\n"));
   const styleText = [l.vars, l.base, RESET_CSS, l.own, l.contextual].filter(Boolean).join("\n\n");
-  return `<style>\n${fontCss}${styleText}\n</style>\n\n${body}\n`;
+  const out = `<style>\n${fontCss}${styleText}\n</style>\n\n${body}\n`;
+  if (cacheKey) exportCache.set(cacheKey, out);
+  return out;
 }
 
 // icons.svg in the project export: every icon in the project once, as a <symbol>, for reuse in an app
@@ -546,7 +567,17 @@ function jsxBuilder(doc: Doc, roots: string[], { sheet }: { sheet?: Sheet } = {}
   };
 }
 
-export function toJsx(nodeId?: string, { filesBase, doc = deps.getState(), sheet }: { filesBase?: string, doc?: Doc, sheet?: Sheet } = {}) {
+export function toJsx(nodeId?: string, opts: { filesBase?: string, doc?: Doc, sheet?: Sheet } = {}) {
+  const { filesBase, doc: customDoc, sheet } = opts;
+  const state = deps.getState();
+  const doc = customDoc ?? state;
+  const cacheKey = !sheet && doc === state
+    ? exportCacheKey(doc, "jsx", nodeId, filesBase || "")
+    : "";
+  if (cacheKey) {
+    const hit = exportCache.get(cacheKey);
+    if (hit !== undefined) return hit;
+  }
   const roots = exportRoots(nodeId, doc);
   const b = jsxBuilder(doc, roots, { sheet });
   const screens = roots.map((id) => b.screen(id).code);
@@ -561,7 +592,23 @@ export function toJsx(nodeId?: string, { filesBase, doc = deps.getState(), sheet
     if (root) header += `/* Root CSS used by these components; put it in your global stylesheet:\n${root}\n*/\n\n`;
     if (fam.length) header += `/* Fonts used: ${fam.join(", ")}. Load them with:\n${deps.getFonts().css({ families: fam, baseUrl: deps.publicUrl, filesBase })}\n*/\n\n`;
   }
-  return header + decl + chunks.join("\n\n") + "\n";
+  const out = header + decl + chunks.join("\n\n") + "\n";
+  if (cacheKey) exportCache.set(cacheKey, out);
+  return out;
+}
+
+export function cachedRenderPage(ab: string, width: number | undefined, build: (bodyHtml: string, widthCss: string) => string) {
+  const doc = deps.getState();
+  const w = Number(width);
+  const cleanW = Number.isFinite(w) && w > 0 ? Math.round(w) : "";
+  const cacheKey = exportCacheKey(doc, "render", ab, String(cleanW));
+  const hit = exportCache.get(cacheKey);
+  if (hit !== undefined) return hit;
+  const widthCss = cleanW ? `body>[data-layer="${ab}"]{width:${cleanW}px!important}` : "";
+  const bodyHtml = toHtml(ab, { fontBase: "", markIds: true });
+  const out = build(bodyHtml, widthCss);
+  exportCache.set(cacheKey, out);
+  return out;
 }
 
 export function exportCode(format: string = "html", nodeId?: string) {
