@@ -73,7 +73,7 @@ Prioritized performance opportunities identified during the codebase and MCP aud
 
 ## Low Impact / Nice-to-Have
 
-### 7. Cache Export / Render Outputs by `(doc.id, doc.version, fontsRev)`
+### 7. [Completed] Cache Export / Render Outputs by `(doc.id, doc.version, fontsRev)`
 - **Where:** `server/export.ts:205-242` (`toHtml`), `server/export.ts:549-571` (`toJsx`, `exportCode`), `server/routes/canvas.ts:102-107` (`/render/:id`, `/api/export`)
 - **Root Cause:** `renderPageHtml`, `toHtml`, and `toJsx` walk the target subtree, run `subtreeKeys` + `exportStyles` + CSS layer assembly on every request, even across repeated `/render/:id` or `get_jsx` calls at the same `state.version`.
 - **Proposed Fix:** Maintain a bounded LRU cache (e.g. 16-32 entries) keyed on `${doc.id}:${doc.version}:${fontsRev}:${format}:${nodeId}:${width ?? ""}`.

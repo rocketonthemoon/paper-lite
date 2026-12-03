@@ -83,3 +83,28 @@ export function createAuditCache<T = any>(limit: number = 32) {
 
   return { get, set, clear };
 }
+
+export function createStringCache(limit: number = 32) {
+  const entries = new Map<string, string>();
+
+  const get = (key: string): string | undefined => {
+    const val = entries.get(key);
+    if (val === undefined) return undefined;
+    entries.delete(key);
+    entries.set(key, val);
+    return val;
+  };
+
+  const set = (key: string, value: string) => {
+    if (entries.has(key)) entries.delete(key);
+    else if (entries.size >= limit) {
+      const oldest = entries.keys().next().value;
+      if (oldest !== undefined) entries.delete(oldest);
+    }
+    entries.set(key, value);
+  };
+
+  const clear = () => entries.clear();
+
+  return { get, set, clear, size: () => entries.size };
+}

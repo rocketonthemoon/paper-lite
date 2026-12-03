@@ -1532,3 +1532,110 @@ test("tracking: CoW metadata, sameValue, peekNodes bypass, and sparse meta undo/
     globalThis.structuredClone = origClone;
   }
 });
+
+test("export/render cache: bounds LRU, hits on same version/fontsRev, and invalidates on edits, fontsRev, or page switch", async () => {
+  const { createStringCache } = await import("../server/render-cache.ts");
+  const { setupExport, toHtml, toJsx, exportCache } = await import("../server/export.ts");
+  const { renderPageHtml } = await import("../server/preview.ts");
+
+  // Direct LRU eviction check
+  const lru = createStringCache(2);
+  lru.set("a", "1");
+  lru.set("b", "2");
+  assert.equal(lru.get("a"), "1"); // touch "a"
+  lru.set("c", "3"); // evicts "b"
+  assert.equal(lru.get("b"), undefined);
+  assert.equal(lru.get("a"), "1");
+  assert.equal(lru.get("c"), "3");
+
+  let fontsRev = 0;
+  let nodesReads = 0;
+  const makeNodes = (textA: string, textB: string) => new Proxy({
+    p1: { id: "p1", name: "Page 1", tag: "div", parentId: null, children: ["ab1"], text: "", styles: {}, attrs: {} },
+    p2: { id: "p2", name: "Page 2", tag: "div", parentId: null, children: ["ab2"], text: "", styles: {}, attrs: {} },
+    ab1: { id: "ab1", name: "Home", tag: "div", parentId: "p1", children: ["t1"], text: "", styles: { width: "400px" }, attrs: {} },
+    t1: { id: "t1", name: "Title", tag: "p", parentId: "ab1", children: [], text: textA, styles: {}, attrs: {} },
+    ab2: { id: "ab2", name: "About", tag: "div", parentId: "p2", children: ["t2"], text: "", styles: { width: "400px" }, attrs: {} },
+    t2: { id: "t2", name: "Sub", tag: "p", parentId: "ab2", children: [], text: textB, styles: {}, attrs: {} },
+  } as Record<string, any>, {
+    get(target, prop, receiver) {
+      if (typeof prop === "string") nodesReads += 1;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+
+  const state: any = {
+    version: 1,
+    id: "proj-cache",
+    name: "Cache Test",
+    pages: ["p1", "p2"],
+    rootId: "p1",
+    nodes: makeNodes("First", "Second"),
+    rootCss: { vars: {}, rules: [] },
+    icons: {},
+    components: {},
+    comments: [],
+  };
+
+  const fakeFonts = {
+    families: () => ["CustomFont"],
+    css: () => fontsRev ? "@font-face{font-family:CustomFont;src:url(/f2)}" : "@font-face{font-family:CustomFont;src:url(/f1)}",
+  } as any;
+
+  setupExport({
+    getState: () => state,
+    getFonts: () => fakeFonts,
+    getFontsRev: () => fontsRev,
+    publicUrl: "http://localhost:3000",
+    readProject: async () => state,
+    dataDir: os.tmpdir(),
+  });
+
+  // First HTML + JSX + render calls populate the cache; repeats do zero node walks
+  const html1 = toHtml("ab1");
+  const jsx1 = toJsx("ab1");
+  const render1 = renderPageHtml({ ab: "ab1", width: 500 });
+  assert.ok(html1.includes("First"));
+  assert.ok(jsx1.includes("First"));
+  assert.ok(render1.includes("width:500px!important"));
+
+  const readsAfterWarmup = nodesReads;
+  assert.equal(toHtml("ab1"), html1);
+  assert.equal(toJsx("ab1"), jsx1);
+  assert.equal(renderPageHtml({ ab: "ab1", width: 500 }), render1);
+  assert.equal(nodesReads, readsAfterWarmup, "cached toHtml/toJsx/renderPageHtml must not re-walk doc.nodes");
+
+  // Width change still hits cached body toHtml("ab1", { markIds: true, fontBase: "" })
+  const readsBeforeWidth2 = nodesReads;
+  const render2 = renderPageHtml({ ab: "ab1", width: 768 });
+  assert.ok(render2.includes("width:768px!important"));
+  assert.equal(nodesReads, readsBeforeWidth2, "changing width reuses cached marked HTML body");
+
+  // Version bump invalidates
+  state.version = 2;
+  state.nodes = makeNodes("Updated", "Second");
+  assert.ok(toHtml("ab1").includes("Updated"));
+  assert.ok(toJsx("ab1").includes("Updated"));
+  assert.ok(renderPageHtml({ ab: "ab1", width: 500 }).includes("Updated"));
+
+  // fontsRev bump invalidates
+  fontsRev = 1;
+  state.nodes.t1.styles = { fontFamily: "CustomFont" };
+  state.version = 3;
+  assert.ok(toHtml("ab1").includes("/f2"));
+  fontsRev = 2;
+  assert.ok(toHtml("ab1").includes("/f2"));
+
+  // Page switch (rootId change without version bump) updates default root exports
+  assert.ok(toHtml().includes("Updated"));
+  state.rootId = "p2";
+  assert.ok(toHtml().includes("Second"));
+  assert.ok(toJsx().includes("Second"));
+
+  // Cache stays bounded at 32 entries
+  for (let i = 0; i < 40; i++) {
+    state.version = 100 + i;
+    toHtml("ab1");
+  }
+  assert.ok(exportCache.size() <= 32, `expected cache <= 32, got ${exportCache.size()}`);
+});

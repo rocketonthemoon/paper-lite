@@ -974,7 +974,7 @@ setupComments({
 });
 
 // Export (HTML, JSX, project .zip) lives in export.ts; it reads the open document, fonts and other projects through these.
-setupExport({ getState: () => state, getFonts: () => fonts, publicUrl: PUBLIC_URL, readProject, dataDir: DATA_DIR });
+setupExport({ getState: () => state, getFonts: () => fonts, getFontsRev: () => fontsRev, publicUrl: PUBLIC_URL, readProject, dataDir: DATA_DIR });
 
 // Indented outline for agents. Bounded so a big page can't flood the context: long sibling runs are cut after
 // `maxChildren` (with a pointer to get_children), and the whole outline stops after `maxLines`.
