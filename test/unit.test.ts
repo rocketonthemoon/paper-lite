@@ -1436,3 +1436,99 @@ test("server render-cache: per-artboard contentKey isolates untouched artboards 
   assert.equal(cache.get("k2"), undefined);
   assert.ok(cache.get("k3"));
 });
+
+test("tracking: CoW metadata, sameValue, peekNodes bypass, and sparse meta undo/redo", async () => {
+  const { sameValue, createTracker } = await import("../server/tracking.ts");
+
+  // sameValue matches JSON.stringify semantics for undefined object props and undefined array items
+  assert.equal(sameValue({ a: 1, b: undefined }, { a: 1 }), true);
+  assert.equal(sameValue({ a: 1, b: 2 }, { b: 2, a: 1 }), true);
+  assert.equal(sameValue([1, undefined, 2], [1, null, 2]), true);
+  assert.equal(sameValue([1, 2], [1, 2, 3]), false);
+  assert.equal(sameValue({ styles: { color: "red" } }, { styles: { color: "blue" } }), false);
+
+  const doc: any = {
+    version: 1,
+    id: "proj",
+    name: "Test",
+    pages: ["p1"],
+    rootId: "p1",
+    nodes: {
+      p1: { id: "p1", name: "Page 1", tag: "div", parentId: null, children: ["ab1"], text: "", styles: {}, attrs: {} },
+      ab1: { id: "ab1", name: "Artboard", tag: "div", parentId: "p1", children: ["n1"], text: "", styles: {}, attrs: {} },
+      n1: { id: "n1", name: "Box", tag: "div", parentId: "ab1", children: [], text: "hi", styles: { color: "red" }, attrs: {} },
+    },
+    rootCss: { vars: { "--c": "#111" }, rules: [{ selector: ".card", styles: { padding: "8px" } }] },
+    icons: { star: { name: "star", attrs: {}, styles: {}, children: [] } },
+    components: { badge: { id: "badge", name: "Badge", tree: { key: "root", tag: "div", name: "Badge", text: "", styles: {}, attrs: {}, children: [] } } },
+    comments: [],
+  };
+  const tracker = createTracker(() => doc);
+
+  const origClone = globalThis.structuredClone;
+  const clonedTargets: unknown[] = [];
+  globalThis.structuredClone = ((val: unknown, opts?: Parameters<typeof origClone>[1]) => {
+    clonedTargets.push(val);
+    return origClone(val, opts);
+  }) as typeof structuredClone;
+
+  try {
+    // Node-only edit with read-only peekNodes walk: zero metadata or untouched node clones!
+    const tr1 = tracker.beginTracking();
+    assert.equal(clonedTargets.length, 0, "beginTracking must not structuredClone metadata eagerly");
+    assert.equal(tracker.peekNode("ab1")?.parentId, "p1");
+    assert.equal(tracker.peekNodes().p1.name, "Page 1");
+    assert.equal(clonedTargets.length, 0, "peekNode/peekNodes must not structuredClone read-only nodes");
+
+    doc.nodes.n1.text = "updated";
+    const patch1 = tracker.endTracking(tr1);
+    assert.equal(patch1.before.meta, undefined, "unchanged metadata omits meta diff");
+    assert.equal(patch1.after.meta, undefined);
+    // Only n1 before + n1 after were cloned
+    assert.equal(clonedTargets.length, 2);
+    assert.equal(Object.hasOwn(patch1.before.nodes, "p1"), false);
+    assert.equal(Object.hasOwn(patch1.before.nodes, "ab1"), false);
+
+    // Page-only edit: preserves existing rootCss, icons, and components across undo/redo (applyPatchSide)
+    clonedTargets.length = 0;
+    const tr2 = tracker.beginTracking();
+    doc.nodes.p2 = { id: "p2", name: "Page 2", tag: "div", parentId: null, children: [], text: "", styles: {}, attrs: {} };
+    doc.pages = [...doc.pages, "p2"];
+    const patch2 = tracker.endTracking(tr2);
+    assert.deepEqual(patch2.before.meta, { pages: ["p1"] });
+    assert.deepEqual(patch2.after.meta, { pages: ["p1", "p2"] });
+
+    tracker.applyPatchSide(patch2.before);
+    assert.deepEqual(doc.pages, ["p1"]);
+    assert.equal(doc.rootCss.vars["--c"], "#111", "page undo must preserve rootCss");
+    assert.ok(doc.icons.star, "page undo must preserve icons");
+    assert.ok(doc.components.badge, "page undo must preserve components");
+
+    tracker.applyPatchSide(patch2.after);
+    assert.deepEqual(doc.pages, ["p1", "p2"]);
+    assert.equal(doc.rootCss.vars["--c"], "#111");
+
+    // CoW metadata change + rollback
+    const origCss = doc.rootCss;
+    const tr3 = tracker.beginTracking();
+    doc.rootCss = { vars: { "--c": "#999" }, rules: [] };
+    doc.nodes.n1.text = "rolled back";
+    tracker.rollbackTracking(tr3);
+    assert.equal(doc.rootCss, origCss);
+    assert.equal(doc.nodes.n1.text, "updated");
+    assert.equal(tracker.isTracking(), false);
+
+    // CoW metadata change committed: diff captures before/after of the changed field only
+    const tr4 = tracker.beginTracking();
+    doc.components = { ...doc.components, chip: { id: "chip", name: "Chip", tree: { key: "root", tag: "span", name: "Chip", text: "", styles: {}, attrs: {}, children: [] } } };
+    const patch4 = tracker.endTracking(tr4);
+    assert.ok(patch4.before.meta?.components && !patch4.before.meta.components.chip);
+    assert.ok(patch4.after.meta?.components?.chip);
+    assert.equal(patch4.before.meta?.rootCss, undefined);
+    tracker.applyPatchSide(patch4.before);
+    assert.equal(doc.components.chip, undefined);
+    assert.equal(doc.rootCss.vars["--c"], "#111");
+  } finally {
+    globalThis.structuredClone = origClone;
+  }
+});

@@ -264,7 +264,10 @@ export async function updateRootCss({ vars, classes, css, rules, replace = false
         if (t.classes?.length) { t.classes = t.classes.filter((c) => !dropped.includes(c)); if (!t.classes.length) delete t.classes; }
         (t.children || []).forEach(pruneTree);
       };
-      for (const comp of Object.values(s.components || {})) if (comp?.tree) pruneTree(comp.tree);
+      if (s.components && Object.keys(s.components).length) {
+        s.components = structuredClone(s.components);
+        for (const comp of Object.values(s.components)) if (comp?.tree) pruneTree(comp.tree);
+      }
     }
   }, { tool: source === "mcp" ? "update_root_css" : "Edit root CSS", target: changed.length ? `Root CSS · ${changed.slice(0, 3).join(", ")}${changed.length > 3 ? "…" : ""}` : "Root CSS", nodeIds: touchedIds });
   // Ensure full persistence before returning so subsequent write_html / restarts always see the updated root CSS.

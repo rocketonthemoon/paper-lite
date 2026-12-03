@@ -20,6 +20,7 @@ export type SlotInfo = { key: string, slot?: string, tag: string, name: string }
 export type PropagateStats = { updatedInstances: number, createdNodes: number, removedNodes: number };
 export type ComponentDeps = {
   getState: () => Doc,
+  peekNodes?: () => Record<string, Layer>,
   getNode: (id: string) => Layer,
   isPage: (id: string | null | undefined) => boolean,
   safePageOf: (id: string) => string | null,
@@ -114,7 +115,7 @@ export function trackNodeOverrides(node: Layer, patch: Record<string, any>, next
 }
 
 export function createComponentEngine({
-  getState, getNode, isPage, safePageOf, nestError, insertChild, nextArtboardPosition, definedClasses, mutate, specTag,
+  getState, peekNodes = () => getState().nodes, getNode, isPage, safePageOf, nestError, insertChild, nextArtboardPosition, definedClasses, mutate, specTag,
 }: ComponentDeps) {
   // Parse component HTML like write_html does, including <icon name="..." /> expansion from the project registry.
   function parseComponentHtml(html: string, warnings: string[]): LayerSpec[] {
@@ -329,17 +330,23 @@ export function createComponentEngine({
 
   function propagateComponent(comp: Component, warnings: string[] = []): PropagateStats {
     const s = getState();
-    const roots = Object.values(s.nodes).filter((n) => n.componentId === comp.id && (!n.componentRootId || n.componentRootId === n.id));
+    const readNodes = peekNodes();
+    const rootIds = Object.values(readNodes)
+      .filter((n) => n.componentId === comp.id && (!n.componentRootId || n.componentRootId === n.id))
+      .map((n) => n.id);
     const defined = new Set(definedRootClasses(s.rootCss));
     let updatedInstances = 0;
     let createdNodes = 0;
     let removedNodes = 0;
 
-    for (const rootNode of roots) {
+    for (const instRootId of rootIds) {
+      const rootNode = s.nodes[instRootId];
+      if (!rootNode) continue;
       updatedInstances += 1;
       const byKey: Map<string, Layer> = new Map();
-      for (const n of Object.values(s.nodes)) {
-        if (n.componentRootId === rootNode.id && n.componentKey) byKey.set(n.componentKey, n);
+      const curReadNodes = peekNodes();
+      for (const n of Object.values(curReadNodes)) {
+        if (n.componentRootId === rootNode.id && n.componentKey) byKey.set(n.componentKey, s.nodes[n.id]);
       }
       const visited: Set<string> = new Set();
 
@@ -425,31 +432,32 @@ export function createComponentEngine({
       const pid = safePageOf(rootNode.id);
       // Layers of this instance the new tree no longer has. Anything inside them that isn't part of the instance
       // (a layer someone added or moved in) moves up to the nearest ancestor that stays, instead of being orphaned.
-      const stray = new Set(Object.keys(s.nodes).filter((nid) => s.nodes[nid].componentRootId === rootNode.id && !visited.has(nid)));
+      const afterNodes = peekNodes();
+      const stray = new Set(Object.keys(afterNodes).filter((nid) => afterNodes[nid].componentRootId === rootNode.id && !visited.has(nid)));
       for (const nid of stray) {
-        for (const cid of [...s.nodes[nid].children]) {
-          if (stray.has(cid) || !s.nodes[cid]) continue;
-          let up = s.nodes[nid].parentId;
-          while (up && stray.has(up)) up = s.nodes[up].parentId;
-          if (!up || !s.nodes[up]) continue;
+        for (const cid of [...(afterNodes[nid]?.children || [])]) {
+          if (stray.has(cid) || !afterNodes[cid]) continue;
+          let up = afterNodes[nid].parentId;
+          while (up && stray.has(up)) up = afterNodes[up]?.parentId ?? null;
+          if (!up || !afterNodes[up]) continue;
           s.nodes[cid].parentId = up;
           s.nodes[up].children.push(cid);
         }
       }
-      for (const [nid, n] of Object.entries(s.nodes)) {
-        if (stray.has(nid)) {
-          for (const cm of s.comments || []) {
-            if (cm.nodeId === nid) {
-              if (!cm.layerName) cm.layerName = n.name;
-              if (!cm.pageId && pid) cm.pageId = pid;
-            }
+      for (const nid of stray) {
+        const n = s.nodes[nid];
+        if (!n) continue;
+        for (const cm of s.comments || []) {
+          if (cm.nodeId === nid) {
+            if (!cm.layerName) cm.layerName = n.name;
+            if (!cm.pageId && pid) cm.pageId = pid;
           }
-          // Take it out of whatever parent lists it now, so no child list points at a removed layer.
-          const parent = n.parentId ? s.nodes[n.parentId] : undefined;
-          if (parent) parent.children = parent.children.filter((c) => c !== nid);
-          delete s.nodes[nid];
-          removedNodes += 1;
         }
+        // Take it out of whatever parent lists it now, so no child list points at a removed layer.
+        const parent = n.parentId ? s.nodes[n.parentId] : undefined;
+        if (parent) parent.children = parent.children.filter((c) => c !== nid);
+        delete s.nodes[nid];
+        removedNodes += 1;
       }
     }
     return { updatedInstances, createdNodes, removedNodes };
@@ -509,8 +517,7 @@ export function createComponentEngine({
     const comp: Component = { id: compId, name: cleanName(name, compId), tree: normalizeComponentTree(tree, { warnings }) };
     let stats: PropagateStats = { updatedInstances: 0, createdNodes: 0, removedNodes: 0 };
     mutate(source, (s) => {
-      s.components ||= {};
-      s.components[compId] = comp;
+      s.components = { ...(s.components || {}), [compId]: comp };
       if (nodeId && linkSource) linkNodeSubtreeToComponent(nodeId, comp);
       if (overwrite) stats = propagateComponent(comp, warnings);
       return comp;
@@ -631,8 +638,7 @@ export function createComponentEngine({
     const updatedComp = { ...prevComp, tree: normalizeComponentTree(nextTree, { warnings }) };
     let stats: PropagateStats | undefined;
     mutate(source, (s) => {
-      s.components ||= {};
-      s.components[updatedComp.id] = updatedComp;
+      s.components = { ...(s.components || {}), [updatedComp.id]: updatedComp };
       stats = propagateComponent(updatedComp, warnings);
       return updatedComp;
     }, { tool: "update_component", target: updatedComp.id });
@@ -654,15 +660,18 @@ export function createComponentEngine({
     if (!comp) throw new HttpError(404, `Component "${component}" not found${didYouMean("component", component, Object.values(getState().components || {}))}`);
     let detachedInstances = 0;
     mutate(source, (s) => {
-      delete s.components[comp.id];
+      const nextComponents = { ...(s.components || {}) };
+      delete nextComponents[comp.id];
+      s.components = nextComponents;
       if (detach) {
-        for (const n of Object.values(s.nodes)) {
+        for (const [nid, n] of Object.entries(peekNodes())) {
           if (n.componentId !== comp.id) continue;
           if (!n.componentRootId) detachedInstances += 1;
-          delete n.componentId;
-          delete n.componentRootId;
-          delete n.componentKey;
-          delete n.componentOverrides;
+          const live = s.nodes[nid];
+          delete live.componentId;
+          delete live.componentRootId;
+          delete live.componentKey;
+          delete live.componentOverrides;
         }
       }
     }, { tool: "delete_component", target: comp.id });

@@ -4,13 +4,14 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import { HttpError, cleanName, didYouMean, emptyRootCss, errorMessage, newId } from "./model.ts";
 import { revertPatches } from "./selective-revert.ts";
-import type { Doc, Layer, Patch, PatchMeta, PatchSide, HistoryEntry, HistoryState, RemoteStatus, ActivitySession, ProjectMeta } from "./types.ts";
+import { createTracker, type Tracking } from "./tracking.ts";
+import type { Doc, Layer, Patch, PatchSide, HistoryEntry, HistoryState, RemoteStatus, ActivitySession, ProjectMeta } from "./types.ts";
 import type { Checkpoint, CheckpointRepo } from "./checkpoint-store.ts";
 
 export type Mine = (e: HistoryEntry) => boolean;
 export type DocView = { pages: string[], rootId: string, nodes: Record<string, Layer | undefined> };
 export type EditMeta = { tool?: string, target?: string, label?: string, nodeIds?: string[], artboard?: string, entryExtra?: Record<string, unknown> };
-export type Tracking = { raw: Record<string, Layer>, proxy: Record<string, Layer>, touched: Map<string, Layer | null>, meta: PatchMeta };
+export type { Tracking };
 export type HistoryDeps = {
   getState: () => Doc,
   getWorkspaceProjects: () => ProjectMeta[],
@@ -293,70 +294,12 @@ function ensureAgentStartCheckpoint(beforeState: Doc): string | null {
 
 // ---------------------------------------------------------------------------
 // Edit tracking: undo stores only the layers an edit touched, not two copies of the whole document.
-// While an edit runs, `state.nodes` is a proxy that copies each node the first time the edit reads or writes it.
-// Afterwards those copies are compared with the live nodes; the ones that differ become the undo patch.
+// While an edit runs, `state.nodes` is a proxy that copies each node the first time the edit reads or writes it,
+// while read-only helpers bypass the proxy via `peekNode` / `peekNodes`. Metadata (`rootCss`, `icons`, `components`)
+// is captured by reference using copy-on-write and only diffed/cloned when a reference changed.
 // ---------------------------------------------------------------------------
-const docMeta = (doc: Doc): PatchMeta => ({ pages: [...doc.pages], rootCss: structuredClone(doc.rootCss || emptyRootCss()), icons: structuredClone(doc.icons || {}), components: structuredClone(doc.components || {}) });
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-function beginTracking() {
-  const state = deps.getState();
-  const raw = state.nodes;
-  const touched: Map<string, Layer | null> = new Map();
-  const remember = (id: string | symbol) => {
-    if (typeof id === "string" && !touched.has(id)) touched.set(id, Object.hasOwn(raw, id) ? structuredClone(raw[id]) : null);
-  };
-  const proxy = new Proxy(raw, {
-    get(t, k, r) {
-      if (typeof k === "string" && Object.hasOwn(t, k)) remember(k);
-      return Reflect.get(t, k, r);
-    },
-    set(t, k, v, r) { remember(k); return Reflect.set(t, k, v, r); },
-    defineProperty(t, k, d) { remember(k); return Reflect.defineProperty(t, k, d); },
-    deleteProperty(t, k) { remember(k); return Reflect.deleteProperty(t, k); },
-  });
-  state.nodes = proxy;
-  return { raw, proxy, touched, meta: docMeta(state) };
-}
-
-// Undo an unfinished edit (it threw): put every touched node and the page list back.
-function rollbackTracking(tr: Tracking) {
-  const state = deps.getState();
-  state.nodes = tr.raw; // even if the edit swapped in a new map, the original is intact apart from touched nodes
-  for (const [id, prev] of tr.touched) {
-    if (prev) state.nodes[id] = prev;
-    else delete state.nodes[id];
-  }
-  state.pages = tr.meta.pages;
-  state.rootCss = tr.meta.rootCss ?? emptyRootCss();
-  state.icons = tr.meta.icons ?? {};
-  state.components = tr.meta.components ?? {};
-}
-
-// Finish an edit: returns { before, after } with only the nodes that changed ({ id: node | null }) and the
-// page list / root CSS when those changed.
-function endTracking(tr: Tracking): Patch {
-  const state = deps.getState();
-  const replaced = state.nodes !== tr.proxy;
-  if (!replaced) state.nodes = tr.raw;
-  const before: PatchSide = { nodes: {} };
-  const after: PatchSide = { nodes: {} };
-  const ids = replaced ? new Set([...Object.keys(tr.raw), ...Object.keys(state.nodes)]) : tr.touched.keys();
-  for (const id of ids) {
-    const prev = tr.touched.has(id) ? tr.touched.get(id) ?? null : (Object.hasOwn(tr.raw, id) ? tr.raw[id] : null);
-    const cur = Object.hasOwn(state.nodes, id) ? state.nodes[id] : null;
-    if (!prev && !cur) continue;
-    if (prev && cur && sameJson(prev, cur)) continue;
-    before.nodes[id] = prev;
-    after.nodes[id] = cur ? structuredClone(cur) : null;
-  }
-  const meta = docMeta(state);
-  if (!sameJson(tr.meta, meta)) {
-    before.meta = tr.meta;
-    after.meta = meta;
-  }
-  return { before, after };
-}
+const { peekNode, peekNodes, beginTracking, rollbackTracking, endTracking, applyPatchSide } = createTracker(() => deps.getState());
+export { peekNode, peekNodes };
 
 // A read-only view of the document as it was before `patch`, for labels (which layer, which artboard).
 function beforeView(patch: Patch) {
@@ -365,22 +308,6 @@ function beforeView(patch: Patch) {
     get: (_t, k) => (typeof k !== "string" ? undefined : Object.hasOwn(patch.before.nodes, k) ? patch.before.nodes[k] || undefined : state.nodes[k]),
   });
   return { pages: patch.before.meta?.pages || state.pages, rootId: state.rootId, nodes };
-}
-
-// Apply one side of a history patch to the live document.
-function applyPatchSide(side: PatchSide) {
-  const state = deps.getState();
-  for (const [id, n] of Object.entries(side.nodes)) {
-    if (n) state.nodes[id] = structuredClone(n);
-    else delete state.nodes[id];
-  }
-  if (side.meta) {
-    state.pages = [...side.meta.pages];
-    state.rootCss = structuredClone(side.meta.rootCss ?? emptyRootCss());
-    if (side.meta.icons !== undefined) state.icons = structuredClone(side.meta.icons);
-    state.components = structuredClone(side.meta.components || {});
-  }
-  if (!state.pages.includes(state.rootId)) state.rootId = state.pages[0];
 }
 
 function artboardNameForNodes(nodeIds: string[], doc: DocView = deps.getState(), prevDoc: DocView | null = null): string | null {

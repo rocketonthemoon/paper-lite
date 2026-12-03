@@ -211,33 +211,53 @@ function revertMeta(doc: Doc, b: Meta, a: Meta, metaSkipped: Set<string>, revert
     for (const id of doc.pages) if (doc.nodes[id] && !list.includes(id)) list.push(id);
     doc.pages = list;
   }
-  // Root CSS variables one by one; rules as a whole.
+  // Root CSS variables one by one; rules as a whole (copy-on-write so CoW metadata identity stays sound).
   const bc: Partial<import("./types.ts").RootCss> = b.rootCss || {};
   const ac: Partial<import("./types.ts").RootCss> = a.rootCss || {};
-  const cc = doc.rootCss;
-  cc.vars ||= {};
+  let cc = doc.rootCss || { vars: {}, rules: [] };
+  let clonedRootCss = false;
+  const writableRootCss = () => {
+    if (!clonedRootCss) {
+      cc = structuredClone(cc);
+      cc.vars ||= {};
+      cc.rules ||= [];
+      doc.rootCss = cc;
+      clonedRootCss = true;
+    }
+    return cc;
+  };
   for (const v of new Set([...Object.keys(bc.vars || {}), ...Object.keys(ac.vars || {})])) {
     if (same(bc.vars?.[v], ac.vars?.[v])) continue;
     if (!same(cc.vars?.[v], ac.vars?.[v])) { metaSkipped.add(`root CSS ${v}`); continue; }
-    if (bc.vars?.[v] === undefined) delete cc.vars[v]; else cc.vars[v] = bc.vars[v];
+    const targetCss = writableRootCss();
+    if (bc.vars?.[v] === undefined) delete targetCss.vars[v]; else targetCss.vars[v] = bc.vars[v];
     reverted.add(`rootCss:${v}`);
   }
   if (!same(bc.rules, ac.rules)) {
-    if (same(cc.rules, ac.rules)) { cc.rules = structuredClone(bc.rules || []); reverted.add("rootCss:rules"); } else metaSkipped.add("root CSS rules");
+    if (same(cc.rules, ac.rules)) { writableRootCss().rules = structuredClone(bc.rules || []); reverted.add("rootCss:rules"); } else metaSkipped.add("root CSS rules");
   }
-  // Icons and components one by one.
+  // Icons and components one by one (copy-on-write).
   for (const key of ((["icons", "components"]) as const)) {
     const bo = b[key] || {}, ao = a[key] || {};
-    doc[key] ||= {};
+    const curMap: Record<string, any> = doc[key] || {};
+    let nextMap: Record<string, any> | null = null;
+    const writableMap = () => {
+      if (!nextMap) {
+        nextMap = { ...curMap };
+        doc[key] = nextMap;
+      }
+      return nextMap;
+    };
     for (const k of new Set([...Object.keys(bo), ...Object.keys(ao)])) {
       if (same(bo[k], ao[k])) continue;
-      if (!same(doc[key][k], ao[k])) { metaSkipped.add(`${key === "icons" ? "icon" : "component"} ${k}`); continue; }
+      if (!same(curMap[k], ao[k])) { metaSkipped.add(`${key === "icons" ? "icon" : "component"} ${k}`); continue; }
       // A component some layer still links to (one kept because it was edited since) can't go away.
       if (key === "components" && bo[k] === undefined && Object.values(doc.nodes).some((n) => n.componentId === k)) {
         metaSkipped.add(`component ${k} (still used)`);
         continue;
       }
-      if (bo[k] === undefined) delete doc[key][k]; else doc[key][k] = structuredClone(bo[k]);
+      const m = writableMap();
+      if (bo[k] === undefined) delete m[k]; else m[k] = structuredClone(bo[k]);
       reverted.add(`${key}:${k}`);
     }
   }
