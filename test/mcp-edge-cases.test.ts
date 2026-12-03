@@ -548,6 +548,9 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     assert.equal(rawJson.kind, "reference");
     const rawGot = Buffer.from(await (await fetch(rawJson.url)).arrayBuffer());
     assert.equal(Buffer.compare(rawGot, pngBytes), 0);
+    const listed = await (await fetch(`${srv.baseUrl}/api/assets`)).json();
+    const refEntry = listed.find((x: any) => x.id === rawJson.id);
+    assert.equal(refEntry?.kind, "reference");
   });
 
   await t.test("linked artboards: deleting one sibling keeps shared layers for the other, and deleting the remaining one never crashes", async () => {
@@ -657,6 +660,16 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
 
     await call("switch_page", { pageId: homePageId });
     await call("delete_nodes", { nodeIds: [desk.id, mob.id, soloDesk.id] });
+  });
+
+  await t.test("aborted SSE /events?role=editor connections do not leak dead editor clients or delay get_computed_styles", async () => {
+    for (let i = 0; i < 3; i++) {
+      const ctl = new AbortController();
+      ctl.abort();
+      await fetch(`${srv.baseUrl}/events?role=editor`, { signal: ctl.signal }).catch(() => {});
+    }
+    const res = await call("get_computed_styles", { nodeIds: [a.id], properties: ["width", "height"] });
+    assert.ok(res[a.id]?.styles);
   });
 });
 

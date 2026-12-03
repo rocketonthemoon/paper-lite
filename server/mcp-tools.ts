@@ -4,6 +4,7 @@
 import * as z from "zod";
 import type { Doc, Layer } from "./types.ts";
 import { HttpError, didYouMean, isBaseRule } from "./model.ts";
+import { WeftRootCss } from "../shared/root-css.ts";
 import { MAX_MCP_BASE64_BYTES } from "./assets.ts";
 import { findHistoryIndex, getHistoryState } from "./history.ts";
 
@@ -518,6 +519,58 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     // Try the live editor tab first (cheap, free), then headless Chrome, then a synthetic read from the layer's
     // own styles + root CSS. The synthetic path keeps headless agents useful (no renderer in the loop) — every
     // value carries source: "synthetic" so callers can tell it from a real measurement.
+    let syntheticCss: { vars: Record<string, string>, classToProps: Map<string, Record<string, string>> } | null = null;
+    const getSyntheticCss = () => {
+      if (syntheticCss) return syntheticCss;
+      const rootCss = ctx.rootCss.get();
+      const classToProps = new Map<string, Record<string, string>>();
+      for (const r of rootCss.rules) {
+        if (!isBaseRule(r)) continue;
+        const cls = (r.selector.match(/^\.(-?[_A-Za-z][\w-]*)/) || [])[1];
+        if (!cls) continue;
+        classToProps.set(cls, { ...classToProps.get(cls), ...r.styles });
+      }
+      syntheticCss = { vars: rootCss.vars || {}, classToProps };
+      return syntheticCss;
+    };
+    const resolveVars = (raw: string, scopeVars: Record<string, string>, globalVars: Record<string, string>, seen = new Set<string>()): string => {
+      let result = "";
+      for (let i = 0; i < raw.length;) {
+        if (raw.startsWith("var(", i) && (i === 0 || !/[\w-]/.test(raw[i - 1]))) {
+          let depth = 1, j = i + 4;
+          while (j < raw.length && depth > 0) {
+            if (raw[j] === "(") depth++;
+            else if (raw[j] === ")") depth--;
+            j++;
+          }
+          if (depth === 0) {
+            const inner = raw.slice(i + 4, j - 1);
+            const comma = inner.indexOf(",");
+            const name = (comma === -1 ? inner : inner.slice(0, comma)).trim();
+            const fallback = comma === -1 ? "" : inner.slice(comma + 1).trim();
+            if (/^--[\w-]+$/.test(name) && !seen.has(name)) {
+              const bound = scopeVars[name] ?? globalVars[name];
+              if (bound != null && bound !== "") {
+                const nextSeen = new Set(seen);
+                nextSeen.add(name);
+                result += resolveVars(bound, scopeVars, globalVars, nextSeen);
+                i = j;
+                continue;
+              }
+            }
+            result += fallback ? resolveVars(fallback, scopeVars, globalVars, seen) : "";
+            i = j;
+            continue;
+          }
+        }
+        result += raw[i++];
+      }
+      return result;
+    };
+    const numPx = (v: unknown) => {
+      const n = parseFloat(String(v ?? ""));
+      return Number.isFinite(n) ? n : null;
+    };
     for (const [ab, list] of groups) {
       const fromTab = await ctx.measureInTab({ artboardId: ab, nodeIds: list, properties: props });
       let measured = fromTab;
@@ -531,20 +584,8 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
         // The cascade order is :root variables → plain .class rules (in source order) → the layer's own styles.
         // States, @media and nested rules are out of scope for the synthetic path (they need a layout engine);
         // every value carries `source: "synthetic"` so callers can tell. `var(--name)` is resolved from
-        // rootCss.vars so the values match what the canvas/exports would render.
-        const rootCss = ctx.rootCss.get();
-        const baseRules = rootCss.rules.filter(isBaseRule);
-        const classToProps = new Map<string, Record<string, string>>();
-        for (const r of baseRules) {
-          const cls = (r.selector.match(/^\.(-?[_A-Za-z][\w-]*)/) || [])[1];
-          if (!cls) continue;
-          classToProps.set(cls, { ...classToProps.get(cls), ...r.styles });
-        }
-        const resolveVars = (v: string): string => v.replace(/var\(\s*(--[\w-]+)\s*\)/g, (_, name) => rootCss.vars?.[name] ?? "");
-        const numPx = (v: unknown) => {
-          const n = parseFloat(String(v ?? ""));
-          return Number.isFinite(n) ? n : null;
-        };
+        // scoped custom properties + rootCss.vars so the values match what the canvas/exports would render.
+        const { vars, classToProps } = getSyntheticCss();
         for (const id of list) {
           const layer = ctx.getNode(id);
           const merged: Record<string, string> = {};
@@ -559,16 +600,20 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
           }
           const styles: Record<string, string> = {};
           for (const p of props) {
-            const v = merged[p];
-            if (v != null) styles[p] = resolveVars(v);
+            const v = merged[p] ?? merged[WeftRootCss.camel(p)];
+            if (v != null) styles[p] = resolveVars(v, merged, vars);
           }
+          const boxVal = (k: string) => {
+            const v = merged[k];
+            return v == null ? null : numPx(resolveVars(v, merged, vars));
+          };
           out[id] = {
             styles,
             box: {
-              x: numPx(layer.styles.left) ?? 0,
-              y: numPx(layer.styles.top) ?? 0,
-              width: numPx(layer.styles.width),
-              height: numPx(layer.styles.height),
+              x: boxVal("left") ?? 0,
+              y: boxVal("top") ?? 0,
+              width: boxVal("width"),
+              height: boxVal("height"),
             },
             source: "synthetic",
           };

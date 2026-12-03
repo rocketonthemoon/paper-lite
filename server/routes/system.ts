@@ -42,6 +42,17 @@ function mcpToolDetail(toolName: string, args: any) {
 
 export function registerSystemRoutes(app: import("express").Express, d: SystemRouteDeps) {
   app.get("/events", async (req, res) => {
+    let closed = false;
+    let ping: ReturnType<typeof setInterval> | null = null;
+    const cleanup = () => {
+      closed = true;
+      if (ping) { clearInterval(ping); ping = null; }
+      d.sseClients.delete(res);
+      d.editorClients.delete(res);
+    };
+    req.on("close", cleanup);
+    res.on("close", cleanup);
+
     const state = d.getState();
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
     res.write(`event: state\ndata: ${JSON.stringify({ source: "init", state })}\n\n`);
@@ -51,13 +62,14 @@ export function registerSystemRoutes(app: import("express").Express, d: SystemRo
     res.write(`event: history\ndata: ${JSON.stringify(d.historyPayload())}\n\n`);
     res.write(`event: comments\ndata: ${JSON.stringify({ comments: state.comments || [] })}\n\n`);
     const sessions = await d.allActivitySessions().catch(() => []);
-    if (!res.destroyed && !res.closed) {
-      res.write(`event: activity\ndata: ${JSON.stringify({ sessions })}\n\n`);
-    }
+    if (closed || res.destroyed || res.closed || req.destroyed) return;
+    res.write(`event: activity\ndata: ${JSON.stringify({ sessions })}\n\n`);
     d.sseClients.add(res);
     if (req.query.role === "editor") d.editorClients.add(res);
-    const ping = setInterval(() => res.write(": ping\n\n"), 25000);
-    req.on("close", () => { clearInterval(ping); d.sseClients.delete(res); d.editorClients.delete(res); });
+    ping = setInterval(() => {
+      if (closed || res.destroyed || res.closed) return cleanup();
+      res.write(": ping\n\n");
+    }, 25000);
   });
 
   app.post("/mcp", async (req, res) => {
