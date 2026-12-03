@@ -1312,3 +1312,73 @@ test("server linked: createLinkedIndex avoids full-document scans, caches across
   assert.equal(ownKeyCalls, 0);
   assert.equal(deepReads, 0);
 });
+
+test("ui indexes: memoizes root CSS lookups, class usage counts, and open comment badges", async () => {
+  const { createRootCssIndex, createClassUsageIndex, indexOpenComments } = await import("../ui/src/editor/indexes.ts");
+
+  const rulesRaw: any[] = [
+    { selector: ".card", styles: { display: "flex", padding: "12px" } },
+    { selector: ".card", styles: { padding: "16px", gap: "8px" } },
+    { selector: ".card:hover", styles: { backgroundColor: "#eeeeee" } },
+    { selector: ".card", media: "(max-width: 640px)", styles: { flexDirection: "column" } },
+    { selector: ".btn.primary", styles: { color: "#ffffff" } },
+  ];
+  let ruleReads = 0;
+  const rulesProxy = new Proxy(rulesRaw, {
+    get(target, prop, receiver) {
+      if (typeof prop === "string" && /^\d+$/.test(prop)) ruleReads += 1;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const root1 = { vars: {}, rules: rulesProxy } as any;
+  const rootCssIdx = createRootCssIndex();
+
+  assert.deepEqual(rootCssIdx.baseStylesOf(root1, "card"), { display: "flex", padding: "16px", gap: "8px" });
+  const initialReads = ruleReads;
+  assert.ok(initialReads > 0);
+
+  // Subsequent queries against same rootCss ref do not rescan root.rules
+  assert.deepEqual(rootCssIdx.definedClasses(root1).sort(), ["btn", "card", "primary"]);
+  assert.equal(rootCssIdx.rulesUsing(root1, "card").length, 2);
+  assert.equal(rootCssIdx.rulesUsing(root1, "btn").length, 1);
+  assert.deepEqual(rootCssIdx.effectiveClassStyles(root1, { id: "n1", name: "N", tag: "div", parentId: "ab", children: [], text: "", styles: {}, attrs: {}, classes: ["card", "missing"] }), { display: "flex", padding: "16px", gap: "8px" });
+  assert.deepEqual(rootCssIdx.effectiveClassStyles(root1, { id: "n2", name: "N2", tag: "div", parentId: "ab", children: [], text: "", styles: {}, attrs: {} }), {});
+  assert.equal(ruleReads, initialReads, "same rootCss reference reuses indexed maps");
+
+  // New rootCss reference invalidates
+  const root2 = { vars: {}, rules: [{ selector: ".card", styles: { display: "block" } }] } as any;
+  assert.deepEqual(rootCssIdx.baseStylesOf(root2, "card"), { display: "block" });
+
+  // Class usage index scans nodes once per (id, version, nodes)
+  let ownKeyCalls = 0;
+  const rawNodes = {
+    a: { id: "a", name: "A", tag: "div", parentId: "p", children: [], text: "", styles: {}, attrs: {}, classes: ["card", "card"] },
+    b: { id: "b", name: "B", tag: "div", parentId: "p", children: [], text: "", styles: {}, attrs: {}, classes: ["card", "btn"] },
+  };
+  const nodesProxy = new Proxy(rawNodes, {
+    ownKeys(target) { ownKeyCalls += 1; return Reflect.ownKeys(target); },
+  });
+  const doc1 = { id: "proj1", version: 5, nodes: nodesProxy } as any;
+  const usageIdx = createClassUsageIndex();
+  assert.equal(usageIdx.count(doc1, "card"), 2);
+  assert.equal(usageIdx.count(doc1, "btn"), 1);
+  assert.equal(usageIdx.count(doc1, "unused"), 0);
+  assert.equal(ownKeyCalls, 1, "nodes scanned once across multiple classUsage queries");
+
+  // Version change invalidates class usage cache
+  const doc2 = { id: "proj1", version: 6, nodes: { a: rawNodes.a } } as any;
+  assert.equal(usageIdx.count(doc2, "card"), 1);
+  assert.equal(usageIdx.count(doc2, "btn"), 0);
+
+  // Open comment badge indexing
+  const badges = indexOpenComments([
+    { id: "c1", nodeId: "n1", status: "open" },
+    { id: "c2", nodeId: "n1", status: "replied" },
+    { id: "c3", nodeId: "n1", status: "resolved" },
+    { id: "c4", nodeId: "n2", status: "resolved" },
+    { id: "c5", nodeId: "n3", status: "open" },
+  ] as any[]);
+  assert.deepEqual(badges.get("n1"), { count: 2, replied: true });
+  assert.equal(badges.get("n2"), undefined);
+  assert.deepEqual(badges.get("n3"), { count: 1, replied: false });
+});

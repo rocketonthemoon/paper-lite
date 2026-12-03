@@ -38,7 +38,7 @@ Prioritized performance opportunities identified during the codebase and MCP aud
 
 ## Medium Impact
 
-### 4. Index Comments, Class Usage Counts, and Base Class Styles in the Layers Panel & Inspector
+### 4. [Completed] Index Comments, Class Usage Counts, and Base Class Styles in the Layers Panel & Inspector
 - **Where:** `ui/src/editor/render.ts:28-35` (`baseStylesOf`, `effectiveClassStyles`, `classUsage`), `ui/src/editor/render.ts:470-527` (`iconFor`, `layerRows`)
 - **Root Cause:** On every render of the layers tree:
   - `layerRows()` runs `ed.comments.filter((c) => c.nodeId === id && ...)` per visible row ($O(\text{rows} \times \text{comments})$).
