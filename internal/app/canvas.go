@@ -250,6 +250,7 @@ func (a *App) assertCanNestLocked(parent *types.Layer, childTag string, artboard
 }
 
 func (a *App) insertChildLocked(parent *types.Layer, id string, index *int) {
+	a.History.TouchNode(parent.ID)
 	idx := len(parent.Children)
 	if index != nil {
 		idx = *index
@@ -278,6 +279,7 @@ func (a *App) syncLinkedChildrenLocked(s *types.Doc, abID string) {
 	for _, sib := range a.Linked.Artboards(s, ab.LinkedGroupID, rawNodes) {
 		if sib.ID != abID {
 			if liveSib := s.Nodes[sib.ID]; liveSib != nil {
+				a.History.TouchNode(sib.ID)
 				liveSib.Children = slices.Clone(ab.Children)
 			}
 		}
@@ -470,6 +472,7 @@ func (a *App) CreatePage(ctx context.Context, name, source string) (types.Layer,
 	var created types.Layer
 	err := a.History.Mutate(ctx, source, func(s *types.Doc) error {
 		page := model.EmptyPage(nextName, "")
+		a.History.TouchNode(page.ID)
 		s.Nodes[page.ID] = &page
 		s.Pages = append(slices.Clone(s.Pages), page.ID)
 		s.RootID = page.ID
@@ -543,6 +546,7 @@ func (a *App) UpdatePage(ctx context.Context, id string, name *string, index *in
 	err = a.History.Mutate(ctx, source, func(s *types.Doc) error {
 		p := s.Nodes[id]
 		if name != nil {
+			a.History.TouchNode(id)
 			p.Name = model.CleanName(*name, p.Name)
 		}
 		if index != nil {
@@ -606,6 +610,7 @@ func (a *App) DeletePage(ctx context.Context, id, source string) (string, error)
 					}
 				}
 				if len(otherSiblings) > 0 {
+					a.History.TouchNode(id)
 					pageNode.Children = slices.DeleteFunc(pageNode.Children, func(c string) bool { return c == abID })
 					a.detachLinkedArtboardLocked(s, abID, id, otherSiblings, nil)
 				}
@@ -636,6 +641,7 @@ func (a *App) DeletePage(ctx context.Context, id, source string) (string, error)
 					}
 				}
 			}
+			a.History.TouchNode(nid)
 			delete(s.Nodes, nid)
 		}
 		drop(id)
@@ -777,6 +783,7 @@ func (a *App) createNodeLocked(ctx context.Context, input CreateNodeInput, sourc
 		if len(classes) > 0 {
 			layer.Classes = classes
 		}
+		a.History.TouchNode(id)
 		s.Nodes[id] = layer
 		a.insertChildLocked(s.Nodes[parent.ID], id, input.Index)
 		created = history.CloneLayer(layer)
@@ -854,6 +861,7 @@ func (a *App) updateNodeLocked(ctx context.Context, id string, patch map[string]
 				if item.ID == rootID || item.ComponentRootID == rootID {
 					live := s.Nodes[nid]
 					if live != nil {
+						a.History.TouchNode(nid)
 						live.ComponentID = ""
 						live.ComponentRootID = ""
 						live.ComponentKey = ""
@@ -1094,6 +1102,7 @@ func (a *App) updateNodeLocked(ctx context.Context, id string, patch map[string]
 
 	var out *types.Layer
 	err = a.History.Mutate(ctx, source, func(s *types.Doc) error {
+		a.History.TouchNode(id)
 		n := s.Nodes[id]
 		if hasName {
 			n.Name = nextName
@@ -1129,6 +1138,7 @@ func (a *App) updateNodeLocked(ctx context.Context, id string, patch map[string]
 				oldParentID = *n.ParentID
 			}
 			if oldParent := s.Nodes[oldParentID]; oldParent != nil {
+				a.History.TouchNode(oldParentID)
 				oldParent.Children = slices.DeleteFunc(oldParent.Children, func(c string) bool { return c == id })
 				if oldParent.LinkedGroupID != "" && oldParent.ParentID != nil && a.isPageLocked(*oldParent.ParentID) {
 					a.syncLinkedChildrenOrDeferLocked(s, oldParent.ID)
@@ -1177,6 +1187,7 @@ func (a *App) updateNodeLocked(ctx context.Context, id string, patch map[string]
 						if x == nil || x.ComponentRootID != root {
 							return
 						}
+						a.History.TouchNode(nid)
 						x.ComponentID = ""
 						x.ComponentRootID = ""
 						x.ComponentKey = ""
@@ -1421,6 +1432,7 @@ func (a *App) detachLinkedArtboardLocked(s *types.Doc, id, pid string, siblings 
 	nextCanonical := siblings[0]
 	for _, cid := range target.Children {
 		if child := s.Nodes[cid]; child != nil && child.ParentID != nil && *child.ParentID == id {
+			a.History.TouchNode(cid)
 			newPID := nextCanonical.ID
 			child.ParentID = &newPID
 		}
@@ -1438,6 +1450,7 @@ func (a *App) detachLinkedArtboardLocked(s *types.Doc, id, pid string, siblings 
 	if removed != nil {
 		*removed = append(*removed, id)
 	}
+	a.History.TouchNode(id)
 	delete(s.Nodes, id)
 	a.Linked.Invalidate()
 
@@ -1454,6 +1467,7 @@ func (a *App) detachLinkedArtboardLocked(s *types.Doc, id, pid string, siblings 
 			if cur == nil {
 				return
 			}
+			a.History.TouchNode(nid)
 			cur.LinkedGroupID = ""
 			for _, c := range cur.Children {
 				clearGroup(c)
@@ -1511,6 +1525,7 @@ func (a *App) deleteNodeLocked(ctx context.Context, id, source string) ([]string
 			}
 		}
 		if pNode := s.Nodes[parentID]; pNode != nil {
+			a.History.TouchNode(parentID)
 			pNode.Children = slices.DeleteFunc(pNode.Children, func(c string) bool { return c == id })
 			a.syncLinkedChildrenOrDeferLocked(s, parentID)
 		}
@@ -1547,6 +1562,7 @@ func (a *App) deleteNodeLocked(ctx context.Context, id, source string) ([]string
 				}
 			}
 			removed = append(removed, nid)
+			a.History.TouchNode(nid)
 			delete(s.Nodes, nid)
 		}
 		drop(id)
@@ -1565,7 +1581,10 @@ func (a *App) DuplicateNode(ctx context.Context, id, source string) (*types.Laye
 	prev := a.activeCtx
 	a.activeCtx = ctx
 	defer func() { a.activeCtx = prev }()
+	return a.duplicateNodeLocked(ctx, id, source, nil)
+}
 
+func (a *App) duplicateNodeLocked(ctx context.Context, id, source string, meta *history.EditMeta) (*types.Layer, error) {
 	if a.isPageLocked(id) {
 		return nil, model.NewHttpError(400, "Pages cannot be duplicated")
 	}
@@ -1578,8 +1597,7 @@ func (a *App) DuplicateNode(ctx context.Context, id, source string) (*types.Laye
 		parentID = *node.ParentID
 	}
 
-	var meta *history.EditMeta
-	if source != "mcp" {
+	if meta == nil && source != "mcp" {
 		meta = &history.EditMeta{Tool: "Duplicate", Target: node.Name}
 	}
 
@@ -1612,6 +1630,7 @@ func (a *App) DuplicateNode(ctx context.Context, id, source string) (*types.Laye
 					cloned.ComponentOverrides = nil
 				}
 			}
+			a.History.TouchNode(nid)
 			s.Nodes[nid] = cloned
 			children := make([]string, 0, len(src.Children))
 			for _, c := range src.Children {
@@ -1784,6 +1803,7 @@ func (a *App) CreateArtboard(ctx context.Context, opts CreateArtboardOpts, sourc
 				if groupID == "" {
 					groupID = model.NewID()
 				}
+				a.History.TouchNode(srcNode.ID)
 				srcNode.LinkedGroupID = groupID
 				seen := map[string]bool{}
 				var stamp func(nid string)
@@ -1797,6 +1817,7 @@ func (a *App) CreateArtboard(ctx context.Context, opts CreateArtboardOpts, sourc
 						return
 					}
 					if nid != srcNode.ID {
+						a.History.TouchNode(nid)
 						n.LinkedGroupID = groupID
 					}
 					for _, c := range n.Children {
@@ -2012,6 +2033,7 @@ func (a *App) addSubtreeLocked(
 		node.Classes = kept
 	}
 
+	a.History.TouchNode(id)
 	a.state.Nodes[id] = node
 	a.insertChildLocked(a.state.Nodes[parent.ID], id, index)
 	if isTopArtboard && abCursor != nil {
@@ -2676,4 +2698,409 @@ func intFromAny(v any) int {
 	default:
 		return 0
 	}
+}
+
+// StyleUpdateItem describes one batch entry for UpdateStyles.
+type StyleUpdateItem struct {
+	NodeIDs []string
+	Styles  map[string]any
+}
+
+// UpdateStyles applies style patches across multiple node lists in one undo step.
+func (a *App) UpdateStyles(ctx context.Context, updates []StyleUpdateItem, lint bool, source string) (touched []string, hints []string, err error) {
+	if source == "" {
+		source = "mcp"
+	}
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+
+	var targetIDs []string
+	styleProps := map[string]struct{}{}
+	var firstKeys []string
+	for _, u := range updates {
+		targetIDs = append(targetIDs, u.NodeIDs...)
+		for k := range u.Styles {
+			if _, seen := styleProps[k]; !seen {
+				styleProps[k] = struct{}{}
+				if len(firstKeys) < 3 {
+					firstKeys = append(firstKeys, k)
+				}
+			}
+		}
+	}
+	targetName := fmt.Sprintf("%d layers", len(targetIDs))
+	if len(targetIDs) == 1 && a.state != nil && a.state.Nodes[targetIDs[0]] != nil {
+		targetName = a.state.Nodes[targetIDs[0]].Name
+	}
+
+	err = a.runBatchLocked(ctx, source, func() error {
+		for _, u := range updates {
+			for _, id := range u.NodeIDs {
+				n, err := a.updateNodeLocked(ctx, id, map[string]any{"styles": u.Styles}, source, nil)
+				if err != nil {
+					return err
+				}
+				touched = append(touched, n.ID)
+			}
+		}
+		return nil
+	}, &history.EditMeta{
+		Tool:    "update_styles",
+		Target:  targetName,
+		NodeIDs: targetIDs,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	a.Presence.Touch(ctx, touched, "update_styles", strings.Join(firstKeys, ", "))
+	if len(styleProps) > 0 {
+		hints = a.DesignSystem.RootCssHints(touched, a.state, designtokens.LintOptions{Lint: &lint, Props: styleProps})
+	}
+	return touched, hints, nil
+}
+
+// NodeBatchUpdateItem describes one entry for UpdateNodeBatch.
+type NodeBatchUpdateItem struct {
+	NodeID string
+	Patch  map[string]any
+}
+
+// UpdateNodeBatch applies heterogeneous patches to multiple nodes in one undo step.
+func (a *App) UpdateNodeBatch(ctx context.Context, updates []NodeBatchUpdateItem, source string) (updated []*types.Layer, hints []string, err error) {
+	if source == "" {
+		source = "mcp"
+	}
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+
+	targetIDs := make([]string, len(updates))
+	styleProps := map[string]struct{}{}
+	hasStyles := false
+	for i, u := range updates {
+		targetIDs[i] = u.NodeID
+		if st := asAnyMap(u.Patch["styles"]); st != nil {
+			hasStyles = true
+			for k := range st {
+				styleProps[k] = struct{}{}
+			}
+		}
+	}
+	targetName := fmt.Sprintf("%d layers", len(targetIDs))
+	if len(targetIDs) == 1 {
+		if nm, ok := updates[0].Patch["name"].(string); ok && nm != "" {
+			targetName = nm
+		} else if a.state != nil && a.state.Nodes[targetIDs[0]] != nil {
+			targetName = a.state.Nodes[targetIDs[0]].Name
+		} else {
+			targetName = ""
+		}
+	}
+
+	err = a.runBatchLocked(ctx, source, func() error {
+		for _, u := range updates {
+			n, err := a.updateNodeLocked(ctx, u.NodeID, u.Patch, source, nil)
+			if err != nil {
+				return err
+			}
+			updated = append(updated, n)
+		}
+		return nil
+	}, &history.EditMeta{
+		Tool:    "update_node",
+		Target:  targetName,
+		NodeIDs: targetIDs,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	a.Presence.Touch(ctx, targetIDs, "update_node", targetName)
+	if hasStyles {
+		hints = a.DesignSystem.RootCssHints(targetIDs, a.state, designtokens.LintOptions{Props: styleProps})
+	}
+	return updated, hints, nil
+}
+
+// TextUpdateItem describes one entry for SetTextContent.
+type TextUpdateItem struct {
+	NodeID string
+	Text   string
+}
+
+// SetTextContent sets text on one or more layers in a single undo step.
+func (a *App) SetTextContent(ctx context.Context, updates []TextUpdateItem, source string) (int, error) {
+	if source == "" {
+		source = "mcp"
+	}
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+
+	targetIDs := make([]string, len(updates))
+	for i, u := range updates {
+		targetIDs[i] = u.NodeID
+	}
+	targetName := fmt.Sprintf("%d layers", len(targetIDs))
+	if len(targetIDs) == 1 && a.state != nil && a.state.Nodes[targetIDs[0]] != nil {
+		targetName = a.state.Nodes[targetIDs[0]].Name
+	} else if len(targetIDs) == 1 {
+		targetName = ""
+	}
+
+	err := a.runBatchLocked(ctx, source, func() error {
+		for _, u := range updates {
+			if _, err := a.updateNodeLocked(ctx, u.NodeID, map[string]any{"text": u.Text}, source, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, &history.EditMeta{
+		Tool:    "set_text_content",
+		Target:  targetName,
+		NodeIDs: targetIDs,
+	})
+	if err != nil {
+		return 0, err
+	}
+	a.Presence.Touch(ctx, targetIDs, "set_text_content", targetName)
+	return len(updates), nil
+}
+
+// RenameUpdateItem describes one entry for RenameNodes.
+type RenameUpdateItem struct {
+	NodeID string
+	Name   string
+}
+
+// RenameNodes renames one or more layers in a single undo step.
+func (a *App) RenameNodes(ctx context.Context, updates []RenameUpdateItem, source string) (int, error) {
+	if source == "" {
+		source = "mcp"
+	}
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+
+	targetIDs := make([]string, len(updates))
+	for i, u := range updates {
+		targetIDs[i] = u.NodeID
+	}
+	targetName := fmt.Sprintf("%d layers", len(updates))
+	if len(updates) == 1 {
+		targetName = updates[0].Name
+	}
+
+	err := a.runBatchLocked(ctx, source, func() error {
+		for _, u := range updates {
+			if _, err := a.updateNodeLocked(ctx, u.NodeID, map[string]any{"name": u.Name}, source, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, &history.EditMeta{
+		Tool:    "rename_nodes",
+		Target:  targetName,
+		NodeIDs: targetIDs,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(updates), nil
+}
+
+// DuplicateNodes duplicates nodeIDs next to the originals in one undo step.
+func (a *App) DuplicateNodes(ctx context.Context, nodeIDs []string, source string) ([]*types.Layer, error) {
+	if source == "" {
+		source = "mcp"
+	}
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+
+	targetName := fmt.Sprintf("%d layers", len(nodeIDs))
+	if len(nodeIDs) == 1 {
+		if a.state != nil && a.state.Nodes[nodeIDs[0]] != nil {
+			targetName = a.state.Nodes[nodeIDs[0]].Name
+		} else {
+			targetName = ""
+		}
+	}
+
+	var created []*types.Layer
+	var createdIDs []string
+	err := a.runBatchLocked(ctx, source, func() error {
+		for _, id := range nodeIDs {
+			dup, err := a.duplicateNodeLocked(ctx, id, source, nil)
+			if err != nil {
+				return err
+			}
+			created = append(created, dup)
+			createdIDs = append(createdIDs, dup.ID)
+		}
+		return nil
+	}, &history.EditMeta{
+		Tool:   "duplicate_nodes",
+		Target: targetName,
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.Presence.Touch(ctx, createdIDs, "duplicate_nodes", targetName)
+	return created, nil
+}
+
+// DeleteArtboard validates nodeID is a top-level artboard and deletes it in one undo step.
+func (a *App) DeleteArtboard(ctx context.Context, nodeID, source string) ([]string, error) {
+	if source == "" {
+		source = "mcp"
+	}
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+
+	var n *types.Layer
+	if a.state != nil {
+		n = a.state.Nodes[nodeID]
+	}
+	if n == nil {
+		return nil, model.NewHttpError(404, fmt.Sprintf(`Node "%s" not found`, nodeID))
+	}
+	if n.ParentID == nil || !a.isPageLocked(*n.ParentID) {
+		return nil, model.NewHttpError(400, fmt.Sprintf(`Node "%s" is not an artboard (artboards are direct children of a page — see get_basic_info's artboards list)`, nodeID))
+	}
+	targetName := n.Name
+	if targetName == "" {
+		targetName = "Artboard"
+	}
+	var deleted []string
+	err := a.runBatchLocked(ctx, source, func() error {
+		d, err := a.deleteNodeLocked(ctx, nodeID, source)
+		if err != nil {
+			return err
+		}
+		deleted = d
+		return nil
+	}, &history.EditMeta{
+		Tool:   "delete_artboard",
+		Target: targetName,
+	})
+	return deleted, err
+}
+
+// DeleteNodes verifies all nodeIDs exist, then deletes them (and descendants) in one undo step.
+func (a *App) DeleteNodes(ctx context.Context, nodeIDs []string, source string) ([]string, error) {
+	if source == "" {
+		source = "mcp"
+	}
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+
+	var missing []string
+	for _, id := range nodeIDs {
+		if a.state == nil || a.state.Nodes[id] == nil {
+			missing = append(missing, fmt.Sprintf(`"%s"`, id))
+		}
+	}
+	if len(missing) > 0 {
+		plural := ""
+		if len(missing) > 1 {
+			plural = "s"
+		}
+		return nil, model.NewHttpError(404, fmt.Sprintf("Node%s %s not found; nothing was deleted", plural, strings.Join(missing, ", ")))
+	}
+
+	targetName := fmt.Sprintf("%d layers", len(nodeIDs))
+	if len(nodeIDs) == 1 {
+		targetName = a.state.Nodes[nodeIDs[0]].Name
+		if targetName == "" {
+			targetName = "Layer"
+		}
+	}
+
+	var deleted []string
+	err := a.runBatchLocked(ctx, source, func() error {
+		for _, id := range nodeIDs {
+			if a.state.Nodes[id] == nil {
+				continue
+			}
+			d, err := a.deleteNodeLocked(ctx, id, source)
+			if err != nil {
+				return err
+			}
+			deleted = append(deleted, d...)
+		}
+		return nil
+	}, &history.EditMeta{
+		Tool:   "delete_nodes",
+		Target: targetName,
+	})
+	return deleted, err
+}
+
+// MoveNodes deduplicates nodeIDs and reparents them into parentID in order within one undo step.
+func (a *App) MoveNodes(ctx context.Context, given []string, parentID string, index *int, source string) (int, error) {
+	if source == "" {
+		source = "mcp"
+	}
+	seen := map[string]bool{}
+	nodeIDs := make([]string, 0, len(given))
+	for _, id := range given {
+		if !seen[id] {
+			seen[id] = true
+			nodeIDs = append(nodeIDs, id)
+		}
+	}
+
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+
+	targetName := fmt.Sprintf("%d layers", len(nodeIDs))
+	if len(nodeIDs) == 1 {
+		if a.state != nil && a.state.Nodes[nodeIDs[0]] != nil {
+			targetName = a.state.Nodes[nodeIDs[0]].Name
+		} else {
+			targetName = ""
+		}
+	}
+
+	err := a.runBatchLocked(ctx, source, func() error {
+		for i, id := range nodeIDs {
+			patch := map[string]any{"parentId": parentID}
+			if index != nil {
+				patch["index"] = *index + i
+			}
+			if _, err := a.updateNodeLocked(ctx, id, patch, source, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, &history.EditMeta{
+		Tool:    "move_nodes",
+		Target:  targetName,
+		NodeIDs: nodeIDs,
+	})
+	if err != nil {
+		return 0, err
+	}
+	a.Presence.Touch(ctx, nodeIDs, "move_nodes", targetName)
+	return len(nodeIDs), nil
 }

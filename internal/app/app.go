@@ -232,6 +232,7 @@ func New(cfg Config) (*App, error) {
 
 	a.History = history.NewManager(history.Deps{
 		GetState:             getState,
+		GetStateSnapshot:     a.PublishedState,
 		GetWorkspaceProjects: a.Projects.GetWorkspaceProjects,
 		ProjectColors:        DefaultProjectColors,
 		IsPage:               isPage,
@@ -1086,6 +1087,150 @@ func (a *App) FocusNodes(ctx context.Context, ids []string, zoom bool) error {
 	a.docMu.Unlock()
 	a.SSE.SendEvent("focus", map[string]any{"ids": ids, "zoom": zoom})
 	return nil
+}
+
+// LastHistoryID returns the most recent timeline entry ID, or nil when empty.
+func (a *App) LastHistoryID() *string {
+	hs := a.History.GetHistoryState()
+	if len(hs.Timeline) == 0 {
+		return nil
+	}
+	id := hs.Timeline[len(hs.Timeline)-1].ID
+	return &id
+}
+
+// ExportCode renders a node/page as standalone "jsx" or "html" under docMu.
+func (a *App) ExportCode(format, nodeID string) (string, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.Export.ExportCode(format, nodeID)
+}
+
+// OpenCommentCount returns the number of agent-visible unresolved comments.
+func (a *App) OpenCommentCount() int {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.Comments.OpenCommentCount()
+}
+
+// MCPGetComments lists reviewer comments for MCP under docMu.
+func (a *App) MCPGetComments(opts comments.MCPGetCommentsOptions) []map[string]any {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.Comments.MCPGetComments(opts)
+}
+
+// ReplyComment appends a reply to a comment thread under docMu.
+func (a *App) ReplyComment(id string, opts comments.ReplyOptions) (comments.ReplyResult, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.Comments.ReplyComment(id, opts)
+}
+
+// UpdateComment updates comment thread status/visibility under docMu.
+func (a *App) UpdateComment(id string, opts comments.UpdateOptions) (types.Comment, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.Comments.UpdateComment(id, opts)
+}
+
+// ListComments lists comments under docMu.
+func (a *App) ListComments(opts comments.ListOptions) []types.Comment {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.Comments.ListComments(opts)
+}
+
+// AddComment attaches a new comment thread under docMu.
+func (a *App) AddComment(opts comments.AddCommentOptions) (types.Comment, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.Comments.AddComment(opts)
+}
+
+// DeleteComment removes a comment thread under docMu.
+func (a *App) DeleteComment(id string) error {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.Comments.DeleteComment(id)
+}
+
+// MCPReplyComment enforces agent visibility and replies to a comment thread under docMu.
+func (a *App) MCPReplyComment(ctx context.Context, id, text string, linkStep, reopen bool) (comments.ReplyResult, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	if _, err := a.Comments.AgentVisibleComment(id); err != nil {
+		return comments.ReplyResult{}, err
+	}
+	author := "Agent"
+	if store := history.MCPFromContext(ctx); store != nil && store.Agent != nil && store.Agent.Name != "" {
+		author = store.Agent.Name
+	}
+	return a.Comments.ReplyComment(id, comments.ReplyOptions{
+		Text:     text,
+		Author:   author,
+		LinkStep: linkStep,
+		Reopen:   reopen,
+	})
+}
+
+// MCPResolveComment enforces agent visibility and marks a comment thread resolved under docMu.
+func (a *App) MCPResolveComment(id string) (types.Comment, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	if _, err := a.Comments.AgentVisibleComment(id); err != nil {
+		return types.Comment{}, err
+	}
+	st := "resolved"
+	return a.Comments.UpdateComment(id, comments.UpdateOptions{Status: &st})
+}
+
+// SaveCheckpoint creates and commits a named checkpoint under docMu.
+func (a *App) SaveCheckpoint(name string, auto bool, kind string) types.Checkpoint {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.History.CreateCheckpoint(name, auto, kind)
+}
+
+// GitStatus returns remote sync status, branch, and checkpoint count.
+func (a *App) GitStatus() (history.GitStatusResponse, error) {
+	return a.History.GitStatus()
+}
+
+// GitPush pushes checkpoints to the active project's connected git remote.
+func (a *App) GitPush(ctx context.Context) (checkpoint.PushResult, error) {
+	return a.History.GitPush(ctx)
+}
+
+// GitPull pulls checkpoints from the active project's connected git remote.
+func (a *App) GitPull(ctx context.Context) (history.GitPullResponse, error) {
+	return a.History.GitPull(ctx)
+}
+
+// LinkedSiblings returns the IDs of all other linked artboards sharing artboardID's group.
+func (a *App) LinkedSiblings(doc *types.Doc, artboardID string) []string {
+	if doc == nil {
+		return nil
+	}
+	ab := doc.Nodes[artboardID]
+	if ab == nil || ab.LinkedGroupID == "" {
+		return nil
+	}
+	var out []string
+	for _, pid := range doc.Pages {
+		page := doc.Nodes[pid]
+		if page == nil {
+			continue
+		}
+		for _, cid := range page.Children {
+			if cid != artboardID {
+				if sib := doc.Nodes[cid]; sib != nil && sib.LinkedGroupID == ab.LinkedGroupID {
+					out = append(out, cid)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // helper so maps import stays available if needed later
