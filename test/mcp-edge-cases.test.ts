@@ -512,6 +512,44 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     );
   });
 
+
+  await t.test("upload_asset refuses >4 KB dataBase64 and POST /api/assets supports multipart & raw binary", async () => {
+    const bigB64 = Buffer.alloc(4097, 0x41).toString("base64");
+    await assert.rejects(
+      call("upload_asset", { fileName: "huge.png", dataBase64: bigB64 }),
+      /Refusing dataBase64.*curl -sS -F/,
+    );
+
+    // Multipart upload (equivalent to `curl -F "file=@..." /api/assets`)
+    const jpgBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+    const fd = new FormData();
+    fd.append("file", new Blob([jpgBytes], { type: "image/jpeg" }), "generated-hero.jpg");
+    fd.append("kind", "asset");
+    const mpRes = await fetch(`${srv.baseUrl}/api/assets`, { method: "POST", body: fd });
+    assert.equal(mpRes.status, 200);
+    const mpJson: any = await mpRes.json();
+    assert.equal(mpJson.name, "generated-hero.jpg");
+    assert.equal(mpJson.format, "jpg");
+    assert.equal(mpJson.kind, "asset");
+    const mpGot = Buffer.from(await (await fetch(mpJson.url)).arrayBuffer());
+    assert.equal(Buffer.compare(mpGot, jpgBytes), 0);
+
+    // Raw binary upload (equivalent to `curl --data-binary @... -H "Content-Type: image/png" /api/assets?fileName=...`)
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01, 0x02]);
+    const rawRes = await fetch(`${srv.baseUrl}/api/assets?fileName=raw-art&kind=reference`, {
+      method: "POST",
+      headers: { "content-type": "image/png" },
+      body: pngBytes,
+    });
+    assert.equal(rawRes.status, 200);
+    const rawJson: any = await rawRes.json();
+    assert.equal(rawJson.name, "raw-art.png");
+    assert.equal(rawJson.format, "png");
+    assert.equal(rawJson.kind, "reference");
+    const rawGot = Buffer.from(await (await fetch(rawJson.url)).arrayBuffer());
+    assert.equal(Buffer.compare(rawGot, pngBytes), 0);
+  });
+
   await t.test("linked artboards: deleting one sibling keeps shared layers for the other, and deleting the remaining one never crashes", async () => {
     const desk = await call("create_artboard", { name: "Desk", width: 1280, height: "fit-content" });
     const mob = await call("create_artboard", { name: "Mob", width: 390, height: "fit-content", linkedTo: desk.id });

@@ -99,7 +99,7 @@ Browse the interactive tool reference and guides at [weftdesign.vercel.app](http
 | Components | `list_components`, `create_component`, `instantiate_component`, `update_component`, `delete_component` |
 | Root CSS & design tokens | `get_root_css`, `update_root_css`, `import_root_css`, `export_design_tokens`, `import_design_tokens` |
 | Icons | `register_icons`, `list_icons`, `delete_icon` |
-| Assets | `list_assets`, `upload_asset` (`url`, `filePath`, or `dataBase64`), `remove_asset` |
+| Assets | `list_assets`, `upload_asset` (`url`, `filePath`, or `<= 4 KB` `dataBase64`; larger local files via `POST /api/assets` multipart/binary), `remove_asset` |
 | Comments & collaboration | `get_comments`, `reply_to_comment`, `resolve_comment`, `finish_working_on_nodes`, `set_session_title` |
 | Checkpoints & history | `save_checkpoint`, `list_checkpoints`, `restore_checkpoint`, `list_history`, `undo`, `redo` |
 | Git remote | `git_status`, `git_push`, `git_pull` |

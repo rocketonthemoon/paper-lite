@@ -9,7 +9,11 @@ import { HttpError, newId } from "./model.ts";
 import { renameWithRetry } from "./fonts.ts";
 import type { Asset } from "./types.ts";
 
-const MAX_BYTES = 25 * 1024 * 1024;
+export const MAX_ASSET_BYTES = 25 * 1024 * 1024;
+// Cap base64 payloads sent through the MCP upload_asset tool so agents cannot burn huge amounts of LLM tokens
+// encoding generated/local images — larger files belong on HTTP multipart/binary POST /api/assets, url, or filePath.
+export const MAX_MCP_BASE64_BYTES = 4096;
+const MAX_BYTES = MAX_ASSET_BYTES;
 const FETCH_TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 5;
 
@@ -128,6 +132,91 @@ function sniffFormat(buf: Buffer): { ext: string; mime: string } | null {
     return { ext: "svg", mime: "image/svg+xml" };
   }
   return null;
+}
+
+export function inferUploadMeta(buf: Buffer, opts: { fileName?: string, contentType?: string } = {}): { fileName: string, mime?: string } {
+  const headerMime = (opts.contentType || "").split(";")[0].trim().toLowerCase();
+  const genericMime = !headerMime || headerMime === "application/octet-stream" || headerMime === "binary/octet-stream";
+  const sniffed = sniffFormat(buf);
+  const extFromMime = !genericMime ? MIME_TO_EXT[headerMime] : undefined;
+  const inferredExt = extFromMime || sniffed?.ext || "";
+  const resolvedMime = (!genericMime ? headerMime : undefined) || sniffed?.mime;
+  const cleanBase = path.basename(String(opts.fileName || "asset")).replace(/[^\w.\-]/g, "_").slice(0, 180) || "asset";
+  const hasExt = Boolean(path.extname(cleanBase));
+  return {
+    fileName: hasExt || !inferredExt ? cleanBase : `${cleanBase}.${inferredExt}`,
+    mime: resolvedMime,
+  };
+}
+
+export function parseMultipartAsset(body: Buffer, contentType: string): {
+  fileName?: string;
+  mime?: string;
+  kind?: "asset" | "reference";
+  data: Buffer;
+} {
+  const match = /(?:^|;\s*)boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(contentType);
+  const boundary = match?.[1] || match?.[2];
+  if (!boundary) throw new HttpError(400, "Missing multipart boundary in Content-Type");
+
+  const delim = Buffer.from(`--${boundary}`);
+  const headerSep = Buffer.from("\r\n\r\n");
+  let pos = body.indexOf(delim);
+  if (pos === -1) throw new HttpError(400, "Malformed multipart body: boundary not found");
+
+  let filePart: { data: Buffer, fileName?: string, mime?: string } | null = null;
+  let fieldFileName: string | undefined;
+  let fieldKind: "asset" | "reference" | undefined;
+
+  while (pos !== -1) {
+    pos += delim.length;
+    if (body.subarray(pos, pos + 2).equals(Buffer.from("--"))) break;
+    if (body.subarray(pos, pos + 2).equals(Buffer.from("\r\n"))) pos += 2;
+
+    const headerEnd = body.indexOf(headerSep, pos);
+    if (headerEnd === -1) break;
+    const rawHeaders = body.subarray(pos, headerEnd).toString("utf8");
+    const contentStart = headerEnd + headerSep.length;
+    const nextBoundary = body.indexOf(delim, contentStart);
+    if (nextBoundary === -1) break;
+
+    let contentEnd = nextBoundary;
+    if (contentEnd >= 2 && body[contentEnd - 2] === 0x0d && body[contentEnd - 1] === 0x0a) contentEnd -= 2;
+    const partData = body.subarray(contentStart, contentEnd);
+
+    const dispLine = /^content-disposition:\s*([^\r\n]+)/im.exec(rawHeaders)?.[1] || "";
+    const typeLine = /^content-type:\s*([^\r\n]+)/im.exec(rawHeaders)?.[1] || "";
+    const fieldName = /\bname="([^"]+)"/i.exec(dispLine)?.[1];
+    const partFileName = filenameFromDisposition(dispLine);
+
+    if (partFileName !== null || fieldName === "file" || typeLine) {
+      if (!filePart || fieldName === "file") {
+        filePart = {
+          data: partData,
+          fileName: partFileName || undefined,
+          mime: typeLine ? typeLine.split(";")[0].trim().toLowerCase() : undefined,
+        };
+      }
+    } else if (fieldName === "kind") {
+      const val = partData.toString("utf8").trim();
+      if (val === "reference" || val === "asset") fieldKind = val;
+    } else if (fieldName === "fileName" || fieldName === "filename") {
+      const val = partData.toString("utf8").trim();
+      if (val) fieldFileName = val;
+    }
+
+    pos = nextBoundary;
+  }
+
+  if (!filePart || !filePart.data.length) {
+    throw new HttpError(400, 'Missing non-empty file part in multipart/form-data (use field name "file", e.g. curl -F "file=@image.jpg")');
+  }
+  return {
+    data: filePart.data,
+    fileName: fieldFileName || filePart.fileName,
+    mime: filePart.mime,
+    kind: fieldKind,
+  };
 }
 
 function filenameFromDisposition(header: string | null): string | null {
