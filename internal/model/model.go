@@ -123,6 +123,14 @@ func AsHttpError(err error) *HttpError {
 	if errors.As(err, &ve) {
 		return NewHttpError(ve.Status, ve.Message)
 	}
+	type statusError interface {
+		error
+		HTTPStatus() int
+	}
+	var se statusError
+	if errors.As(err, &se) {
+		return NewHttpError(se.HTTPStatus(), se.Error())
+	}
 	return NewHttpError(400, err.Error())
 }
 
