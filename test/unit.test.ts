@@ -1177,3 +1177,74 @@ test("mcp: get_computed_styles synthetic fallback resolves kebab-case keys, scop
     await mcp.close();
   }
 });
+
+test("ui css-cache: caches rootParts and untouched artboards across subtree edits, reorders, and prunes", async () => {
+  const { createCanvasCssCache } = await import("../ui/src/editor/css-cache.ts");
+  const { WeftRootCss } = await import("../shared/root-css.ts");
+
+  let rootCalls = 0;
+  const layerCalls: string[] = [];
+  const cache = createCanvasCssCache({
+    canvasCssParts(root, scope) {
+      rootCalls += 1;
+      return WeftRootCss.canvasCssParts(root, scope);
+    },
+    layerCss(layers, scope, selectorOf) {
+      if (layers[0]) layerCalls.push(layers[0][0]);
+      return WeftRootCss.layerCss(layers, scope, selectorOf);
+    },
+  });
+
+  const root = { vars: { "--bg": "#ffffff" }, rules: [] };
+  const ab1 = { id: "ab1", name: "A", tag: "div", parentId: "p1", children: ["c1"], styles: { width: "400px" }, attrs: {}, text: "" };
+  const c1 = { id: "c1", name: "C1", tag: "p", parentId: "ab1", children: [], styles: { color: "red" }, attrs: {}, text: "hi" };
+  const ab2 = { id: "ab2", name: "B", tag: "div", parentId: "p1", children: ["c2"], styles: { width: "400px" }, attrs: {}, text: "" };
+  const c2 = { id: "c2", name: "C2", tag: "p", parentId: "ab2", children: [], styles: { color: "blue" }, attrs: {}, text: "yo" };
+  const nodes: Record<string, any> = { ab1, c1, ab2, c2 };
+  const sel = (id: string) => `.wn-${id}`;
+
+  // Initial pass computes root and both artboards once.
+  assert.equal(cache.rootParts(root, "#world").changed, true);
+  assert.equal(cache.artboardCss(nodes, "ab1", "#world", sel).changed, true);
+  assert.equal(cache.artboardCss(nodes, "ab2", "#world", sel).changed, true);
+  assert.equal(rootCalls, 1);
+  assert.deepEqual(layerCalls, ["ab1", "ab2"]);
+
+  // Unchanged render hits cache for root and all artboards.
+  assert.equal(cache.rootParts(root, "#world").changed, false);
+  assert.equal(cache.artboardCss(nodes, "ab1", "#world", sel).changed, false);
+  assert.equal(cache.artboardCss(nodes, "ab2", "#world", sel).changed, false);
+  assert.equal(rootCalls, 1);
+  assert.deepEqual(layerCalls, ["ab1", "ab2"]);
+
+  // Replacing child c1 in ab1 invalidates only ab1, leaving ab2 cached.
+  nodes.c1 = { ...c1, styles: { color: "green" } };
+  const r1 = cache.artboardCss(nodes, "ab1", "#world", sel);
+  const r2 = cache.artboardCss(nodes, "ab2", "#world", sel);
+  assert.equal(r1.changed, true);
+  assert.match(r1.css, /color: green/);
+  assert.equal(r2.changed, false);
+  assert.deepEqual(layerCalls, ["ab1", "ab2", "ab1"]);
+
+  // Adding/reordering children under ab1 invalidates ab1 even when ab1.styles is unchanged.
+  const c3 = { id: "c3", name: "C3", tag: "span", parentId: "ab1", children: [], styles: { fontSize: "12px" }, attrs: {}, text: "!" };
+  nodes.c3 = c3;
+  nodes.ab1 = { ...ab1, children: ["c1", "c3"] };
+  const r1b = cache.artboardCss(nodes, "ab1", "#world", sel);
+  assert.equal(r1b.changed, true);
+  assert.match(r1b.css, /font-size: 12px/);
+  assert.equal(cache.artboardCss(nodes, "ab2", "#world", sel).changed, false);
+  assert.deepEqual(layerCalls, ["ab1", "ab2", "ab1", "ab1"]);
+
+  // Root CSS replacement invalidates rootParts.
+  const root2 = { vars: { "--bg": "#000000" }, rules: [] };
+  const rp2 = cache.rootParts(root2, "#world");
+  assert.equal(rp2.changed, true);
+  assert.match(rp2.head, /--bg: #000000/);
+  assert.equal(rootCalls, 2);
+
+  // Prune drops inactive artboards so switching back rebuilds cleanly.
+  cache.prune(new Set(["ab1"]));
+  assert.equal(cache.artboardCss(nodes, "ab2", "#world", sel).changed, true);
+  assert.deepEqual(layerCalls, ["ab1", "ab2", "ab1", "ab1", "ab2"]);
+});

@@ -9,7 +9,8 @@ import { shareSelection, startEdit } from "./selection.ts";
 import { renderPages } from "./pages.ts";
 import { renderCommentPins, renderCommentsPanel, updateCommentsBadge } from "./comments.ts";
 import { alignContextModel, renderGuidesOverlay } from "./guides.ts";
-import type { Layer, Comment } from "../../../server/types.ts";
+import { createCanvasCssCache } from "./css-cache.ts";
+import type { Layer, Comment, RootCss } from "../../../server/types.ts";
 export type OverlayLabel = { id: string, name: string, dim: string, vp: number | null, sel: boolean, occluded: boolean, x: number, y: number, maxW: number };
 export type OverlayCtx = { name: string, preview: boolean, canFlex: boolean, isFlex: boolean, multiCount: number, canAlign: boolean, canDistribute: boolean, canTidy: boolean, canWrapFlex: boolean };
 export type OverlayBox = { x: number, y: number, w: number, h: number, color: string };
@@ -23,7 +24,8 @@ export type LayerRow = { id: string, name: string, depth: number, twist: string,
 // shared/root-css.ts exactly like on the server. The canvas renders it as a real stylesheet scoped to the world, with each
 // layer's own styles as a rule between the base classes and the state / media / nested rules, the same cascade as
 // the exported components.css. Layer classes are prefixed (wc-card) so they can't pick up the editor's own CSS.
-export const rootOf = () => ed.S?.rootCss || { vars: {}, rules: [] };
+const EMPTY_ROOT: RootCss = { vars: {}, rules: [] };
+export const rootOf = () => ed.S?.rootCss || EMPTY_ROOT;
 export const definedClassList = () => WeftRootCss.definedClasses(rootOf());
 export const baseStylesOf = (name: string): Record<string, string> => Object.assign({}, ...rootOf().rules.filter((r) => !r.media && r.selector === `.${name}`).map((r) => r.styles));
 export const effectiveClassStyles = (n: Layer): Record<string, string> => Object.assign({}, ...(n.classes || []).map((c) => baseStylesOf(c)));
@@ -36,8 +38,11 @@ export const classUsage = (name: string) => Object.values(ed.S?.nodes || {}).fil
 
 function scopedSheet(key: string) {
   let el = document.getElementById(key);
-  if (!el) { el = document.createElement("style"); el.id = key; document.head.append(el); }
-  return el;
+  if (el) return { el, created: false };
+  el = document.createElement("style");
+  el.id = key;
+  document.head.append(el);
+  return { el, created: true };
 }
 // Layers under the given roots, as [id, own styles] for the canvas stylesheet.
 export function layerStyleList(nodes: Record<string, Layer>, rootIds: string[]): [string, Record<string, string>][] {
@@ -139,25 +144,31 @@ function syncChildEls(nodes: Record<string, Layer>, childIds: string[], parent: 
 // data-node-id attribute: when a sheet changes, the browser then re-styles only elements with the classes it
 // mentions, instead of every element on the canvas.
 const NODE_CLASS = "wn-";
+const nodeCssSelector = (id: string) => `.${NODE_CLASS}${id}`;
+const canvasCssCache = createCanvasCssCache();
 function renderCanvasCss() {
   const S = ed.S;
   if (!S) return;
-  const { head, tail } = WeftRootCss.canvasCssParts(rootOf(), "#world");
-  const headEl = scopedSheet("canvas-css");
-  if (headEl.textContent !== head) headEl.textContent = head;
-  const tailEl = scopedSheet("canvas-css-tail");
+  const { head, tail, changed: rootChanged } = canvasCssCache.rootParts(rootOf(), "#world");
+  const { el: headEl, created: headCreated } = scopedSheet("canvas-css");
+  if ((headCreated || rootChanged) && headEl.textContent !== head) headEl.textContent = head;
+  const { el: tailEl, created: tailCreated } = scopedSheet("canvas-css-tail");
   if (headEl.nextElementSibling !== tailEl && !((headEl.nextElementSibling as HTMLElement | null))?.dataset.artboardCss) headEl.after(tailEl);
+  const activeIds = S.nodes[S.rootId].children;
   const keep = new Set();
-  for (const ab of S.nodes[S.rootId].children) {
+  const activeAbIds = new Set<string>(activeIds);
+  for (const ab of activeIds) {
     const key = `canvas-css-ab-${ab}`;
     let el = document.getElementById(key);
+    const created = !el;
     if (!el) { el = document.createElement("style"); el.id = key; el.dataset.artboardCss = "1"; tailEl.before(el); }
-    const css = WeftRootCss.layerCss(layerStyleList(S.nodes, [ab]), "#world", (id) => `.${NODE_CLASS}${id}`);
-    if (el.textContent !== css) el.textContent = css;
+    const { css, changed } = canvasCssCache.artboardCss(S.nodes, ab, "#world", nodeCssSelector);
+    if ((created || changed) && el.textContent !== css) el.textContent = css;
     keep.add(el);
   }
+  canvasCssCache.prune(activeAbIds);
   for (const el of document.querySelectorAll("style[data-artboard-css]")) if (!keep.has(el)) el.remove();
-  if (tailEl.textContent !== tail) tailEl.textContent = tail;
+  if ((tailCreated || rootChanged) && tailEl.textContent !== tail) tailEl.textContent = tail;
 }
 
 export function render() {

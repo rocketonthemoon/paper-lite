@@ -1366,13 +1366,20 @@ test("browser: UI polish regressions (ellipsis, dark stage contrast, #sel-size c
   assert.equal(selPos.noOverlap, true, "sel-size does not collide with lower artboard label");
   assert.equal(selPos.occluded, true, "occluded lower label gets pill backdrop");
 
-  // 5. Class-inherited display: flex shows in inspector + unflex works
+  // 5. Class-inherited display: flex shows in inspector + unflex works (and preserves untouched sibling artboard stylesheet)
+  await cdp.evalJs(`window.__botSheet = document.getElementById("canvas-css-ab-" + ${JSON.stringify(botAb.id)});`);
   await cdp.evalJs(`select(${JSON.stringify(cardId)})`);
   await waitFor(`Boolean(document.querySelector('#inspector [data-action="dir"]'))`, "inherited flex controls rendered");
   const dispText = await cdp.evalJs(`document.querySelector('#inspector select[data-style="display"] option[value=""]')?.textContent`);
   assert.equal(dispText, "default (flex)");
   await cdp.evalJs(`document.querySelector('#inspector [data-action="unflex"]').click()`);
   await waitFor(`S.nodes[${JSON.stringify(cardId)}]?.styles.display === "block"`, "unflex sets display block when inherited from class");
+  const sheetCheck = await cdp.evalJs(`({
+    sameBotSheet: document.getElementById("canvas-css-ab-" + ${JSON.stringify(botAb.id)}) === window.__botSheet,
+    topHasBlock: document.getElementById("canvas-css-ab-" + ${JSON.stringify(topAb.id)})?.textContent?.includes("display: block;")
+  })`);
+  assert.equal(sheetCheck.sameBotSheet, true, "untouched sibling artboard stylesheet element stays intact");
+  assert.equal(sheetCheck.topHasBlock, true, "edited artboard stylesheet reflects display: block");
 
   // 6. Narrow viewport 768x700: #ctx-bar zero overflow, #layer-filter-kbd hidden, #live-text does not collide
   await cdp.evalJs(`select(${JSON.stringify(topAb.id)})`);
