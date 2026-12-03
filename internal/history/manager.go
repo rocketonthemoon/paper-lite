@@ -215,6 +215,7 @@ type HistorySummaryView struct {
 // Deps injects state, projects persistence, and broadcast hooks into Manager.
 type Deps struct {
 	GetState             func() *types.Doc
+	GetStateSnapshot     func() *types.Doc
 	GetWorkspaceProjects func() []types.ProjectMeta
 	ProjectColors        []string
 	IsPage               func(id string) bool
@@ -448,6 +449,16 @@ func (m *Manager) GetProjectSessions() []types.ActivitySession {
 	return cloneSessions(m.projectSessions)
 }
 
+func (m *Manager) stateSnapshot() *types.Doc {
+	if m.deps.GetStateSnapshot != nil {
+		return m.deps.GetStateSnapshot()
+	}
+	if m.deps.GetState != nil {
+		return m.deps.GetState()
+	}
+	return nil
+}
+
 // ClearLiveMCPSessions marks all live MCP activity sessions as ended, persists them, and broadcasts activity.
 func (m *Manager) ClearLiveMCPSessions() {
 	m.mu.Lock()
@@ -463,10 +474,8 @@ func (m *Manager) ClearLiveMCPSessions() {
 		return
 	}
 	var pid string
-	if m.deps.GetState != nil {
-		if doc := m.deps.GetState(); doc != nil {
-			pid = doc.ID
-		}
+	if doc := m.stateSnapshot(); doc != nil {
+		pid = doc.ID
 	}
 	sessionsCopy := cloneSessions(m.projectSessions)
 	m.mu.Unlock()
@@ -2363,7 +2372,7 @@ func (m *Manager) RestoreCheckpointForMCP(ctx context.Context, id string, force 
 // ---------------------------------------------------------------------------
 
 func (m *Manager) refreshRemote(projectID string) {
-	state := m.deps.GetState()
+	state := m.stateSnapshot()
 	if state == nil || state.ID != projectID || m.deps.RepoOf == nil {
 		return
 	}
@@ -2379,7 +2388,7 @@ func (m *Manager) refreshRemote(projectID string) {
 
 // GitStatus returns the remote status, branch, and checkpoint count for the active project.
 func (m *Manager) GitStatus() (GitStatusResponse, error) {
-	state := m.deps.GetState()
+	state := m.stateSnapshot()
 	rem, err := m.deps.RepoOf(state.ID).PublicRemote()
 	if err != nil {
 		return GitStatusResponse{}, err
@@ -2396,7 +2405,7 @@ func (m *Manager) GitStatus() (GitStatusResponse, error) {
 
 // GitConnect saves the git remote configuration for the active project.
 func (m *Manager) GitConnect(p checkpoint.SetRemoteParams) (types.RemoteStatus, error) {
-	id := m.deps.GetState().ID
+	id := m.stateSnapshot().ID
 	out, err := m.deps.RepoOf(id).SetRemote(p)
 	if err != nil {
 		return types.RemoteStatus{}, err
@@ -2407,7 +2416,7 @@ func (m *Manager) GitConnect(p checkpoint.SetRemoteParams) (types.RemoteStatus, 
 
 // GitDisconnect removes the git remote configuration for the active project.
 func (m *Manager) GitDisconnect() (types.RemoteStatus, error) {
-	id := m.deps.GetState().ID
+	id := m.stateSnapshot().ID
 	out, err := m.deps.RepoOf(id).ClearRemote()
 	if err != nil {
 		return types.RemoteStatus{}, err
@@ -2418,14 +2427,14 @@ func (m *Manager) GitDisconnect() (types.RemoteStatus, error) {
 
 // GitPush pushes checkpoints from the active project's repo to its remote.
 func (m *Manager) GitPush(ctx context.Context) (checkpoint.PushResult, error) {
-	id := m.deps.GetState().ID
+	id := m.stateSnapshot().ID
 	defer m.refreshRemote(id)
 	return m.deps.RepoOf(id).Push(ctx)
 }
 
 // GitPull fetches and integrates remote checkpoints without altering the open document.
 func (m *Manager) GitPull(ctx context.Context) (GitPullResponse, error) {
-	id := m.deps.GetState().ID
+	id := m.stateSnapshot().ID
 	defer m.refreshRemote(id)
 
 	repo := m.deps.RepoOf(id)
@@ -2446,7 +2455,7 @@ func (m *Manager) GitPull(ctx context.Context) (GitPullResponse, error) {
 		return GitPullResponse{}, err
 	}
 	m.mu.Lock()
-	if cur := m.deps.GetState(); cur != nil && cur.ID == id {
+	if cur := m.stateSnapshot(); cur != nil && cur.ID == id {
 		m.projectCheckpoints = list
 	}
 	m.mu.Unlock()
@@ -2521,7 +2530,7 @@ func (m *Manager) SetSessionTitle(ctx context.Context, rawText string) (SetSessi
 			t := title
 			s.Title = &t
 			sid := s.ID
-			pid := m.deps.GetState().ID
+			pid := m.stateSnapshot().ID
 			sessionsCopy := cloneSessions(m.projectSessions)
 			m.mu.Unlock()
 
