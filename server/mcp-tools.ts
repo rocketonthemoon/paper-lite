@@ -678,7 +678,7 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
         // "off" skips the audit work entirely (cheapest); "summary"/"full" run the audit in the same Chrome
         // session as the screenshot (no extra render cost), then decide how much of the result to attach.
         const rendererDiag = diagnostics !== "off";
-        const shot = await ctx.renderer.screenshot({ artboardId: ab, nodeId: id, ...size, scale, diagnostics: rendererDiag, checkContrast, checkTapTargets, viewport });
+        const shot = await ctx.renderer.screenshot({ artboardId: ab, nodeId: id, ...size, scale, reuseDom: widthList.length > 1 || w !== null, diagnostics: rendererDiag, checkContrast, checkTapTargets, viewport });
         const vpLabel = w ? ` @ ${w}px` : (viewport ? ` @ viewport ${viewport.width}×${viewport.height}` : "");
         content.push(
           { type: "image", data: shot.png.toString("base64"), mimeType: "image/png" },

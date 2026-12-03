@@ -44,8 +44,8 @@ function killTree(proc: import("node:child_process").ChildProcess | null) {
 
 export class Renderer {
   baseUrl: any;
-  contentKey: any;
-  shown: { key: string | null, url: string, width: number, height: number } | null;
+  contentKey: ((artboardId: string) => string) | null;
+  shown: { key: string | null, artboardId: string, url: string, width: number, height: number, widthOverride: number | null } | null;
   queue: Promise<unknown>;
   proc: import("node:child_process").ChildProcess | null;
   ws: WebSocket | null;
@@ -60,7 +60,7 @@ export class Renderer {
    * @param opts contentKey changes whenever anything that affects rendering changes
    * (document edits, fonts). While it and the requested artboard and size are the same, the page isn't reloaded.
    */
-  constructor(baseUrl: string, { contentKey = null }: { contentKey?: (() => string) | null } = {}) {
+  constructor(baseUrl: string, { contentKey = null }: { contentKey?: ((artboardId: string) => string) | null } = {}) {
     this.baseUrl = baseUrl;
     this.contentKey = contentKey;
     this.shown = null;
@@ -233,16 +233,41 @@ export class Renderer {
     return next;
   }
 
-  async load(artboardId: string, width: number, height: number, opts: number | null | { widthOverride?: number | boolean | null } = {}) {
+  async load(artboardId: string, width: number, height: number, opts: number | null | { widthOverride?: number | boolean | null, reuseDom?: boolean } = {}) {
     const rawOverride = typeof opts === "number" ? opts : opts?.widthOverride;
+    const reuseDom = typeof opts === "object" && opts !== null ? Boolean(opts.reuseDom) : false;
     const wOverride = typeof rawOverride === "number" && Number.isFinite(rawOverride) && rawOverride > 0 ? Math.round(rawOverride) : null;
     const useWidthQuery = Boolean(wOverride || rawOverride === true);
     const w = Math.max(1, Math.ceil(wOverride || width)), h = Math.max(1, Math.ceil(height));
     const url = `${this.baseUrl}/render/${encodeURIComponent(artboardId)}${useWidthQuery ? `?width=${w}` : ""}`;
-    const key = this.contentKey?.() ?? null;
+    const key = this.contentKey?.(artboardId) ?? null;
     const prev = this.shown;
     // Same artboard, same size, nothing changed since it loaded: the page already shows it.
     if (key !== null && prev && prev.key === key && prev.url === url && prev.width === w && prev.height === h) return;
+    // Same artboard + same content when resizing viewports (e.g. multi-width screenshots): reuse loaded DOM + fonts.
+    if (key !== null && prev && prev.key === key && prev.artboardId === artboardId && (reuseDom || wOverride !== null || prev.widthOverride !== null)) {
+      this.shown = null;
+      await this.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+      const widthCss = useWidthQuery ? `body>[data-layer="${artboardId}"]{width:${w}px!important}` : "";
+      const fullCss = `html,body{margin:0;background:transparent}${widthCss}`;
+      await this.evaluate(`(() => {
+        const renderSt = document.getElementById("weft-render-style");
+        if (renderSt) {
+          renderSt.textContent = ${JSON.stringify(fullCss)};
+        } else {
+          let st = document.getElementById("weft-width-override");
+          if (!st) {
+            st = document.createElement("style");
+            st.id = "weft-width-override";
+            document.head.appendChild(st);
+          }
+          st.textContent = ${JSON.stringify(widthCss)};
+        }
+        return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      })()`);
+      this.shown = { key, artboardId, url, width: w, height: h, widthOverride: wOverride };
+      return;
+    }
     this.shown = null; // until this load finishes
     await this.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
     const ws = (this.ws as WebSocket);
@@ -254,13 +279,13 @@ export class Renderer {
     await this.send("Page.navigate", { url });
     await loaded;
     await this.evaluate("document.fonts.ready.then(() => true)");
-    this.shown = { key, url, width: w, height: h };
+    this.shown = { key, artboardId, url, width: w, height: h, widthOverride: wOverride };
   }
 
   /** Screenshot a node (rendered inside its artboard). Returns { png: Buffer, width, height, scale, diagnostics? }. */
-  screenshot({ artboardId, nodeId, width, height, scale = 1, maxSize = 1600, widthOverride = false, diagnostics = false, checkContrast = false, checkTapTargets, viewport }: { artboardId: string, nodeId?: string, width: number, height: number, scale?: number, maxSize?: number, widthOverride?: boolean | number, diagnostics?: boolean, checkContrast?: boolean, checkTapTargets?: boolean, viewport?: { x: number, y: number, width: number, height: number } }) {
+  screenshot({ artboardId, nodeId, width, height, scale = 1, maxSize = 1600, widthOverride = false, reuseDom = false, diagnostics = false, checkContrast = false, checkTapTargets, viewport }: { artboardId: string, nodeId?: string, width: number, height: number, scale?: number, maxSize?: number, widthOverride?: boolean | number, reuseDom?: boolean, diagnostics?: boolean, checkContrast?: boolean, checkTapTargets?: boolean, viewport?: { x: number, y: number, width: number, height: number } }) {
     return this.run(async () => {
-      await this.load(artboardId, width, height, { widthOverride });
+      await this.load(artboardId, width, height, { widthOverride, reuseDom });
       // When a viewport rectangle is provided we use it directly as the screenshot clip — useful for inspecting a
       // region without paying for the whole artboard PNG. Coordinates are artboard-relative (origin at the artboard
       // top-left), so they translate to page coordinates by adding the artboard root's offset on the page.

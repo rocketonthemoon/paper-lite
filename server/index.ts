@@ -31,6 +31,7 @@ import {
 } from "./comments.ts";
 import { expandIconSpecs } from "./icons.ts";
 import { createLinkedIndex } from "./linked.ts";
+import { createArtboardContentHasher, createAuditCache } from "./render-cache.ts";
 import { exportDesignTokens } from "./design-tokens.ts";
 import { createComponentEngine, extractComponentOverridesFromSpec, trackNodeOverrides } from "./components.ts";
 import {
@@ -1018,22 +1019,29 @@ async function removeFont(id: string) {
 // Assets (images and other uploaded files): every upload is project-scoped, served at /api/assets/:file, and
 // exported into the project .zip at assets/<id>.<ext> so <img src="…"> keeps working offline.
 // ---------------------------------------------------------------------------
+let assetsRev = 0;
 async function addAsset(input: { fileName?: string, filePath?: string, url?: string, dataBase64?: string, mime?: string, kind?: "asset" | "reference" }) {
   let entry: import("./types.ts").Asset;
   if (input.filePath) entry = await assets.addFromPath(input.filePath, { kind: input.kind });
   else if (input.url) entry = await assets.addFromUrl(input.url, { fileName: input.fileName, mime: input.mime, kind: input.kind });
   else if (input.dataBase64) entry = await assets.addUpload({ fileName: input.fileName || "asset", data: input.dataBase64, mime: input.mime, kind: input.kind });
   else throw new HttpError(400, "Provide url (http/https), filePath (a local path the server can read), or dataBase64 (base64 of the file bytes)");
+  assetsRev += 1;
   return entry;
 }
 async function removeAsset(id: string) {
-  return assets.remove(id);
+  const res = await assets.remove(id);
+  assetsRev += 1;
+  return res;
 }
 
 // ---------------------------------------------------------------------------
 // MCP (tools live in mcp-tools.ts) & Renderer
 // ---------------------------------------------------------------------------
-const renderer = new Renderer(`http://127.0.0.1:${PORT}`, { contentKey: () => `${state.id}:${state.version}:${fontsRev}` });
+const artboardContentHasher = createArtboardContentHasher();
+const auditCache = createAuditCache();
+const artboardContentKey = (artboardId: string) => artboardContentHasher.keyFor(state, artboardId, fontsRev, assetsRev);
+const renderer = new Renderer(`http://127.0.0.1:${PORT}`, { contentKey: artboardContentKey });
 
 // Computed styles from an open editor tab. The canvas already has the page laid out with the same CSS as the
 // render page, so a tab that shows this artboard at the current version answers in a few ms, where headless Chrome
@@ -1099,13 +1107,20 @@ async function auditArtboards({ nodeIds, width, checkContrast = false, checkTapT
   const summary: Record<string, number> = { brokenImages: 0, overflows: 0, missingFonts: 0, missingGlyphs: 0, tapTargets: 0, lowContrast: 0, overlaps: 0, stacking: 0 };
   for (const ab of artboards) {
     const size = artboardSize(ab);
-    const report = await renderer.audit({
-      artboardId: ab,
-      ...size,
-      widthOverride: width,
-      checkContrast,
-      checkTapTargets,
-    });
+    const effectiveWidth = typeof width === "number" && Number.isFinite(width) && width > 0 ? Math.round(width) : size.width;
+    const tapEnabled = checkTapTargets === undefined ? effectiveWidth <= 480 : Boolean(checkTapTargets);
+    const auditKey = `${artboardContentKey(ab)}|w=${effectiveWidth}|o=${width ?? ""}|c=${checkContrast ? 1 : 0}|t=${tapEnabled ? 1 : 0}`;
+    let report = auditCache.get(auditKey);
+    if (!report) {
+      report = await renderer.audit({
+        artboardId: ab,
+        ...size,
+        widthOverride: width,
+        checkContrast,
+        checkTapTargets,
+      });
+      auditCache.set(auditKey, report);
+    }
     // Stamp artboardId before explainAudit so it can land on every overlap/stacking finding. explainAudit mutates
     // the report in place — `audits.push({ artboardId, ...report })` would overwrite our stamp, so we keep the
     // artboardId on the report itself.

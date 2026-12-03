@@ -362,3 +362,56 @@ test("renderer.audit suppresses intentional backdrop overlaps painted behind con
   assert.equal(badRes.summary.stacking, 1);
   assert.deepEqual([badRes.overlaps[0].a, badRes.overlaps[0].b].sort(), ["bad-bg", "bad-card"]);
 });
+
+test("renderer reuses loaded DOM across widthOverride viewports and scopes contentKey per artboard", { timeout: 120_000 }, async (t) => {
+  const probe = new Renderer("http://127.0.0.1:1");
+  if (!probe.available) {
+    t.skip("no Chrome/Chromium available");
+    return;
+  }
+  let loads = 0;
+  let version = 1;
+  const versions: Record<string, number> = { ab1: 1, ab2: 1 };
+  const server = http.createServer((req, res) => {
+    if (!req.url!.startsWith("/render/")) { res.writeHead(404); return res.end(); }
+    loads += 1;
+    const u = new URL(req.url!, "http://127.0.0.1");
+    const ab = u.pathname.split("/").pop()!;
+    const w = Number(u.searchParams.get("width")) || 1200;
+    const wCss = u.searchParams.has("width") ? `body>[data-layer="${ab}"]{width:${w}px!important}` : "";
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<!doctype html><html><head>
+      <style>html,body{margin:0}[data-layer="box"]{height:60px;background:#0000ff}@media (max-width:640px){[data-layer="box"]{background:#00ff00}}</style>
+      <style id="weft-width-override">${wCss}</style>
+    </head><body>
+      <div data-layer="${ab}" style="width:1000px;height:120px"><div data-layer="box">hi</div></div>
+    </body></html>`);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const renderer = new Renderer(`http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`, {
+    contentKey: (ab) => `${ab}:${versions[ab] ?? version}`,
+  });
+  t.after(() => { renderer.stop(); server.close(); });
+
+  const s1 = await renderer.screenshot({ artboardId: "ab1", nodeId: "ab1", width: 390, height: 120, widthOverride: 390, reuseDom: true });
+  assert.equal(loads, 1);
+  assert.equal(s1.width, 390);
+
+  // Switching to 834px and 1280px reuses the loaded DOM without Page.navigate
+  const s2 = await renderer.screenshot({ artboardId: "ab1", nodeId: "ab1", width: 834, height: 120, widthOverride: 834, reuseDom: true });
+  const s3 = await renderer.screenshot({ artboardId: "ab1", nodeId: "ab1", width: 1280, height: 120, widthOverride: 1280, reuseDom: true });
+  assert.equal(loads, 1, "multi-viewport screenshots reuse loaded DOM with zero extra Page.navigate");
+  assert.equal(s2.width, 834);
+  assert.equal(s3.width, 1280);
+
+  // Returning to base width (no widthOverride) also reuses DOM and clears #weft-width-override
+  const s4 = await renderer.screenshot({ artboardId: "ab1", nodeId: "ab1", width: 1000, height: 120, reuseDom: true });
+  assert.equal(loads, 1);
+  assert.equal(s4.width, 1000);
+
+  // Editing an unrelated artboard (ab2) does not invalidate ab1
+  versions.ab2 += 1;
+  const s5 = await renderer.screenshot({ artboardId: "ab1", nodeId: "ab1", width: 1000, height: 120 });
+  assert.equal(loads, 1, "edit on ab2 leaves ab1 cached");
+  assert.equal(s5.width, 1000);
+});
