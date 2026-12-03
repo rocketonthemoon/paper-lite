@@ -1,0 +1,340 @@
+{
+  "valid": [
+    {
+      "name": "basic_vars_and_class",
+      "css": ":root { --accent: #4c7dff; --bg: #0a0b0d; }\n.card { background-color: var(--bg); padding: 16px; }",
+      "parsed": {
+        "vars": {
+          "--accent": "#4c7dff",
+          "--bg": "#0a0b0d"
+        },
+        "rules": [
+          {
+            "selector": ".card",
+            "styles": {
+              "backgroundColor": "var(--bg)",
+              "padding": "16px"
+            }
+          }
+        ]
+      },
+      "toText": ":root {\n  --accent: #4c7dff;\n  --bg: #0a0b0d;\n}\n\n.card {\n  background-color: var(--bg);\n  padding: 16px;\n}",
+      "flatCss": ".card {\n  background-color: var(--bg);\n  padding: 16px;\n}",
+      "canvasParts": {
+        "head": "#world {\n  --accent: #4c7dff;\n  --bg: #0a0b0d;\n}\n\n#world .wc-card {\n  background-color: var(--bg);\n  padding: 16px;\n}",
+        "tail": ""
+      },
+      "canvasCss": "#world {\n  --accent: #4c7dff;\n  --bg: #0a0b0d;\n}\n\n#world .wc-card {\n  background-color: var(--bg);\n  padding: 16px;\n}\n\n#world [data-node-id=\"n1\"] {\n  color: red;\n}",
+      "definedClasses": [
+        "card"
+      ]
+    },
+    {
+      "name": "nested_states_and_children",
+      "css": ".card {\n  padding: 16px;\n  &:hover { box-shadow: 0 4px 12px rgba(0,0,0,0.2); }\n  & .card-title { font-size: 20px; }\n  &--featured { border-color: var(--accent); }\n  > .icon { color: var(--accent); }\n}",
+      "parsed": {
+        "vars": {},
+        "rules": [
+          {
+            "selector": ".card",
+            "styles": {
+              "padding": "16px"
+            }
+          },
+          {
+            "selector": ".card:hover",
+            "styles": {
+              "boxShadow": "0 4px 12px rgba(0,0,0,0.2)"
+            }
+          },
+          {
+            "selector": ".card .card-title",
+            "styles": {
+              "fontSize": "20px"
+            }
+          },
+          {
+            "selector": ".card--featured",
+            "styles": {
+              "borderColor": "var(--accent)"
+            }
+          },
+          {
+            "selector": ".card > .icon",
+            "styles": {
+              "color": "var(--accent)"
+            }
+          }
+        ]
+      },
+      "toText": ".card {\n  padding: 16px;\n  &:hover {\n    box-shadow: 0 4px 12px rgba(0,0,0,0.2);\n  }\n  & .card-title {\n    font-size: 20px;\n  }\n}\n\n.card--featured {\n  border-color: var(--accent);\n}\n\n.card {\n  & > .icon {\n    color: var(--accent);\n  }\n}",
+      "flatCss": ".card {\n  padding: 16px;\n}\n\n.card:hover {\n  box-shadow: 0 4px 12px rgba(0,0,0,0.2);\n}\n\n.card .card-title {\n  font-size: 20px;\n}\n\n.card--featured {\n  border-color: var(--accent);\n}\n\n.card > .icon {\n  color: var(--accent);\n}",
+      "canvasParts": {
+        "head": "#world .wc-card {\n  padding: 16px;\n}\n\n#world .wc-card--featured {\n  border-color: var(--accent);\n}",
+        "tail": "#world .wc-card:hover {\n  box-shadow: 0 4px 12px rgba(0,0,0,0.2);\n}\n\n#world .wc-card .wc-card-title {\n  font-size: 20px;\n}\n\n#world .wc-card > .wc-icon {\n  color: var(--accent);\n}"
+      },
+      "canvasCss": "#world .wc-card {\n  padding: 16px;\n}\n\n#world .wc-card--featured {\n  border-color: var(--accent);\n}\n\n#world [data-node-id=\"n1\"] {\n  color: red;\n}\n\n#world .wc-card:hover {\n  box-shadow: 0 4px 12px rgba(0,0,0,0.2);\n}\n\n#world .wc-card .wc-card-title {\n  font-size: 20px;\n}\n\n#world .wc-card > .wc-icon {\n  color: var(--accent);\n}",
+      "definedClasses": [
+        "card",
+        "card-title",
+        "card--featured",
+        "icon"
+      ]
+    },
+    {
+      "name": "media_and_nested_media",
+      "css": "@media (max-width: 900px) {\n  .grid { gap: 12px;\n    @media (min-width: 400px) { padding: 8px; }\n  }\n}\n@media (prefers-color-scheme: dark) { :root { --bg: #000; } }",
+      "parsed": {
+        "vars": {},
+        "rules": [
+          {
+            "selector": ".grid",
+            "media": "(max-width: 900px)",
+            "styles": {
+              "gap": "12px"
+            }
+          },
+          {
+            "selector": ".grid",
+            "media": "(max-width: 900px) and (min-width: 400px)",
+            "styles": {
+              "padding": "8px"
+            }
+          },
+          {
+            "selector": ":root",
+            "media": "(prefers-color-scheme: dark)",
+            "styles": {
+              "--bg": "#000"
+            }
+          }
+        ]
+      },
+      "toText": ".grid {\n  @media (max-width: 900px) {\n    gap: 12px;\n  }\n  @media (max-width: 900px) and (min-width: 400px) {\n    padding: 8px;\n  }\n}\n\n@media (prefers-color-scheme: dark) {\n  :root {\n    --bg: #000;\n  }\n}",
+      "flatCss": "@media (max-width: 900px) {\n  .grid {\n    gap: 12px;\n  }\n}\n\n@media (max-width: 900px) and (min-width: 400px) {\n  .grid {\n    padding: 8px;\n  }\n}\n\n@media (prefers-color-scheme: dark) {\n  :root {\n    --bg: #000;\n  }\n}",
+      "canvasParts": {
+        "head": "#world > [data-node-id] { container: weft-artboard / inline-size; }",
+        "tail": "@container weft-artboard (max-width: 900px) {\n  #world .wc-grid {\n    gap: 12px;\n  }\n}\n\n@container weft-artboard (max-width: 900px) and (min-width: 400px) {\n  #world .wc-grid {\n    padding: 8px;\n  }\n}\n\n@media (prefers-color-scheme: dark) {\n  #world {\n    --bg: #000;\n  }\n}"
+      },
+      "canvasCss": "#world > [data-node-id] { container: weft-artboard / inline-size; }\n\n#world [data-node-id=\"n1\"] {\n  color: red;\n}\n\n@container weft-artboard (max-width: 900px) {\n  #world .wc-grid {\n    gap: 12px;\n  }\n}\n\n@container weft-artboard (max-width: 900px) and (min-width: 400px) {\n  #world .wc-grid {\n    padding: 8px;\n  }\n}\n\n@media (prefers-color-scheme: dark) {\n  #world {\n    --bg: #000;\n  }\n}",
+      "definedClasses": [
+        "grid"
+      ]
+    },
+    {
+      "name": "pseudo_funcs_and_elements",
+      "css": "div:not(.hidden, .disabled) { opacity: 1; }\n.list > li:nth-child(2n + 1) { color: red; }\n.nav:has(> .active) { display: flex; }\n.badge::before { content: \"\"; }",
+      "parsed": {
+        "vars": {},
+        "rules": [
+          {
+            "selector": "div:not(.hidden, .disabled)",
+            "styles": {
+              "opacity": "1"
+            }
+          },
+          {
+            "selector": ".list > li:nth-child(2n + 1)",
+            "styles": {
+              "color": "red"
+            }
+          },
+          {
+            "selector": ".nav:has(> .active)",
+            "styles": {
+              "display": "flex"
+            }
+          },
+          {
+            "selector": ".badge::before",
+            "styles": {
+              "content": "\"\""
+            }
+          }
+        ]
+      },
+      "toText": "div:not(.hidden, .disabled) {\n  opacity: 1;\n}\n\n.list {\n  & > li:nth-child(2n + 1) {\n    color: red;\n  }\n}\n\n.nav {\n  &:has(> .active) {\n    display: flex;\n  }\n}\n\n.badge {\n  &::before {\n    content: \"\";\n  }\n}",
+      "flatCss": "div:not(.hidden, .disabled) {\n  opacity: 1;\n}\n\n.list > li:nth-child(2n + 1) {\n  color: red;\n}\n\n.nav:has(> .active) {\n  display: flex;\n}\n\n.badge::before {\n  content: \"\";\n}",
+      "canvasParts": {
+        "head": "",
+        "tail": "#world div:not(.wc-hidden, .wc-disabled) {\n  opacity: 1;\n}\n\n#world .wc-list > li:nth-child(2n + 1) {\n  color: red;\n}\n\n#world .wc-nav:has(> .wc-active) {\n  display: flex;\n}\n\n#world .wc-badge::before {\n  content: \"\";\n}"
+      },
+      "canvasCss": "#world [data-node-id=\"n1\"] {\n  color: red;\n}\n\n#world div:not(.wc-hidden, .wc-disabled) {\n  opacity: 1;\n}\n\n#world .wc-list > li:nth-child(2n + 1) {\n  color: red;\n}\n\n#world .wc-nav:has(> .wc-active) {\n  display: flex;\n}\n\n#world .wc-badge::before {\n  content: \"\";\n}",
+      "definedClasses": [
+        "hidden",
+        "disabled",
+        "list",
+        "nav",
+        "active",
+        "badge"
+      ]
+    },
+    {
+      "name": "vendor_prefixes_and_comments",
+      "css": "/* header comment */\n.clamp { -webkit-line-clamp: 2; }",
+      "parsed": {
+        "vars": {},
+        "rules": [
+          {
+            "selector": ".clamp",
+            "styles": {
+              "WebkitLineClamp": "2"
+            }
+          }
+        ]
+      },
+      "toText": ".clamp {\n  -webkit-line-clamp: 2;\n}",
+      "flatCss": ".clamp {\n  -webkit-line-clamp: 2;\n}",
+      "canvasParts": {
+        "head": "#world .wc-clamp {\n  -webkit-line-clamp: 2;\n}",
+        "tail": ""
+      },
+      "canvasCss": "#world .wc-clamp {\n  -webkit-line-clamp: 2;\n}\n\n#world [data-node-id=\"n1\"] {\n  color: red;\n}",
+      "definedClasses": [
+        "clamp"
+      ]
+    },
+    {
+      "name": "width_media_base_hoist",
+      "css": "@media (max-width: 640px) { .btn { padding: 8px; } }\n.btn { padding: 12px; }\n.btn:hover { opacity: 0.9; }",
+      "parsed": {
+        "vars": {},
+        "rules": [
+          {
+            "selector": ".btn",
+            "media": "(max-width: 640px)",
+            "styles": {
+              "padding": "8px"
+            }
+          },
+          {
+            "selector": ".btn",
+            "styles": {
+              "padding": "12px"
+            }
+          },
+          {
+            "selector": ".btn:hover",
+            "styles": {
+              "opacity": "0.9"
+            }
+          }
+        ]
+      },
+      "toText": ".btn {\n  padding: 12px;\n  &:hover {\n    opacity: 0.9;\n  }\n  @media (max-width: 640px) {\n    padding: 8px;\n  }\n}",
+      "flatCss": ".btn {\n  padding: 12px;\n}\n\n.btn:hover {\n  opacity: 0.9;\n}\n\n@media (max-width: 640px) {\n  .btn {\n    padding: 8px;\n  }\n}",
+      "canvasParts": {
+        "head": "#world > [data-node-id] { container: weft-artboard / inline-size; }\n\n#world .wc-btn {\n  padding: 12px;\n}",
+        "tail": "#world .wc-btn:hover {\n  opacity: 0.9;\n}\n\n@container weft-artboard (max-width: 640px) {\n  #world .wc-btn {\n    padding: 8px;\n  }\n}"
+      },
+      "canvasCss": "#world > [data-node-id] { container: weft-artboard / inline-size; }\n\n#world .wc-btn {\n  padding: 12px;\n}\n\n#world [data-node-id=\"n1\"] {\n  color: red;\n}\n\n#world .wc-btn:hover {\n  opacity: 0.9;\n}\n\n@container weft-artboard (max-width: 640px) {\n  #world .wc-btn {\n    padding: 8px;\n  }\n}",
+      "definedClasses": [
+        "btn"
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "name": "disallowed_tag",
+      "css": "iframe { display: none; }",
+      "message": "<iframe> isn't a canvas tag, so \"iframe\" can never match",
+      "status": 400
+    },
+    {
+      "name": "id_selector",
+      "css": "#hero { color: red; }",
+      "message": "Unsupported selector syntax near \"#hero\" (ids and attribute selectors aren't supported; use classes)",
+      "status": 400
+    },
+    {
+      "name": "attr_selector",
+      "css": "[data-x] { color: red; }",
+      "message": "Unsupported selector syntax near \"[data-x]\" (ids and attribute selectors aren't supported; use classes)",
+      "status": 400
+    },
+    {
+      "name": "unclosed_comment",
+      "css": "/* oops",
+      "message": "Unclosed /* comment",
+      "status": 400
+    },
+    {
+      "name": "unclosed_brace",
+      "css": ".card { color: red;",
+      "message": "Missing \"}\" after \".card\"",
+      "status": 400
+    },
+    {
+      "name": "unexpected_brace",
+      "css": ".card { color: red; } }",
+      "message": "Unexpected \"}\" after \".card { color: red; }\"",
+      "status": 400
+    },
+    {
+      "name": "top_level_decl",
+      "css": "color: red;",
+      "message": "\"color: red\" needs a selector around it",
+      "status": 400
+    },
+    {
+      "name": "top_level_amp",
+      "css": "&:hover { color: red; }",
+      "message": "& only works inside a rule",
+      "status": 400
+    },
+    {
+      "name": "nested_root",
+      "css": ".card { :root { --x: 1; } }",
+      "message": ":root can't be nested inside a rule",
+      "status": 400
+    },
+    {
+      "name": "root_non_var",
+      "css": ":root { color: red; }",
+      "message": ":root only holds variables (--name: value); \"color\" belongs in a class",
+      "status": 400
+    },
+    {
+      "name": "null_value",
+      "css": ".card { color: null; }",
+      "message": "\"color: null\" isn't a CSS value (null removes a property only in the update_root_css vars / classes object params; delete the declaration from the text instead)",
+      "status": 400
+    },
+    {
+      "name": "at_import",
+      "css": "@import url(x.css);",
+      "message": "@import isn't supported in the root CSS (fonts come from add_font; paste the CSS itself)",
+      "status": 400
+    },
+    {
+      "name": "dangling_comb",
+      "css": ".card > { color: red; }",
+      "message": "Selector \".card >\" has a dangling combinator",
+      "status": 400
+    },
+    {
+      "name": "after_pseudo_elem",
+      "css": ".card::before:hover { content: \"a\"; }",
+      "message": "Nothing can follow a pseudo-element in \".card::before:hover\"",
+      "status": 400
+    },
+    {
+      "name": "bad_nth",
+      "css": "li:nth-child(foo) { color: red; }",
+      "message": "Bad :nth-child() argument \"foo\"",
+      "status": 400
+    },
+    {
+      "name": "nested_media_comma",
+      "css": "@media screen, print { @media (max-width: 500px) { .a { color: red; } } }",
+      "message": "Nested @media can't use comma lists; write the combined query instead",
+      "status": 400
+    },
+    {
+      "name": "deep_nesting",
+      "css": ".a { .b { .c { .d { .e { .f { .g { .h { .i { .j { color: red; } } } } } } } } } }",
+      "message": "Nesting is limited to 8 levels",
+      "status": 400
+    }
+  ]
+}
