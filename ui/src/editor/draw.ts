@@ -18,10 +18,15 @@ export function startCreate(e: PointerEvent) {
     const bx = m.clientX - s.left, by = m.clientY - s.top;
     placeBox(marquee, { x: Math.min(a.x, bx), y: Math.min(a.y, by), w: Math.abs(bx - a.x), h: Math.abs(by - a.y) });
   };
-  const up = (u: PointerEvent) => {
+  const cleanup = () => {
     stage.removeEventListener("pointermove", move);
     stage.removeEventListener("pointerup", up);
+    stage.removeEventListener("pointercancel", cancel);
     placeBox(marquee, null);
+  };
+  const cancel = () => cleanup();
+  const up = (u: PointerEvent) => {
+    cleanup();
     const S = ed.S;
     if (!S) return;
     const bx = u.clientX - s.left, by = u.clientY - s.top;
@@ -53,4 +58,5 @@ export function startCreate(e: PointerEvent) {
   };
   stage.addEventListener("pointermove", move);
   stage.addEventListener("pointerup", up);
+  stage.addEventListener("pointercancel", cancel);
 }

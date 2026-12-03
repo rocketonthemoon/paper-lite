@@ -1083,3 +1083,97 @@ test("assets: parseMultipartAsset extracts binary file and fields without utf8 c
   assert.equal(meta.fileName, "generated.png");
   assert.equal(meta.mime, "image/png");
 });
+
+test("mcp: get_computed_styles synthetic fallback resolves kebab-case keys, scoped/chained/fallback var(), and class boxes", async () => {
+  const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+  const mod = "../server/mcp-tools.ts";
+  const { registerTools } = (await import(mod)) as { registerTools: (s: any, ctx: any) => void };
+
+  const doc = emptyProject("proj0001", "SyntheticTest");
+  const abId = "ab000001";
+  const cardId = "nd000001";
+  doc.nodes[doc.rootId].children.push(abId);
+  doc.nodes[abId] = {
+    id: abId, name: "Board", tag: "div", parentId: doc.rootId, children: [cardId],
+    styles: { position: "absolute", left: "0px", top: "0px", width: "400px", height: "300px" }, attrs: {}, text: "",
+  };
+  doc.nodes[cardId] = {
+    id: cardId, name: "Card", tag: "div", parentId: abId, children: [], classes: ["synth-card"],
+    styles: { left: "12px", top: "24px", borderTopLeftRadius: "16px", "--local": "20px" }, attrs: {}, text: "",
+  };
+  doc.rootCss = {
+    vars: { "--brand": "#112233", "--bg": "var(--brand)", "--loop-a": "var(--loop-b)", "--loop-b": "var(--loop-a)" },
+    rules: [{
+      selector: ".synth-card",
+      styles: {
+        backgroundColor: "var(--bg)",
+        paddingTop: "var(--local)",
+        borderRadius: "10px",
+        fontSize: "var(--unset-size, 14px)",
+        width: "240px",
+        height: "120px",
+        color: "var(--loop-a)",
+      },
+    }],
+  };
+
+  const mcp = new McpServer({ name: "test", version: "0.0.1" });
+  const noop = () => {};
+  registerTools(mcp, {
+    state: () => doc,
+    urls: { ui: "http://127.0.0.1:3000", mcp: "http://127.0.0.1:3000/mcp" },
+    getNode: (id: string) => doc.nodes[id],
+    isPage: (id) => Boolean(id && doc.pages.includes(id)),
+    pageOf: () => doc.rootId,
+    artboardOf: () => abId,
+    artboardSize: () => ({ width: 400, height: 300 }),
+    outline: noop, exportCode: noop,
+    renderer: { computed: async () => { throw new Error("no chrome"); } } as any,
+    measureInTab: async () => null,
+    auditArtboards: noop, explainAudit: noop, createNode: noop, updateNode: noop, updateNodesMatching: noop,
+    deleteNode: noop, duplicateNode: noop, createArtboard: noop, writeHtml: noop, batch: noop, undo: noop, redo: noop,
+    agentStep: noop, selection: () => ({ ids: [], at: 0 }), presence: () => [],
+    touch: noop, look: noop, finishWorking: noop, focusNodes: noop,
+    components: { list: noop, create: noop, instantiate: noop, update: noop, remove: noop },
+    rootCss: { get: () => doc.rootCss!, update: noop, import: noop, hints: noop },
+    tokens: { export: noop, import: noop },
+    icons: { list: noop, register: noop, remove: noop },
+    projects: { list: noop, create: noop, open: noop, rename: noop, duplicate: noop, remove: noop },
+    pages: { create: noop, open: noop, update: noop, remove: noop },
+    fonts: { list: () => [], add: noop, remove: noop },
+    assets: { list: () => [], add: noop, remove: noop, library: null, publicUrl: (f: string) => f },
+    checkpoints: { list: noop, save: noop, restore: noop },
+    git: { status: noop, push: noop, pull: noop },
+    comments: { openCount: noop, list: noop, reply: noop, resolve: noop },
+    session: { setTitle: noop },
+  });
+
+  const [cT, sT] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "unit", version: "1" });
+  await Promise.all([mcp.connect(sT), client.connect(cT)]);
+  try {
+    const out = await client.callTool({
+      name: "get_computed_styles",
+      arguments: {
+        nodeIds: [cardId],
+        properties: ["background-color", "padding-top", "border-radius", "border-top-left-radius", "font-size", "color", "width"],
+      },
+    }) as any;
+    const parsed = JSON.parse(out.content[0].text);
+    const entry = parsed[cardId];
+    assert.equal(entry.source, "synthetic");
+    assert.equal(entry.styles["background-color"], "#112233");
+    assert.equal(entry.styles["padding-top"], "20px");
+    assert.equal(entry.styles["border-radius"], "10px");
+    assert.equal(entry.styles["border-top-left-radius"], "16px");
+    assert.equal(entry.styles["font-size"], "14px");
+    assert.equal(entry.styles.color, "");
+    assert.equal(entry.styles.width, "240px");
+    assert.deepEqual(entry.box, { x: 12, y: 24, width: 240, height: 120 });
+  } finally {
+    await client.close();
+    await mcp.close();
+  }
+});

@@ -1552,6 +1552,20 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     assert.equal((await fetch(`${B}/fonts/files/${uploaded.file}`)).status, 200);
     assert.equal((await fetch(`${B}/fonts/files/..%2Fpackage.json`)).status, 404);
 
+    // Fonts reached only through root CSS (a class rule's var, or a font shorthand) are exported too.
+    const fontBoard = (await ok(B, "create_artboard", { name: "Font export" })).id;
+    await ok(B, "update_root_css", { css: `:root { --font-brand: 'Inter', system-ui, sans-serif; }
+      .fx-title { font-family: var(--font-brand); }
+      .fx-label { font: 700 12px/1.2 'Brand', sans-serif; }` });
+    await ok(B, "write_html", { parentId: fontBoard, html: `<h1 class="fx-title">Title</h1><span class="fx-label">Label</span>` });
+    const fontHtml = await ok(B, "get_jsx", { nodeId: fontBoard, format: "html" });
+    assert.match(fontHtml, /family=Inter/, "Google font used via a root CSS variable is loaded");
+    assert.match(fontHtml, /font-family: 'Brand'/, "uploaded font used via a font shorthand is loaded");
+    const fontJsx = await ok(B, "get_jsx", { nodeId: fontBoard, format: "jsx" });
+    assert.match(fontJsx, /Fonts used: .*Inter/);
+    await ok(B, "delete_nodes", { nodeIds: [fontBoard] });
+    await ok(B, "update_root_css", { classes: { "fx-title": null, "fx-label": null }, vars: { "--font-brand": null } });
+
     assert.deepEqual(await ok(B, "remove_font", { fontId: uploaded.id }).then((r) => ({ removed: r.removed })), { removed: "Brand" });
     assert.deepEqual(await ok(B, "remove_font", { fontId: inter.id }).then((r) => ({ removed: r.removed })), { removed: "Inter" });
     await fails(B, "remove_font", { fontId: "builtin-geist" }, /Built-in/);

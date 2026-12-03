@@ -53,16 +53,32 @@ function exportRoots(nodeId: string | undefined, doc: Doc = deps.getState()): st
   return doc.nodes[doc.rootId].children;
 }
 
-// Library fonts (uploads / Google) used anywhere in the exported subtrees.
+// Font family names in a `font-family` value, or in a `font` shorthand ("600 16px/1.4 'Inter', sans-serif").
+function fontFamiliesOf(key: string, value: unknown): string[] {
+  if (key === "fontFamily" || key.startsWith("--")) return familiesIn(value);
+  if (key !== "font") return [];
+  // The family list follows the size (and optional /line-height) in the shorthand.
+  const m = String(value || "").match(/(?:^|\s)(?:[\d.]+[a-z%]+|var\([^)]+\)|clamp\([^)]+\)|calc\([^)]+\))(?:\s*\/\s*\S+)?\s+(.+)$/i);
+  return m ? familiesIn(m[1]) : [];
+}
+
+// Library fonts (uploads / Google) used anywhere in the exported subtrees: in the layers' own styles, and in the
+// root CSS those layers use (class rules, and variables such as `--font-sans: 'Inter', sans-serif`).
 function usedFonts(rootIds: string[], doc: Doc = deps.getState()) {
   const used: Set<string> = new Set();
+  const add = (styles: Record<string, string> | undefined) => {
+    for (const [k, v] of Object.entries(styles || {})) fontFamiliesOf(k, v).forEach((f) => used.add(f));
+  };
   const walk = (id: string): void => {
     const n = doc.nodes[id];
     if (!n) return;
-    familiesIn(n.styles.fontFamily).forEach((f) => used.add(f));
+    add(n.styles);
     n.children.forEach(walk);
   };
   rootIds.forEach(walk);
+  const root = usedRootCss(rootIds, doc);
+  add(root.vars);
+  for (const r of root.rules) add(r.styles);
   const library = new Set(deps.getFonts().families().map((f) => f.toLowerCase()));
   return [...used].filter((f) => library.has(f.toLowerCase()));
 }
@@ -90,12 +106,12 @@ function usedRootCss(rootIds: string[], doc: Doc = deps.getState()): RootCss {
   };
   rootIds.forEach(walk);
   const applies = (r: RootCssRule) => r.selector !== ":root" && r.selector.split(",").some((part) => rootClassesIn(part).every((c) => used.has(c)));
-  const rules = root.rules.filter(applies);
+  const rules = new Set(root.rules.filter(applies));
   for (const r of rules) for (const [k, v] of Object.entries(r.styles)) { if (k.startsWith("--")) vars.add(k); addVars(v); }
   const keepVars = (st: Record<string, string>) => Object.fromEntries(Object.entries(st).filter(([k]) => vars.has(k)));
   const out: RootCssRule[] = [];
   for (const r of root.rules) {
-    if (r.selector !== ":root") { if (rules.includes(r)) out.push(r); continue; }
+    if (r.selector !== ":root") { if (rules.has(r)) out.push(r); continue; }
     const styles = keepVars(r.styles); // :root variables inside @media, e.g. a dark theme
     if (Object.keys(styles).length) out.push({ ...r, styles });
   }

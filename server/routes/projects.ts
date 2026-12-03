@@ -98,7 +98,7 @@ export function registerProjectRoutes(app: import("express").Express, d: Project
   // bundled into project .zip exports at assets/<id>.<ext> so <img src="…"> keeps working offline.
   // Supports JSON ({ fileName, dataBase64, url, filePath, mime, kind }), multipart/form-data (curl -F file=@...),
   // and raw binary bodies (curl --data-binary @... with Content-Type + optional ?fileName=... / X-File-Name).
-  app.get("/api/assets", wrap(() => d.assets.list().map((a) => ({ id: a.id, name: a.name, file: a.file, format: a.format, mime: a.mime, bytes: a.bytes, uploadedAt: a.uploadedAt, url: `${d.publicUrl}/api/assets/${a.file}` }))));
+  app.get("/api/assets", wrap(() => d.assets.list().map((a) => ({ id: a.id, name: a.name, file: a.file, format: a.format, mime: a.mime, bytes: a.bytes, kind: a.kind, uploadedAt: a.uploadedAt, url: `${d.publicUrl}/api/assets/${a.file}` }))));
   app.post("/api/assets", wrap(async (req) => {
     const ct = String(req.get("content-type") || "");
     if (req.is("application/json") || (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body))) {
