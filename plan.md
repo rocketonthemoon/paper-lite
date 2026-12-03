@@ -23,7 +23,7 @@ Prioritized performance opportunities identified during the codebase and MCP aud
   - Separate hover-only overlay updates (`#hover-box`) from full artboard label / selection / context-bar geometry calculation when only `ed.hoverId` changed.
 - **Expected Impact:** Smooth 60fps panning, zooming, and hover interaction on canvases with dozens of artboards or hundreds of layers.
 
-### 3. Replace $O(N)$ / $O(N^2)$ Linked-Artboard Scans with a Group Index
+### 3. [Completed] Replace $O(N)$ / $O(N^2)$ Linked-Artboard Scans with a Group Index
 - **Where:** `server/index.ts:675-701` (`linkedArtboards`, `syncLinkedChildren`, `linkedSource`), `server/index.ts:324-328` (`insertChild`), `server/index.ts:790-840` (`addSubtree`), `server/index.ts:826` (`definedRootClasses`)
 - **Root Cause:**
   - `linkedArtboards(s, groupId)` iterates `Object.values(s.nodes)` across the entire document and sorts matches. Because `insertChild()` calls `syncLinkedChildren()` on **every** inserted node, bulk HTML writes (`addSubtree`) into a linked artboard trigger a full-document scan per inserted element ($O(\text{total nodes} \times \text{inserted nodes})$).
