@@ -14,6 +14,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  go-checks:
+    name: Go Vet & Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run go vet
+        run: go vet ./internal/...
+
+      - name: Run Go tests with race detector
+        run: go test -race ./internal/...
+
   lint-and-test:
     name: Lint, Audit & Automated Tests
     runs-on: ubuntu-latest
