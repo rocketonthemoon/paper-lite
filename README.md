@@ -26,7 +26,7 @@ Most design tools store vectors that your coding agent has to guess how to rebui
 - **Real HTML layers.** Artboards are plain DOM elements (`div`, `section`, `button`, `svg`, …) styled by the shared root CSS plus their own camelCase styles, not a proprietary vector format.
 - **Canvas editing.** Draw frames, rectangles and text; drag, resize and nudge layers with magnetic smart guides, alignment/distribution controls, and tidy-up spacing (`Alt+Shift+G` for guides, `Shift+G` for the 8px snap grid). Select several by dragging a box over them (from empty canvas for artboards, from an artboard's background for its layers), Shift+click, or Ctrl/Cmd+A, then move, nudge, duplicate or delete them together as one undo step. Drop, paste, pick, or URL-fetch images directly onto the canvas (stored in the project asset library and bundled into `.zip` exports).
 - **One root CSS per project.** Variables, classes, states (`:hover`, `:focus-visible`, …), `@media` and nesting (`&:hover`, `& .title`, `&--primary`) live in one shared stylesheet. Layers use `class="card"` and `var(--color-primary)` and keep only their own overrides. On the canvas, width `@media` queries follow each artboard's width; the ZIP export links every screen to `tokens.css` (fonts and variables) and `components.css` (classes and layer styles), with the same tokens in `tokens.json` (W3C Design Tokens format) for design tools, and adds `icons.svg`, a sprite with every icon in the project (registered icons under their names).
-- **Live collaboration.** Agent edits, live cursors, selections, comments, checkpoints, and labelled undo history sync to the browser over SSE.
+- **Live collaboration & progressive agent loading.** Pre-layer MCP activity updates the top bar immediately, blank pages display a centered planning card, and empty artboards scaffolded via `create_artboard` render a shimmer skeleton overlay while content is being generated. Active edits, live cursors, selections, comments, checkpoints, and labelled undo history sync to the browser over SSE.
 
 ![A comment thread pinned to a layer: threaded user feedback, live MCP agent reply with View/Undo step link, and Resolve toggle](assets/images/weft-comment-thread.png)
 
@@ -116,14 +116,20 @@ than ignored.
 | [`server/routes/`](server/routes/) | Modular Express route handlers (`canvas`, `projects`, `history`, `system`) including `/mcp` |
 | [`server/mcp-tools.ts`](server/mcp-tools.ts) | Zod schemas and handlers for all 68 MCP tools |
 | [`server/mcp-stdio.ts`](server/mcp-stdio.ts) | stdio ↔ HTTP relay for stdio-only clients |
+| [`server/presence.ts`](server/presence.ts) | Agent session tracking, pre-layer MCP activity, layer presence outlines, live cursors, and selection sync |
+| [`server/tracking.ts`](server/tracking.ts) | Copy-on-write metadata refs, structural equality checks, and transactional node patch tracking |
 | [`server/model.ts`](server/model.ts) | Project/node/comment normalization, CSS and attribute validation |
 | [`server/html-import.ts`](server/html-import.ts) | `parse5`-based HTML → node converter used by `write_html` |
 | [`server/renderer.ts`](server/renderer.ts) | Chrome DevTools Protocol client for screenshots and computed styles |
+| [`server/render-cache.ts`](server/render-cache.ts) | Per-artboard content fingerprinting and bounded audit caching |
+| [`server/preview.ts`](server/preview.ts) | Standalone live screen preview (`/preview/:id`) and headless renderer page (`/render/:id`) |
 | [`server/checkpoint-store.ts`](server/checkpoint-store.ts) | Checkpoints as commits in a per-project bare git repo ([isomorphic-git](https://isomorphic-git.org)) |
 | [`server/fonts.ts`](server/fonts.ts) | Uploaded fonts (WOFF2/WOFF/TTF/OTF), Google Fonts, and `/fonts.css` |
 | [`server/assets.ts`](server/assets.ts) | Project asset library: file/base64 uploads and SSRF-checked URL fetching (`/api/assets`) |
 | [`server/components.ts`](server/components.ts) | Reusable components: definitions, instances and overrides |
+| [`server/linked.ts`](server/linked.ts) | Indexed lookup of linked artboards (`linkedGroupId`) |
 | [`server/selective-revert.ts`](server/selective-revert.ts) | Takes back one author's history steps while keeping everyone else's later changes (agent `undo`, Revert session) |
+| [`server/design-system.ts`](server/design-system.ts) | Shared root CSS operations, design token workflows, and icon registry helpers |
 | [`server/icons.ts`](server/icons.ts) | Icon registry (`<icon name>` in `write_html`) and SVG import |
 | [`server/design-tokens.ts`](server/design-tokens.ts) | Design tokens (W3C DTCG `tokens.json`) import/export and design lint |
 | [`server/audit.ts`](server/audit.ts) | Overflow, broken-image, contrast, font/glyph, tap-target, and sibling overlap checks run in the renderer (`audit_artboard`) |
@@ -170,6 +176,7 @@ Any number of agents can work on the same canvas alongside you.
 - **Each MCP connection is its own agent**, with its own cursor color and label ("Claude", "Claude 2", …). The server
   gives every connection a session id when it connects (the endpoint itself stays stateless); the stdio relay sends
   its own id per process.
+- **Progressive loading & ephemeral presence.** Any MCP tool call emits live phase activity to the top bar even before layers exist, blank pages show a centered planning card, and empty artboards created via `create_artboard` display a shimmer skeleton until `write_html` populates them. Active cursor/presence indicators stay alive for 45 seconds across generation steps, clear immediately on `finish_working_on_nodes` or `DELETE /mcp`, and never appear in saved JSON, checkpoints, screenshots, or exports.
 - **Undo never takes back anyone else's work.** An agent's `undo` reverts that agent's own latest step. If you or
   another agent edited afterwards, only the agent's own changes are reverted, field by field, like `git revert`:
   whatever someone else changed since is kept, and the result lists it under `kept`. `redo` reapplies the change.
