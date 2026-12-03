@@ -69,6 +69,7 @@ type Deps struct {
 	PersistThrottleMs     int
 	ProjectColors         []string
 	GetState              func() *types.Doc
+	GetStateSnapshot      func() *types.Doc // optional immutable snapshot for background timer flushes
 	SetState              func(doc *types.Doc)
 	GetProjectSessions    func() []types.ActivitySession
 	GetPresenceSize       func() int
@@ -368,11 +369,18 @@ func applySummary(m *types.ProjectMeta, doc *types.Doc) {
 	m.BG = bg
 }
 
-func (s *Store) refreshActiveProjectMeta() {
-	var state *types.Doc
-	if s.deps.GetState != nil {
-		state = s.deps.GetState()
+func (s *Store) stateForBg() *types.Doc {
+	if s.deps.GetStateSnapshot != nil {
+		return s.deps.GetStateSnapshot()
 	}
+	if s.deps.GetState != nil {
+		return s.deps.GetState()
+	}
+	return nil
+}
+
+func (s *Store) refreshActiveProjectMeta() {
+	state := s.stateForBg()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if state == nil || s.dirtySummaryProjectID != state.ID {
@@ -839,7 +847,7 @@ func (s *Store) Persist(touchUpdatedAt bool) {
 	s.mu.Unlock()
 
 	_ = s.ScheduleWrite("project:"+id, pfile, func() ([]byte, bool) {
-		cur := s.deps.GetState()
+		cur := s.stateForBg()
 		if cur == nil || cur.ID != id {
 			return nil, false
 		}
@@ -863,7 +871,7 @@ func (s *Store) Persist(touchUpdatedAt bool) {
 // ProjectList returns all workspace projects sorted newest-updated first with active/agentEditing flags.
 func (s *Store) ProjectList() []ProjectListItem {
 	s.refreshActiveProjectMeta()
-	state := s.deps.GetState()
+	state := s.stateForBg()
 	hasEditing := false
 	if s.deps.GetPresenceSize != nil {
 		hasEditing = s.deps.GetPresenceSize() > 0

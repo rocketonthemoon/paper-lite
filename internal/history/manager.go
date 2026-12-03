@@ -224,6 +224,7 @@ type Deps struct {
 	DeleteAgentCursor    func(agentID string) bool
 	EmitPresence         func(includeNodes bool)
 	TouchPresence        func(ids []string, verb, label string)
+	TouchPresenceCtx     func(ctx context.Context, ids []string, verb, label string)
 	RepoOf               func(id string) *checkpoint.Repo
 	HistoryLogFile       func(id string) string
 	LegacyCheckpointFile func(id string) string
@@ -445,6 +446,35 @@ func (m *Manager) GetProjectSessions() []types.ActivitySession {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return cloneSessions(m.projectSessions)
+}
+
+// ClearLiveMCPSessions marks all live MCP activity sessions as ended, persists them, and broadcasts activity.
+func (m *Manager) ClearLiveMCPSessions() {
+	m.mu.Lock()
+	updated := false
+	for i := range m.projectSessions {
+		if m.projectSessions[i].Source == "mcp" && m.projectSessions[i].Live {
+			m.projectSessions[i].Live = false
+			updated = true
+		}
+	}
+	if !updated {
+		m.mu.Unlock()
+		return
+	}
+	var pid string
+	if m.deps.GetState != nil {
+		if doc := m.deps.GetState(); doc != nil {
+			pid = doc.ID
+		}
+	}
+	sessionsCopy := cloneSessions(m.projectSessions)
+	m.mu.Unlock()
+
+	if m.deps.SaveSessions != nil && pid != "" {
+		m.deps.SaveSessions(pid, sessionsCopy)
+	}
+	m.SendActivity(true)
 }
 
 func cloneSessions(in []types.ActivitySession) []types.ActivitySession {
@@ -1833,7 +1863,9 @@ func (m *Manager) pointCursorAt(ctx context.Context, meta *EditMeta, res AgentSt
 	m.mu.Unlock()
 
 	if len(ids) > 0 {
-		if m.deps.TouchPresence != nil {
+		if m.deps.TouchPresenceCtx != nil {
+			m.deps.TouchPresenceCtx(ctx, ids, direction, entryTarget)
+		} else if m.deps.TouchPresence != nil {
 			m.deps.TouchPresence(ids, direction, entryTarget)
 		}
 		return

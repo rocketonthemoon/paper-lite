@@ -1,0 +1,1092 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"maps"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/rocketonthemoon/weft/internal/assets"
+	"github.com/rocketonthemoon/weft/internal/cache"
+	"github.com/rocketonthemoon/weft/internal/checkpoint"
+	"github.com/rocketonthemoon/weft/internal/comments"
+	"github.com/rocketonthemoon/weft/internal/components"
+	"github.com/rocketonthemoon/weft/internal/designsystem"
+	"github.com/rocketonthemoon/weft/internal/export"
+	"github.com/rocketonthemoon/weft/internal/fonts"
+	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/linked"
+	"github.com/rocketonthemoon/weft/internal/model"
+	"github.com/rocketonthemoon/weft/internal/presence"
+	"github.com/rocketonthemoon/weft/internal/preview"
+	"github.com/rocketonthemoon/weft/internal/projects"
+	"github.com/rocketonthemoon/weft/internal/renderer"
+	"github.com/rocketonthemoon/weft/internal/types"
+)
+
+// DefaultProjectColors matches PROJECT_COLORS in server/index.ts.
+var DefaultProjectColors = []string{"#9ad6a4", "#7aa7ff", "#f5b971", "#f4a7c3", "#c3b5f5"}
+
+// Config configures a standalone weft App instance (no global state).
+type Config struct {
+	DataDir           string
+	PublicURL         string
+	Host              string
+	Port              int
+	Version           string
+	AllowedHosts      []string
+	PersistThrottleMs int // 0 defaults to 300; <0 disables coalescing (immediate disk writes)
+	TabMeasureMs      int // 0 defaults to 500; <0 disables editor-tab CSS measurement
+	ChromePath        string
+	ChromeFlags       []string
+	RenderIdle        time.Duration
+	StaticFS          fs.FS
+	OnEvent           func(event string, data any)
+}
+
+type tabMeasureWaiter struct {
+	ch      chan map[string]any
+	waiting int
+	timer   *time.Timer
+	done    bool
+}
+
+// App owns the active project document, persistence, history, presence, design system,
+// components, comments, export/preview pipelines, headless renderer, and SSE hub.
+type App struct {
+	cfg          Config
+	allowedHosts map[string]struct{}
+
+	SSE           *SSEHub
+	Fonts         *fonts.FontLibrary
+	Assets        *assets.AssetLibrary
+	Projects      *projects.Store
+	History       *history.Manager
+	Presence      *presence.Manager
+	Comments      *comments.Service
+	DesignSystem  *designsystem.Service
+	Components    *components.Engine
+	Export        *export.Service
+	Preview       *preview.Service
+	Renderer      *renderer.Renderer
+	Linked        *linked.Index
+	ContentHasher *cache.ArtboardContentHasher
+	AuditCache    *cache.LRUCache[map[string]any]
+
+	docMu                 sync.Mutex
+	state                 *types.Doc
+	publishedState        atomic.Pointer[types.Doc]
+	activeCtx             context.Context
+	deferredLinkedParents map[string]struct{}
+
+	fontsRev  atomic.Int64
+	assetsRev atomic.Int64
+
+	tabMu       sync.Mutex
+	tabMeasures map[string]*tabMeasureWaiter
+	tabSeq      atomic.Int64
+}
+
+// New constructs and wires an isolated App instance from cfg without touching package globals.
+func New(cfg Config) (*App, error) {
+	if cfg.Host == "" {
+		cfg.Host = "127.0.0.1"
+	}
+	if cfg.Port == 0 {
+		cfg.Port = 3000
+	}
+	if cfg.PublicURL == "" {
+		cfg.PublicURL = fmt.Sprintf("http://localhost:%d", cfg.Port)
+	}
+	cfg.PublicURL = strings.TrimRight(cfg.PublicURL, "/")
+	if cfg.Version == "" {
+		cfg.Version = "0.3.0"
+	}
+	persistMs := cfg.PersistThrottleMs
+	if persistMs == 0 {
+		persistMs = 300
+	} else if persistMs < 0 {
+		persistMs = 0
+	}
+	tabMeasureMs := cfg.TabMeasureMs
+	if tabMeasureMs == 0 {
+		tabMeasureMs = 500
+	} else if tabMeasureMs < 0 {
+		tabMeasureMs = 0
+	}
+	cfg.PersistThrottleMs = persistMs
+	cfg.TabMeasureMs = tabMeasureMs
+
+	allowed := map[string]struct{}{
+		"localhost": {},
+		"127.0.0.1": {},
+		"[::1]":     {},
+	}
+	for _, h := range cfg.AllowedHosts {
+		clean := strings.TrimSpace(strings.ToLower(h))
+		if clean != "" {
+			allowed[clean] = struct{}{}
+		}
+	}
+
+	a := &App{
+		cfg:           cfg,
+		allowedHosts:  allowed,
+		SSE:           NewSSEHub(cfg.OnEvent),
+		Fonts:         fonts.NewLibrary(filepath.Join(cfg.DataDir, "fonts")),
+		Assets:        assets.NewLibrary(filepath.Join(cfg.DataDir, "assets")),
+		Linked:        linked.NewIndex(),
+		ContentHasher: cache.NewArtboardContentHasher(),
+		AuditCache:    cache.NewAuditCache[map[string]any](32, nil),
+		tabMeasures:   map[string]*tabMeasureWaiter{},
+	}
+
+	// Helpers capturing `a`: note that doc-state callbacks are called while docMu is held,
+	// whereas background timer callbacks read `a.PublishedState()`.
+	getState := func() *types.Doc { return a.state }
+	setState := func(doc *types.Doc) {
+		a.state = doc
+		a.publishSnapshotLocked()
+	}
+	isPage := func(id string) bool {
+		return a.state != nil && slices.Contains(a.state.Pages, id)
+	}
+	safePageOf := func(id string) string {
+		if a.state == nil {
+			return ""
+		}
+		nodes := a.History.PeekNodes()
+		if nodes == nil {
+			nodes = a.state.Nodes
+		}
+		n := nodes[id]
+		for n != nil && n.ParentID != nil && nodes[*n.ParentID] != nil {
+			n = nodes[*n.ParentID]
+		}
+		if n != nil && isPage(n.ID) {
+			return n.ID
+		}
+		return ""
+	}
+	persistFn := func(touchUpdatedAt bool) {
+		a.publishSnapshotLocked()
+		a.Projects.Persist(touchUpdatedAt)
+	}
+
+	a.Projects = projects.NewStore(projects.Deps{
+		DataDir:           cfg.DataDir,
+		PersistThrottleMs: persistMs,
+		ProjectColors:     DefaultProjectColors,
+		GetState:          getState,
+		GetStateSnapshot:  a.PublishedState,
+		SetState:          setState,
+		GetProjectSessions: func() []types.ActivitySession {
+			return a.History.GetProjectSessions()
+		},
+		GetPresenceSize: func() int {
+			return a.Presence.PresenceCount()
+		},
+		StashHistoryOnClose: func(prevDoc *types.Doc) {
+			a.History.StashHistoryOnClose(prevDoc)
+		},
+		PrepareProjectHistory: func(id string, doc *types.Doc) func() {
+			return a.History.PrepareProjectHistory(id, doc)
+		},
+		DropClosedHistory: func(id string) {
+			a.History.DropClosedHistory(id)
+		},
+		MakeCheckpointEntry: func(name string, auto bool, kind string, doc *types.Doc, historyID *string) types.Checkpoint {
+			return a.History.MakeCheckpointEntry(name, auto, kind, doc, historyID)
+		},
+		CommitCheckpoint: func(projectID string, cp *types.Checkpoint, doc *types.Doc) <-chan string {
+			return a.History.CommitCheckpoint(projectID, cp, doc)
+		},
+		OnProjectOpened: func(ctx context.Context) {
+			a.Linked.Invalidate()
+			a.Presence.ClearOnProjectSwitch(history.MCPFromContext(ctx) != nil)
+		},
+		Broadcast: func(source string) {
+			a.publishSnapshotLocked()
+			a.SSE.BroadcastState(source, a.state)
+		},
+		BroadcastPatch: func(source string, ids []string, baseVersion int) {
+			a.publishSnapshotLocked()
+			a.SSE.BroadcastPatch(source, a.state, ids, baseVersion)
+		},
+		SendEvent: a.SSE.SendEvent,
+		SendHistory: func() {
+			a.History.SendHistory()
+		},
+		SendActivity: func(immediate bool) {
+			a.History.SendActivity(immediate)
+		},
+	})
+
+	a.History = history.NewManager(history.Deps{
+		GetState:             getState,
+		GetWorkspaceProjects: a.Projects.GetWorkspaceProjects,
+		ProjectColors:        DefaultProjectColors,
+		IsPage:               isPage,
+		SafePageOf:           safePageOf,
+		GetMCPStore:          history.MCPFromContext,
+		GetPresenceSize: func() int {
+			return a.Presence.PresenceCount()
+		},
+		DeleteAgentCursor: func(agentID string) bool {
+			return a.Presence.DeleteAgentCursor(agentID)
+		},
+		EmitPresence: func(includeNodes bool) {
+			a.Presence.EmitPresence(includeNodes)
+		},
+		TouchPresenceCtx: func(ctx context.Context, ids []string, verb, label string) {
+			a.Presence.Touch(ctx, ids, verb, label)
+		},
+		RepoOf: func(id string) *checkpoint.Repo {
+			repo, _ := a.Projects.RepoOf(id)
+			return repo
+		},
+		HistoryLogFile: func(id string) string {
+			p, _ := a.Projects.HistoryLogFile(id)
+			return p
+		},
+		LegacyCheckpointFile: func(id string) string {
+			p, _ := a.Projects.LegacyCheckpointFile(id)
+			return p
+		},
+		PersistThrottleMs: persistMs,
+		SessionsOf:        a.Projects.SessionsOf,
+		SortedSessionsOf:  a.Projects.SortedSessionsOf,
+		StoredSessions:    a.Projects.StoredSessions,
+		CacheSessions:     a.Projects.CacheSessions,
+		DeleteCachedSessions: func(id string) {
+			a.Projects.DeleteCachedSessions(id)
+		},
+		SaveSessions: func(id string, list []types.ActivitySession) {
+			_ = a.Projects.SaveSessions(id, list)
+		},
+		ScheduleLogAppend: func(id string, entry map[string]any) {
+			_ = a.Projects.ScheduleLogAppend(id, entry)
+		},
+		QueueDisk:    a.Projects.QueueDisk,
+		WriteAtomic:  projects.WriteAtomic,
+		FlushWrites:  a.Projects.FlushWrites,
+		LayerCountOf: projects.LayerCountOf,
+		Persist:      persistFn,
+		BroadcastPatch: func(source string, ids []string, baseVersion int) {
+			a.publishSnapshotLocked()
+			a.SSE.BroadcastPatch(source, a.state, ids, baseVersion)
+		},
+		SendEvent: a.SSE.SendEvent,
+		OpenProject: func(ctx context.Context, id, source string) (*types.Doc, error) {
+			return a.Projects.OpenProject(ctx, id, source)
+		},
+	})
+
+	a.Presence = presence.New(presence.Deps{
+		GetState: a.PublishedState,
+		IsPage: func(id string) bool {
+			doc := a.PublishedState()
+			return doc != nil && slices.Contains(doc.Pages, id)
+		},
+		GetMCPStore:          history.MCPFromContext,
+		ProjectList:          func() any { return a.Projects.ProjectList() },
+		ClearLiveMCPSessions: a.History.ClearLiveMCPSessions,
+		SendEvent:            a.SSE.SendEvent,
+	})
+
+	a.DesignSystem = designsystem.New(designsystem.Deps{
+		GetState:        getState,
+		TouchNode:       a.History.TouchNode,
+		TouchIcons:      a.History.TouchIcons,
+		TouchComponents: a.History.TouchComponents,
+		Mutate: func(source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error) {
+			ctx := a.currentCtx()
+			var out any
+			err := a.History.Mutate(ctx, source, func(s *types.Doc) error {
+				res, err := fn(s)
+				out = res
+				return err
+			}, editMetaFromMap(meta))
+			return out, err
+		},
+		FlushWrites: func(context.Context) error {
+			return a.Projects.FlushWrites()
+		},
+		ReadProject: func(_ context.Context, id string) (*types.Doc, error) {
+			return a.Projects.ReadProject(id)
+		},
+	})
+
+	a.Components = components.New(components.Deps{
+		GetState:             getState,
+		PeekNodes:            a.History.PeekNodes,
+		TouchNode:            a.History.TouchNode,
+		GetNode:              a.getNodeLocked,
+		IsPage:               isPage,
+		SafePageOf:           safePageOf,
+		NestError:            a.nestErrorLocked,
+		InsertChild:          a.insertChildLocked,
+		NextArtboardPosition: a.nextArtboardPositionTupleLocked,
+		DefinedClasses:       a.DesignSystem.DefinedClasses,
+		Mutate: func(source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error) {
+			ctx := a.currentCtx()
+			var out any
+			err := a.History.Mutate(ctx, source, func(s *types.Doc) error {
+				res, err := fn(s)
+				out = res
+				return err
+			}, editMetaFromMap(meta))
+			return out, err
+		},
+		SpecTag: specTag,
+	})
+
+	a.Comments = comments.New(comments.Deps{
+		GetState: getState,
+		GetHistory: func() ([]comments.TimelineSummary, int) {
+			hs := a.History.GetHistoryState()
+			out := make([]comments.TimelineSummary, len(hs.Timeline))
+			for i, e := range hs.Timeline {
+				out[i] = comments.TimelineSummary{
+					ID:      e.ID,
+					Source:  e.Source,
+					Label:   e.Label,
+					NodeIDs: e.NodeIDs,
+				}
+			}
+			return out, hs.Cursor
+		},
+		GetNode:   a.getNodeLocked,
+		IsPage:    isPage,
+		PageOf:    a.safeOrErrPageOfLocked,
+		Persist:   persistFn,
+		SendEvent: a.SSE.SendEvent,
+	})
+
+	a.Export = export.New(export.Deps{
+		GetState:    getState,
+		GetFonts:    func() *fonts.FontLibrary { return a.Fonts },
+		GetFontsRev: func() int { return int(a.fontsRev.Load()) },
+		PublicURL:   cfg.PublicURL,
+		ReadProject: func(_ context.Context, id string) (*types.Doc, error) {
+			return a.Projects.ReadProject(id)
+		},
+		DataDir: cfg.DataDir,
+	})
+	a.Preview = preview.New(a.Export)
+
+	renderBase := fmt.Sprintf("http://127.0.0.1:%d", cfg.Port)
+	a.Renderer = renderer.New(renderBase, renderer.Opts{
+		ChromePath:   cfg.ChromePath,
+		ChromeFlags:  cfg.ChromeFlags,
+		IdleDuration: cfg.RenderIdle,
+		ContentKey: func(ab string) (string, bool) {
+			doc := a.PublishedState()
+			if doc == nil {
+				return "", false
+			}
+			return a.ContentHasher.KeyFor(doc, ab, int(a.fontsRev.Load()), int(a.assetsRev.Load())), true
+		},
+	})
+
+	return a, nil
+}
+
+// Config returns the resolved App configuration.
+func (a *App) Config() Config { return a.cfg }
+
+// StaticFS returns the configured UI fs.FS, if any.
+func (a *App) StaticFS() fs.FS { return a.cfg.StaticFS }
+
+// FontsRev returns the current font library revision counter.
+func (a *App) FontsRev() int { return int(a.fontsRev.Load()) }
+
+// AssetsRev returns the current asset library revision counter.
+func (a *App) AssetsRev() int { return int(a.assetsRev.Load()) }
+
+// HostAllowed reports whether the HTTP Host header matches AllowedHosts.
+func (a *App) HostAllowed(host string) bool {
+	h := strings.TrimSpace(strings.ToLower(host))
+	if h == "" {
+		return false
+	}
+	if strings.HasPrefix(h, "[") {
+		if idx := strings.LastIndex(h, "]"); idx != -1 {
+			h = h[:idx+1]
+		}
+	} else if idx := strings.LastIndex(h, ":"); idx != -1 {
+		h = h[:idx]
+	}
+	_, ok := a.allowedHosts[h]
+	return ok
+}
+
+// OriginAllowed validates an Origin header against AllowedHosts.
+func (a *App) OriginAllowed(origin string) (allowed bool, badOrigin bool) {
+	if origin == "" || origin == "null" {
+		return true, false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false, true
+	}
+	return a.HostAllowed(u.Host), false
+}
+
+// Start loads fonts, assets, and workspace from DataDir and starts the presence expiry loop.
+func (a *App) Start(ctx context.Context) error {
+	if err := a.Fonts.Load(); err != nil {
+		return err
+	}
+	if err := a.Assets.Load(); err != nil {
+		return err
+	}
+	a.docMu.Lock()
+	err := a.Projects.LoadWorkspace(ctx)
+	if err == nil {
+		var firstReal string
+		for _, p := range a.Projects.GetWorkspaceProjects() {
+			if !p.Placeholder {
+				firstReal = p.ID
+				break
+			}
+		}
+		if firstReal != "" {
+			a.Projects.DropPlaceholders(ctx, firstReal, "init")
+		}
+		a.publishSnapshotLocked()
+	}
+	a.docMu.Unlock()
+	if err != nil {
+		return err
+	}
+	a.Presence.Start()
+	return nil
+}
+
+// Shutdown flushes pending git commits and writes, stops background timers/renderer, and closes SSE streams.
+func (a *App) Shutdown(context.Context) error {
+	a.History.WaitForPendingCommits()
+	errFlush := a.Projects.FlushWrites()
+	a.History.Close()
+	errProj := a.Projects.Close()
+	a.Presence.Close()
+	a.Renderer.Stop()
+	a.SSE.CloseAll()
+	if errFlush != nil {
+		return errFlush
+	}
+	return errProj
+}
+
+// PublishedState returns an immutable deep snapshot of the active document safe for concurrent reads.
+func (a *App) PublishedState() *types.Doc {
+	return a.publishedState.Load()
+}
+
+// StateSnapshot returns an independent deep clone of the current document under docMu.
+func (a *App) StateSnapshot() *types.Doc {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return cloneDoc(a.state)
+}
+
+// WithDoc executes fn while holding the exclusive document lock.
+func (a *App) WithDoc(ctx context.Context, fn func(doc *types.Doc) error) error {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prevCtx := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prevCtx }()
+	return fn(a.state)
+}
+
+func (a *App) currentCtx() context.Context {
+	if a.activeCtx != nil {
+		return a.activeCtx
+	}
+	return context.Background()
+}
+
+func (a *App) publishSnapshotLocked() {
+	if a.state == nil {
+		a.publishedState.Store(nil)
+		return
+	}
+	a.publishedState.Store(cloneDoc(a.state))
+}
+
+func cloneDoc(doc *types.Doc) *types.Doc {
+	if doc == nil {
+		return nil
+	}
+	snap := history.CloneSnapshot(doc)
+	var commentsCopy []types.Comment
+	if doc.Comments != nil {
+		b, err := json.Marshal(doc.Comments)
+		if err == nil {
+			_ = json.Unmarshal(b, &commentsCopy)
+		}
+	}
+	return &types.Doc{
+		ID:         snap.ID,
+		Name:       snap.Name,
+		Version:    doc.Version,
+		Pages:      snap.Pages,
+		RootID:     snap.RootID,
+		Nodes:      snap.Nodes,
+		RootCss:    snap.RootCss,
+		Icons:      snap.Icons,
+		Components: snap.Components,
+		Comments:   commentsCopy,
+	}
+}
+
+func editMetaFromMap(meta map[string]any) *history.EditMeta {
+	if meta == nil {
+		return nil
+	}
+	out := &history.EditMeta{}
+	if v, ok := meta["tool"].(string); ok {
+		out.Tool = v
+	}
+	if v, ok := meta["target"].(string); ok {
+		out.Target = v
+	}
+	if v, ok := meta["label"].(string); ok {
+		out.Label = v
+	}
+	if v, ok := meta["artboard"].(string); ok {
+		out.Artboard = v
+	}
+	if v, ok := meta["kind"].(string); ok {
+		out.Kind = v
+	}
+	if ids, ok := meta["nodeIds"].([]string); ok {
+		out.NodeIDs = slices.Clone(ids)
+	}
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// Fonts & Assets orchestration
+// ---------------------------------------------------------------------------
+
+// AddFontInput configures App.AddFont (Google font, file path upload, or uploaded data).
+type AddFontInput struct {
+	Source     string `json:"source,omitempty"`
+	Family     string `json:"family,omitempty"`
+	Axes       string `json:"axes,omitempty"`
+	FilePath   string `json:"filePath,omitempty"`
+	FileName   string `json:"fileName,omitempty"`
+	Weight     *int   `json:"weight,omitempty"`
+	Style      string `json:"style,omitempty"`
+	DataBase64 string `json:"data,omitempty"`
+}
+
+// FontWithStack extends types.Font with the computed CSS font-family stack.
+type FontWithStack struct {
+	types.Font
+	CSSFamily string `json:"cssFamily"`
+	Warning   string `json:"warning,omitempty"`
+}
+
+// ListFonts returns loaded fonts annotated with CSS font-family stacks.
+func (a *App) ListFonts() []FontWithStack {
+	list := a.Fonts.List()
+	out := make([]FontWithStack, len(list))
+	for i, f := range list {
+		out[i] = FontWithStack{
+			Font:      f,
+			CSSFamily: a.Fonts.Stack(f.Family),
+		}
+	}
+	return out
+}
+
+// AddFont registers a Google font, copies a local font file, or decodes an uploaded font,
+// bumps FontsRev, and emits a "fonts" SSE event.
+func (a *App) AddFont(ctx context.Context, input AddFontInput) (FontWithStack, error) {
+	var (
+		entry   types.Font
+		warning string
+	)
+	switch {
+	case input.Source == "google" || (input.Family != "" && input.DataBase64 == "" && input.FilePath == ""):
+		res, err := a.Fonts.AddGoogle(ctx, fonts.AddGoogleOptions{
+			Family: input.Family,
+			Axes:   input.Axes,
+		})
+		if err != nil {
+			return FontWithStack{}, err
+		}
+		entry = res.Font
+		warning = res.Warning
+	case input.FilePath != "":
+		f, err := a.Fonts.AddFromPath(input.FilePath, fonts.AddUploadOptions{
+			Family:   input.Family,
+			FileName: input.FileName,
+			Weight:   input.Weight,
+			Style:    input.Style,
+		})
+		if err != nil {
+			return FontWithStack{}, err
+		}
+		entry = f
+	default:
+		f, err := a.Fonts.AddUpload(fonts.AddUploadOptions{
+			Family:     input.Family,
+			FileName:   input.FileName,
+			Weight:     input.Weight,
+			Style:      input.Style,
+			DataBase64: input.DataBase64,
+		})
+		if err != nil {
+			return FontWithStack{}, err
+		}
+		entry = f
+	}
+	rev := int(a.fontsRev.Add(1))
+	a.SSE.SendEvent("fonts", map[string]any{
+		"fonts": a.Fonts.List(),
+		"v":     time.Now().UnixMilli(),
+		"rev":   rev,
+	})
+	return FontWithStack{
+		Font:      entry,
+		CSSFamily: a.Fonts.Stack(entry.Family),
+		Warning:   warning,
+	}, nil
+}
+
+// RemoveFont deletes a registered font, bumps FontsRev, and emits a "fonts" SSE event.
+func (a *App) RemoveFont(id string) (string, error) {
+	f, err := a.Fonts.Remove(id)
+	if err != nil {
+		return "", err
+	}
+	rev := int(a.fontsRev.Add(1))
+	a.SSE.SendEvent("fonts", map[string]any{
+		"fonts": a.Fonts.List(),
+		"v":     time.Now().UnixMilli(),
+		"rev":   rev,
+	})
+	return f.Family, nil
+}
+
+// AddAssetInput configures App.AddAsset (from local path, remote URL, or base64 upload).
+type AddAssetInput struct {
+	FileName   string `json:"fileName,omitempty"`
+	FilePath   string `json:"filePath,omitempty"`
+	URL        string `json:"url,omitempty"`
+	DataBase64 string `json:"dataBase64,omitempty"`
+	Mime       string `json:"mime,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+}
+
+// AddAsset imports an asset into AssetLibrary and bumps AssetsRev.
+func (a *App) AddAsset(ctx context.Context, input AddAssetInput) (types.Asset, error) {
+	var (
+		entry types.Asset
+		err   error
+	)
+	switch {
+	case input.FilePath != "":
+		entry, err = a.Assets.AddFromPath(input.FilePath, input.Kind)
+	case input.URL != "":
+		entry, err = a.Assets.AddFromURL(ctx, input.URL, assets.AddFromURLOptions{
+			FileName: input.FileName,
+			Mime:     input.Mime,
+			Kind:     input.Kind,
+		})
+	case input.DataBase64 != "":
+		name := input.FileName
+		if name == "" {
+			name = "asset"
+		}
+		entry, err = a.Assets.AddUpload(assets.AddUploadOptions{
+			FileName:   name,
+			DataBase64: input.DataBase64,
+			Mime:       input.Mime,
+			Kind:       input.Kind,
+		})
+	default:
+		return types.Asset{}, model.NewHttpError(400, "Provide url (http/https), filePath (a local path the server can read), or dataBase64 (base64 of the file bytes)")
+	}
+	if err != nil {
+		return types.Asset{}, err
+	}
+	a.assetsRev.Add(1)
+	return entry, nil
+}
+
+// RemoveAsset deletes an uploaded asset and bumps AssetsRev.
+func (a *App) RemoveAsset(id string) (types.Asset, error) {
+	res, err := a.Assets.Remove(id)
+	if err != nil {
+		return types.Asset{}, err
+	}
+	a.assetsRev.Add(1)
+	return res, nil
+}
+
+// ---------------------------------------------------------------------------
+// Editor tab CSS measurement coordinator
+// ---------------------------------------------------------------------------
+
+// MeasureInTab asks any connected editor tab SSE clients to return computed styles for artboardID/nodeIDs.
+// Returns nil without error if disabled, no editor clients are connected, or the tab times out.
+func (a *App) MeasureInTab(ctx context.Context, artboardID string, nodeIDs, properties []string) map[string]any {
+	waiting := a.SSE.EditorCount()
+	if a.cfg.TabMeasureMs <= 0 || waiting == 0 {
+		return nil
+	}
+	doc := a.PublishedState()
+	if doc == nil {
+		return nil
+	}
+	id := fmt.Sprintf("m%d", a.tabSeq.Add(1))
+	req := map[string]any{
+		"id":         id,
+		"projectId":  doc.ID,
+		"version":    doc.Version,
+		"fontsRev":   int(a.fontsRev.Load()),
+		"artboardId": artboardID,
+		"nodeIds":    nodeIDs,
+		"properties": properties,
+	}
+
+	w := &tabMeasureWaiter{
+		ch:      make(chan map[string]any, 1),
+		waiting: waiting,
+	}
+	a.tabMu.Lock()
+	w.timer = time.AfterFunc(time.Duration(a.cfg.TabMeasureMs)*time.Millisecond, func() {
+		a.resolveTabMeasure(id, nil)
+	})
+	a.tabMeasures[id] = w
+	a.tabMu.Unlock()
+
+	a.SSE.SendEditorEvent("measure", req)
+
+	select {
+	case res := <-w.ch:
+		return res
+	case <-ctx.Done():
+		a.resolveTabMeasure(id, nil)
+		return nil
+	}
+}
+
+func (a *App) resolveTabMeasure(id string, result map[string]any) {
+	a.tabMu.Lock()
+	w, ok := a.tabMeasures[id]
+	if !ok || w.done {
+		a.tabMu.Unlock()
+		return
+	}
+	w.done = true
+	if w.timer != nil {
+		w.timer.Stop()
+	}
+	delete(a.tabMeasures, id)
+	a.tabMu.Unlock()
+
+	w.ch <- result
+}
+
+// AnswerTabMeasure delivers a measurement response from an editor tab.
+// Returns false if the measurement request already timed out or finished.
+func (a *App) AnswerTabMeasure(id string, version int, result map[string]any) bool {
+	doc := a.PublishedState()
+	currentVersion := 0
+	if doc != nil {
+		currentVersion = doc.Version
+	}
+
+	a.tabMu.Lock()
+	w, ok := a.tabMeasures[id]
+	if !ok || w.done {
+		a.tabMu.Unlock()
+		return false
+	}
+	if result != nil && version == currentVersion {
+		w.done = true
+		if w.timer != nil {
+			w.timer.Stop()
+		}
+		delete(a.tabMeasures, id)
+		a.tabMu.Unlock()
+		w.ch <- result
+		return true
+	}
+	w.waiting--
+	exhausted := w.waiting <= 0
+	if exhausted {
+		w.done = true
+		if w.timer != nil {
+			w.timer.Stop()
+		}
+		delete(a.tabMeasures, id)
+	}
+	a.tabMu.Unlock()
+
+	if exhausted {
+		w.ch <- nil
+	}
+	return true
+}
+
+// ---------------------------------------------------------------------------
+// Project / History / Presence / DesignSystem / Components / Comments safe wrappers
+// ---------------------------------------------------------------------------
+
+// OpenProject opens project id under the document lock.
+func (a *App) OpenProject(ctx context.Context, id, source string) (*types.Doc, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.Projects.OpenProject(ctx, id, source)
+}
+
+// CreateProject creates a new project under the document lock.
+func (a *App) CreateProject(ctx context.Context, name string, opts projects.CreateProjectOpts) (projects.ProjectRef, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.Projects.CreateProject(ctx, name, opts)
+}
+
+// RenameProject renames a project under the document lock.
+func (a *App) RenameProject(ctx context.Context, id, name, source string) (projects.ProjectRef, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.Projects.RenameProject(id, name, source)
+}
+
+// DuplicateProject duplicates a project under the document lock.
+func (a *App) DuplicateProject(ctx context.Context, id, name string) (projects.ProjectRef, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.Projects.DuplicateProject(id, name)
+}
+
+// DeleteProject deletes a project under the document lock.
+func (a *App) DeleteProject(ctx context.Context, id, source string) (string, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.Projects.DeleteProject(ctx, id, source)
+}
+
+// StepHistory steps undo/redo under the document lock.
+func (a *App) StepHistory(ctx context.Context, source, direction string) bool {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.History.StepHistory(source, direction)
+}
+
+// AgentHistoryStep performs an MCP agent-scoped undo or redo under the document lock.
+func (a *App) AgentHistoryStep(ctx context.Context, direction string, includeUserEdits, includeOtherAgentsEdits bool) (history.AgentStepResult, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.History.AgentHistoryStep(ctx, direction, includeUserEdits, includeOtherAgentsEdits)
+}
+
+// JumpHistory jumps to a timeline index under the document lock.
+func (a *App) JumpHistory(ctx context.Context, source string, targetIndex int) (history.JumpResult, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.History.JumpHistory(source, targetIndex)
+}
+
+// UndoLastAgentRun reverts the last agent session run under the document lock.
+func (a *App) UndoLastAgentRun(ctx context.Context, source string) history.UndoLastRunResult {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.History.UndoLastAgentRun(source)
+}
+
+// RestoreCheckpoint restores a checkpoint for UI/API under the document lock.
+func (a *App) RestoreCheckpoint(ctx context.Context, id, source string) (history.CheckpointRef, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.History.RestoreCheckpointByID(ctx, id, source)
+}
+
+// RestoreCheckpointForMCP restores a checkpoint for MCP with conflict guard under the document lock.
+func (a *App) RestoreCheckpointForMCP(ctx context.Context, id string, force bool) (history.CheckpointRef, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.History.RestoreCheckpointForMCP(ctx, id, force)
+}
+
+// RevertActivitySession reverts an activity session under the document lock.
+func (a *App) RevertActivitySession(ctx context.Context, sid, mode string, force bool, source string) (history.SessionRevertResult, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.History.RevertActivitySession(ctx, sid, mode, force, source)
+}
+
+// UpdateRootCss updates Root CSS tokens and rules under the document lock.
+func (a *App) UpdateRootCss(ctx context.Context, opts designsystem.UpdateRootCssOptions, source string) (map[string]any, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.DesignSystem.UpdateRootCss(ctx, opts, source)
+}
+
+// ImportRootCss imports Root CSS (and optional icons/components) from another project under the document lock.
+func (a *App) ImportRootCss(ctx context.Context, opts designsystem.ImportRootCssOptions, source string) (map[string]any, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.DesignSystem.ImportRootCss(ctx, opts, source)
+}
+
+// ApplyDesignTokens imports W3C design tokens into Root CSS under the document lock.
+func (a *App) ApplyDesignTokens(ctx context.Context, opts designsystem.ApplyDesignTokensOptions, source string) (map[string]any, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.DesignSystem.ApplyDesignTokens(ctx, opts, source)
+}
+
+// RegisterIcons adds or updates SVG icons under the document lock.
+func (a *App) RegisterIcons(ctx context.Context, opts designsystem.RegisterIconsOptions, source string) (map[string]any, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.DesignSystem.RegisterIcons(opts, source)
+}
+
+// DeleteIcon removes an SVG icon under the document lock.
+func (a *App) DeleteIcon(ctx context.Context, name, source string) (map[string]any, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.DesignSystem.DeleteIcon(name, source)
+}
+
+// CreateComponent creates or updates a reusable component under the document lock.
+func (a *App) CreateComponent(ctx context.Context, opts components.CreateOptions, source string) (components.CreateResult, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.Components.Create(opts, source)
+}
+
+// InstantiateComponent instantiates a component under the document lock.
+func (a *App) InstantiateComponent(ctx context.Context, opts components.InstantiateOptions, source string) (components.InstantiateResult, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.Components.Instantiate(opts, source)
+}
+
+// UpdateComponent updates a component template and propagates changes to instances under the document lock.
+func (a *App) UpdateComponent(ctx context.Context, opts components.UpdateOptions, source string) (components.UpdateResult, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.Components.Update(opts, source)
+}
+
+// RemoveComponent deletes a component definition under the document lock.
+func (a *App) RemoveComponent(ctx context.Context, opts components.RemoveOptions, source string) (components.RemoveResult, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+	return a.Components.Remove(opts, source)
+}
+
+// Selection returns the UI selection filtered to layers still present in the open project.
+func (a *App) Selection() presence.UISelection {
+	sel := a.Presence.GetUISelection()
+	doc := a.PublishedState()
+	if doc == nil {
+		sel.IDs = []string{}
+		return sel
+	}
+	filtered := make([]string, 0, len(sel.IDs))
+	for _, id := range sel.IDs {
+		if doc.Nodes[id] != nil {
+			filtered = append(filtered, id)
+		}
+	}
+	sel.IDs = filtered
+	return sel
+}
+
+// FocusNodes focuses node IDs in the editor UI, switching pages if the first node is on another page.
+func (a *App) FocusNodes(ctx context.Context, ids []string, zoom bool) error {
+	if len(ids) == 0 {
+		a.SSE.SendEvent("focus", map[string]any{"ids": []string{}, "zoom": false})
+		return nil
+	}
+	a.docMu.Lock()
+	page, err := a.pageOfLocked(ids[0])
+	if err != nil {
+		a.docMu.Unlock()
+		return err
+	}
+	if page != a.state.RootID {
+		if _, err := a.switchPageLocked(page, "mcp"); err != nil {
+			a.docMu.Unlock()
+			return err
+		}
+	}
+	a.docMu.Unlock()
+	a.SSE.SendEvent("focus", map[string]any{"ids": ids, "zoom": zoom})
+	return nil
+}
+
+// helper so maps import stays available if needed later
+var _ = maps.Clone[map[string]string]
