@@ -59,7 +59,7 @@ Prioritized performance opportunities identified during the codebase and MCP aud
   - When capturing multiple viewports (`widths: [...]`) of the same artboard in `get_screenshot` (`server/mcp-tools.ts`), avoid full `Page.navigate` reloads between widths; reuse the loaded DOM and only update `Emulation.setDeviceMetricsOverride` + wait one animation frame.
 - **Expected Impact:** Faster multi-viewport responsive screenshots and zero unnecessary reloads when auditing/screenshotting untouched artboards.
 
-### 6. Reduce `structuredClone` & `JSON.stringify` Overhead in Undo Tracking and Metadata Diffs
+### 6. [Completed] Reduce `structuredClone` & `JSON.stringify` Overhead in Undo Tracking and Metadata Diffs
 - **Where:** `server/history.ts:299-359` (`docMeta`, `sameJson`, `beginTracking`, `endTracking`), `server/history.ts:371-384` (`applyPatchSide`)
 - **Root Cause:**
   - `beginTracking()` calls `docMeta(state)` on **every** mutation (`mutate` / `batch`), performing `structuredClone` of the entire `rootCss`, `icons`, and `components` objects up front, and `endTracking()` calls `docMeta(state)` + `sameJson(tr.meta, meta)` (`JSON.stringify` of both full objects) even when a node edit never touched `rootCss`, `icons`, or `components`.

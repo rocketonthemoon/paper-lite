@@ -37,7 +37,7 @@ import { createComponentEngine, extractComponentOverridesFromSpec, trackNodeOver
 import {
   allActivitySessions, agentHistoryStep, batch, commitCheckpoint, createCheckpoint, dropClosedHistory, findHistoryIndex,
   getHistoryState, getProjectSessions, gitApi, historyPayload, jumpHistory, makeCheckpointEntry,
-  mutate, prepareProjectHistory, publicCheckpoints, restoreCheckpointById, restoreCheckpointForMcp, revertActivitySession,
+  mutate, peekNode, peekNodes, prepareProjectHistory, publicCheckpoints, restoreCheckpointById, restoreCheckpointForMcp, revertActivitySession,
   searchHistory, sendActivity, sendHistory, setSessionTitle, setupHistory, stashHistoryOnClose, stepHistory,
   undoLastAgentRun, waitForPendingCommits,
 } from "./history.ts";
@@ -191,8 +191,9 @@ setupPresence({
 const isPage = (id: string | null | undefined): boolean => state.pages.includes(id ?? "");
 
 function safePageOf(id: string): string | null {
-  let n = state?.nodes?.[id];
-  while (n?.parentId && state.nodes[n.parentId]) n = state.nodes[n.parentId];
+  const nodes = peekNodes();
+  let n = nodes?.[id];
+  while (n?.parentId && nodes[n.parentId]) n = nodes[n.parentId];
   return n && isPage(n.id) ? n.id : null;
 }
 
@@ -206,10 +207,11 @@ function getPage(id: string) {
 }
 
 function pageOf(id: string): string {
-  let n = getNode(id);
+  const nodes = peekNodes();
+  let n = nodes?.[id] ?? getNode(id);
   while (n.parentId) {
-    if (!state.nodes[n.parentId]) throw new HttpError(404, `Parent "${n.parentId}" not found`);
-    n = state.nodes[n.parentId];
+    if (!nodes[n.parentId]) throw new HttpError(404, `Parent "${n.parentId}" not found`);
+    n = nodes[n.parentId];
   }
   return n.id;
 }
@@ -219,7 +221,7 @@ function createPage(name: unknown, source: string = "api") {
   return mutate(source, (s) => {
     const page = emptyPage(nextName);
     s.nodes[page.id] = page;
-    s.pages.push(page.id);
+    s.pages = [...s.pages, page.id];
     s.rootId = page.id;
     return page;
   }, { tool: source === "mcp" ? "create_page" : "New page", target: nextName });
@@ -257,7 +259,7 @@ function deletePage(id: string, source: string = "api") {
     for (const abId of [...(s.nodes[id]?.children || [])]) {
       const ab = s.nodes[abId];
       if (!ab?.linkedGroupId) continue;
-      const otherSiblings = linkedArtboards(s, ab.linkedGroupId).filter((sib) => sib.parentId !== id && sib.id !== abId);
+      const otherSiblings = linkedArtboards(s, ab.linkedGroupId, peekNodes()).filter((sib) => sib.parentId !== id && sib.id !== abId);
       if (otherSiblings.length) {
         s.nodes[id].children = s.nodes[id].children.filter((c) => c !== abId);
         detachLinkedArtboard(s, abId, id, otherSiblings);
@@ -299,7 +301,8 @@ function getNode(id: unknown): import("./types.ts").Layer {
 }
 
 function isAncestor(ancestorId: string, id: string) {
-  for (let cur = state.nodes[id]; cur; cur = state.nodes[cur.parentId ?? ""]) if (cur.id === ancestorId) return true;
+  const nodes = peekNodes();
+  for (let cur = nodes[id]; cur; cur = nodes[cur.parentId ?? ""]) if (cur.id === ancestorId) return true;
   return false;
 }
 
@@ -338,7 +341,7 @@ const ARTBOARD_DEFAULTS = { position: "absolute", left: "0px", top: "0px", width
 function createNode(input: Record<string, any>, source: string = "api", meta: import("./history.ts").EditMeta | null = null): import("./types.ts").Layer {
   const rawParentId = input.parentId || state.rootId;
   const parentId = linkedSource(rawParentId) || rawParentId;
-  const parent = getNode(parentId);
+  const parent = peekNode(parentId) ?? getNode(parentId);
   const tag = cleanTag(input.tag);
   assertCanNest(parent, tag);
   let styles = mergeStyles({}, input.styles);
@@ -400,13 +403,13 @@ function updateNode(id: string, patch: Record<string, any>, source: string = "ap
   if (moving) {
     if (isPage(id)) throw new HttpError(400, "Pages are reordered with update_page");
     const targetParentId = linkedSource(patch.parentId ?? node.parentId) || (patch.parentId ?? node.parentId);
-    const target = getNode(targetParentId);
+    const target = peekNode(targetParentId) ?? getNode(targetParentId);
     if (isAncestor(id, target.id)) throw new HttpError(400, "Cannot move a node inside itself");
     if (target.id !== node.parentId) assertCanNest(target, next.tag ?? node.tag, { artboard: isPage(node.parentId) });
   }
   // A new tag must still fit where the layer already sits (e.g. a <circle> inside an <svg> can't become a <div>).
   if (next.tag && next.tag !== node.tag && !(moving && (patch.parentId ?? node.parentId) !== node.parentId)) {
-    assertCanNest(getNode(node.parentId), next.tag);
+    assertCanNest(peekNode(node.parentId ?? "") ?? getNode(node.parentId), next.tag);
   }
   let uiTool = "Edit layer";
   if (moving) uiTool = "Move layer";
@@ -419,9 +422,10 @@ function updateNode(id: string, patch: Record<string, any>, source: string = "ap
     return mutate(source, (s) => {
       const target = s.nodes[id];
       const rootId = target.componentRootId || target.id;
-      for (const item of Object.values(s.nodes)) {
+      for (const [nid, item] of Object.entries(peekNodes())) {
         if (item.id === rootId || item.componentRootId === rootId) {
-          delete item.componentId; delete item.componentRootId; delete item.componentKey; delete item.componentOverrides;
+          const live = s.nodes[nid];
+          delete live.componentId; delete live.componentRootId; delete live.componentKey; delete live.componentOverrides;
         }
       }
       return target;
@@ -448,7 +452,7 @@ function updateNode(id: string, patch: Record<string, any>, source: string = "ap
       const targetParentId = linkedSource(patch.parentId ?? n.parentId) || (patch.parentId ?? n.parentId);
       n.parentId = targetParentId;
       // Inherit (or leave) the destination's linked group so it stays consistent across the group.
-      const targetGroup = s.nodes[targetParentId]?.linkedGroupId;
+      const targetGroup = peekNode(targetParentId)?.linkedGroupId;
       if (targetGroup) n.linkedGroupId = targetGroup;
       else delete n.linkedGroupId;
       if (wasArtboard || isPage(targetParentId)) invalidateLinkedIndex();
@@ -457,7 +461,8 @@ function updateNode(id: string, patch: Record<string, any>, source: string = "ap
       // instance). Otherwise the next update_component would treat it as a stray part of the instance and remove it.
       if (n.componentRootId && n.componentRootId !== id) {
         let inside = false;
-        for (let p = s.nodes[parentId]; p; p = s.nodes[p.parentId ?? ""]) if (p.id === n.componentRootId) { inside = true; break; }
+        const nodes = peekNodes();
+        for (let p = nodes[parentId]; p; p = nodes[p.parentId ?? ""]) if (p.id === n.componentRootId) { inside = true; break; }
         if (!inside) {
           const root = n.componentRootId;
           const detach = (nid: string): void => {
@@ -595,7 +600,7 @@ function deleteNode(id: string, source: string = "api") {
     const pid = pageOf(id);
     const target = s.nodes[id];
     const siblings = (target?.linkedGroupId && s.pages.includes(parentId))
-      ? linkedArtboards(s, target.linkedGroupId).filter((sib) => sib.id !== id)
+      ? linkedArtboards(s, target.linkedGroupId, peekNodes()).filter((sib) => sib.id !== id)
       : [];
     if (s.nodes[parentId]) {
       s.nodes[parentId].children = s.nodes[parentId].children.filter((c) => c !== id);
@@ -675,10 +680,11 @@ function duplicateNode(id: string, source: string = "api"): import("./types.ts")
 }
 
 function artboardOf(id: string): string {
-  let n = getNode(id);
+  const nodes = peekNodes();
+  let n = nodes?.[id] ?? getNode(id);
   if (isPage(n.id)) throw new HttpError(400, "A page is not inside an artboard");
   while (!isPage(n.parentId)) {
-    const parent = n.parentId ? state.nodes[n.parentId] : undefined;
+    const parent = n.parentId ? nodes[n.parentId] : undefined;
     if (!parent) throw new HttpError(404, `Parent "${n.parentId}" not found`);
     n = parent;
   }
@@ -714,9 +720,10 @@ function runBatch<T>(source: string, fn: () => T, meta: import("./history.ts").E
 }
 
 function syncLinkedChildren(s: import("./types.ts").Doc, abId: string) {
-  const ab = s.nodes[abId];
+  const rawNodes = s === state ? peekNodes() : s.nodes;
+  const ab = rawNodes[abId];
   if (!ab?.linkedGroupId || !ab.parentId || !s.pages.includes(ab.parentId)) return;
-  for (const sib of linkedArtboards(s, ab.linkedGroupId)) {
+  for (const sib of linkedArtboards(s, ab.linkedGroupId, rawNodes)) {
     if (sib.id !== abId) s.nodes[sib.id].children = [...ab.children];
   }
 }
@@ -734,13 +741,14 @@ function syncLinkedChildrenOrDefer(s: import("./types.ts").Doc, abId: string) {
 // linked artboard, or when there's no parent.
 function linkedSource(parentId: string | null | undefined): string | null | undefined {
   if (!parentId) return parentId;
-  const p = state.nodes[parentId];
+  const nodes = peekNodes();
+  const p = nodes[parentId];
   if (!p?.linkedGroupId || !p.parentId || !isPage(p.parentId)) return parentId;
-  return linkedArtboards(state, p.linkedGroupId)[0]?.id || parentId;
+  return linkedArtboards(state, p.linkedGroupId, nodes)[0]?.id || parentId;
 }
 
 function artboardSize(id: string): { width: number, height: number } {
-  const st = state.nodes[id].styles;
+  const st = (peekNode(id) ?? state.nodes[id]).styles;
   const w = parseFloat(st.width), h = parseFloat(st.height);
   return { width: /px$/.test(st.width || "") && w > 0 ? w : 1280, height: /px$/.test(st.height || "") && h > 0 ? h : 900 };
 }
@@ -752,17 +760,19 @@ function artboardRect(st: Record<string, string>) {
 
 // Does `board` (styles of an artboard not yet on the page) overlap any artboard on the page other than `ignoreId`?
 function artboardOverlaps(pageId: string, board: { id?: string, styles: Record<string, string> }, ignoreId?: string) {
+  const nodes = peekNodes();
   const r = artboardRect(board.styles);
-  return state.nodes[pageId].children.some((cid) => {
+  return nodes[pageId].children.some((cid) => {
     if (cid === ignoreId || cid === board.id) return false;
-    const o = artboardRect(state.nodes[cid].styles);
+    const o = artboardRect(nodes[cid].styles);
     return r.x < o.x + o.w && o.x < r.x + r.w && r.y < o.y + o.h && o.y < r.y + r.h;
   });
 }
 
 // Next free spot for a new artboard on a page: right of the existing ones on the top row.
 function nextArtboardPosition(pageId = state.rootId) {
-  const boards = state.nodes[pageId].children.map((id) => state.nodes[id].styles);
+  const nodes = peekNodes();
+  const boards = nodes[pageId].children.map((id) => nodes[id].styles);
   if (!boards.length) return { x: 0, y: 0 };
   const top = Math.min(...boards.map((st) => parseFloat(st.top) || 0));
   const right = Math.max(...boards.map((st) => (parseFloat(st.left) || 0) + (parseFloat(st.width) || 390)));
@@ -829,11 +839,12 @@ setupDesignSystem({
 // Insert a parsed HTML spec tree (lenient: bad tags/styles/attrs are dropped with warnings). Call inside mutate/batch.
 type ArtboardRowCursor = { count: number, top: number, right: number };
 function artboardRowCursor(pageId: string): ArtboardRowCursor {
-  const children = state.nodes[pageId]?.children || [];
+  const nodes = peekNodes();
+  const children = nodes[pageId]?.children || [];
   if (!children.length) return { count: 0, top: 0, right: 0 };
   let top = Infinity, right = -Infinity;
   for (const id of children) {
-    const st = state.nodes[id].styles;
+    const st = nodes[id].styles;
     const t = parseFloat(st.top) || 0;
     const r = (parseFloat(st.left) || 0) + (parseFloat(st.width) || 390);
     if (t < top) top = t;
@@ -1186,7 +1197,7 @@ function explainAudit(report: any) {
 }
 
 const components = createComponentEngine({
-  getState: () => state, getNode, isPage, safePageOf, nestError, insertChild, nextArtboardPosition, definedClasses, mutate, specTag,
+  getState: () => state, peekNodes, getNode, isPage, safePageOf, nestError, insertChild, nextArtboardPosition, definedClasses, mutate, specTag,
 });
 
 const mcpContext: import("./mcp-tools.ts").McpContext = {
