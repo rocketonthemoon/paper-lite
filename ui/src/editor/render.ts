@@ -10,6 +10,7 @@ import { renderPages } from "./pages.ts";
 import { measureCommentPins, renderCommentPins, renderCommentsPanel, updateCommentsBadge } from "./comments.ts";
 import { alignContextModel, applyGuidesOverlay, measureGuidesOverlay } from "./guides.ts";
 import { createCanvasCssCache } from "./css-cache.ts";
+import { createClassUsageIndex, createRootCssIndex, indexOpenComments } from "./indexes.ts";
 import type { Layer, Comment, RootCss } from "../../../server/types.ts";
 export type StageRect = { x: number, y: number, w: number, h: number };
 export type OverlayLabel = { id: string, name: string, dim: string, vp: number | null, sel: boolean, occluded: boolean, x: number, y: number, maxW: number };
@@ -26,16 +27,18 @@ export type LayerRow = { id: string, name: string, depth: number, twist: string,
 // layer's own styles as a rule between the base classes and the state / media / nested rules, the same cascade as
 // the exported components.css. Layer classes are prefixed (wc-card) so they can't pick up the editor's own CSS.
 const EMPTY_ROOT: RootCss = { vars: {}, rules: [] };
+const rootCssIndex = createRootCssIndex();
+const classUsageIndex = createClassUsageIndex();
 export const rootOf = () => ed.S?.rootCss || EMPTY_ROOT;
-export const definedClassList = () => WeftRootCss.definedClasses(rootOf());
-export const baseStylesOf = (name: string): Record<string, string> => Object.assign({}, ...rootOf().rules.filter((r) => !r.media && r.selector === `.${name}`).map((r) => r.styles));
-export const effectiveClassStyles = (n: Layer): Record<string, string> => Object.assign({}, ...(n.classes || []).map((c) => baseStylesOf(c)));
-export const rulesUsing = (name: string) => rootOf().rules.filter((r) => WeftRootCss.classesIn(r.selector).includes(name) && !(WeftRootCss.isBase(r) && r.selector === `.${name}`));
+export const definedClassList = () => rootCssIndex.definedClasses(rootOf());
+export const baseStylesOf = (name: string): Record<string, string> => rootCssIndex.baseStylesOf(rootOf(), name);
+export const effectiveClassStyles = (n: Layer): Record<string, string> => rootCssIndex.effectiveClassStyles(rootOf(), n);
+export const rulesUsing = (name: string) => rootCssIndex.rulesUsing(rootOf(), name);
 // The inspector sits outside the canvas, so swatches resolve var(--x) themselves.
 export const resolveVars = (v: unknown, depth: number = 0): string => (depth > 8 ? String(v ?? "") : String(v ?? "").replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^)]*))?\)/g,
   (m: string, name: string, fb: string | undefined) => (name in rootOf().vars ? resolveVars(rootOf().vars[name], depth + 1) : fb?.trim() || m)));
 export const kebabCss = (k: string) => WeftRootCss.kebab(k);
-export const classUsage = (name: string) => Object.values(ed.S?.nodes || {}).filter((n) => n.classes?.includes(name)).length;
+export const classUsage = (name: string) => classUsageIndex.count(ed.S, name);
 
 function scopedSheet(key: string) {
   let el = document.getElementById(key);
@@ -616,9 +619,9 @@ export function layerRows() {
   for (let p = ed.sel && S.nodes[ed.sel]?.parentId; p && p !== S.rootId; p = S.nodes[p]?.parentId) expanded.add(p);
   const agentIds = new Set(ed.agentNodes.map((a) => a.id));
   const q = ed.layerFilter.trim().toLowerCase();
+  const commentsByNode = indexOpenComments(ed.comments);
   const rows: LayerRow[] = [];
   const row = (id: string, n: Layer, depth: number, twist: string) => {
-    const open = ed.comments.filter((c) => c.nodeId === id && c.status !== "resolved");
     rows.push({
       id,
       name: n.name,
@@ -630,7 +633,7 @@ export function layerRows() {
       agent: agentIds.has(id),
       icon: iconFor(n),
       dim: n.parentId === S.rootId ? `${px(n.styles.width || "auto")}×${px(n.styles.height || "auto")}` : null,
-      comments: open.length ? { count: open.length, replied: open.some((c) => c.status === "replied") } : null,
+      comments: commentsByNode.get(id) ?? null,
     });
   };
   if (q) {
