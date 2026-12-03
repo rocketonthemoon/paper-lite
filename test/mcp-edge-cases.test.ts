@@ -394,6 +394,49 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     }
   });
 
+  await t.test("pre-layer MCP calls emit active presence and clear on finish or DELETE /mcp", async () => {
+    const readPresence = async () => {
+      const ctl = new AbortController();
+      const res = await fetch(`${srv.baseUrl}/events`, { signal: ctl.signal });
+      const reader = res.body!.getReader();
+      let buf = "";
+      while (!/event: presence\ndata: .*\n/.test(buf)) buf += new TextDecoder().decode((await reader.read()).value);
+      ctl.abort();
+      return JSON.parse(/event: presence\ndata: (.*)\n/.exec(buf)![1]);
+    };
+    const client = new Client({ name: "claude-code", version: "1" });
+    const transport = new StreamableHTTPClientTransport(new URL(`${srv.baseUrl}/mcp`));
+    await client.connect(transport);
+    try {
+      const callTool = async (name: string, args: Record<string, unknown> = {}) => {
+        const res: any = await client.callTool({ name, arguments: args });
+        return JSON.parse(res.content[0].text);
+      };
+      await callTool("update_root_css", { css: ":root { --ink: #111318; }" });
+      let p = await readPresence();
+      const act = p.active?.find((x: any) => x.tool === "update_root_css");
+      assert.ok(act, `expected active entry for update_root_css, got ${JSON.stringify(p.active)}`);
+      assert.equal(act.mode, "plan");
+      assert.equal(act.phase, "Setting tokens");
+      assert.equal(p.agents.length, 0, "node-less call keeps presence.agents empty");
+
+      await callTool("finish_working_on_nodes", {});
+      p = await readPresence();
+      assert.ok(!p.active.some((x: any) => x.id === act.id), "finish_working_on_nodes clears this client active presence");
+
+      // Re-activate via another node-less call and verify DELETE /mcp clears it
+      await client.callTool({ name: "get_guide", arguments: {} });
+      p = await readPresence();
+      assert.ok(p.active.some((x: any) => x.tool === "get_guide" && x.phase === "Reading guide"));
+      await transport.terminateSession();
+      p = await readPresence();
+      assert.ok(!p.active.some((x: any) => x.id === act.id), "DELETE /mcp clears this client active presence");
+    } finally {
+      await transport.terminateSession().catch(() => {});
+      await client.close();
+    }
+  });
+
   await t.test("activity: one session per agent; reverting a session takes back only its own changes", async () => {
     const as = (client: string) => (name: string, args?: Record<string, unknown>) => mcpCall(srv.baseUrl, name, args, { "x-weft-client": client });
     const A = as("act-a"), B = as("act-b");

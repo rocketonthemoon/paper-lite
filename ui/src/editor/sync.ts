@@ -117,21 +117,39 @@ export function connect() {
     const data = JSON.parse(ev.data);
     ed.agentNodes = data.nodes || [];
     ed.agentCursors = data.agents || [];
+    ed.agentActive = data.active || [];
+    const hasAgent = ed.agentNodes.length > 0 || ed.agentActive.length > 0;
     const st = $("#agent-status");
-    st.textContent = ed.agentNodes.length ? `MCP · ${ed.agentNodes.length}` : "MCP · ready";
-    st.classList.toggle("on", ed.agentNodes.length > 0);
+    st.textContent = ed.agentNodes.length ? `MCP · ${ed.agentNodes.length}` : ed.agentActive.length ? "MCP · active" : "MCP · ready";
+    st.classList.toggle("on", hasAgent);
     const chip = $("#top-agent-chip");
     if (chip) {
-      chip.hidden = ed.agentNodes.length === 0;
-      if (ed.agentNodes.length) {
-        const items = ed.agentCursors.length
-          ? ed.agentCursors.map((c) => ({
-              id: c.nodeIds?.[0] || ed.agentNodes[0]?.id || "",
-              name: c.name || "Agent",
-              color: c.color || "",
-              live: c.mode !== "look",
-              title: [c.name || "Agent", c.tool, c.detail].filter(Boolean).join(" · "),
-            }))
+      chip.hidden = !hasAgent;
+      if (hasAgent) {
+        const byAgent = new Map<string, { id: string, name: string, color: string, live: boolean, title: string }>();
+        for (const a of ed.agentActive) {
+          byAgent.set(a.id, {
+            id: "",
+            name: a.name || "Agent",
+            color: a.color || "",
+            live: a.mode !== "look",
+            title: [a.name || "Agent", a.phase || a.tool].filter(Boolean).join(" · "),
+          });
+        }
+        for (const c of ed.agentCursors) {
+          const prev = byAgent.get(c.id);
+          const nodeId = c.nodeIds?.[0] || ed.agentNodes[0]?.id || "";
+          const title = [c.name || prev?.name || "Agent", c.tool, c.detail].filter(Boolean).join(" · ");
+          byAgent.set(c.id, {
+            id: nodeId,
+            name: c.name || prev?.name || "Agent",
+            color: c.color || prev?.color || "",
+            live: c.mode !== "look",
+            title,
+          });
+        }
+        const items = byAgent.size
+          ? [...byAgent.values()]
           : [{
               id: ed.agentNodes[0]?.id || "",
               name: "Agent",
@@ -139,7 +157,7 @@ export function connect() {
               live: true,
               title: `Agent editing ${plural(ed.agentNodes.length, "layer")}`,
             }];
-        chip.replaceChildren(...items.map((item) => {
+        const els: HTMLElement[] = items.map((item) => {
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = `agent-avatar${item.live ? " live" : ""}`;
@@ -149,7 +167,19 @@ export function connect() {
           btn.textContent = item.name.trim()[0]?.toUpperCase() || "A";
           btn.onclick = () => { if (item.id) focusAgentNode(item.id); };
           return btn;
-        }));
+        });
+        const lead = [...ed.agentActive].sort((a, b) => (a.mode === "look" ? 1 : 0) - (b.mode === "look" ? 1 : 0) || b.at - a.at)[0];
+        if (lead) {
+          const pill = document.createElement("span");
+          pill.className = `agent-live-pill${lead.mode === "look" ? " look" : ""}`;
+          const dot = document.createElement("i");
+          if (lead.color) dot.style.background = lead.color;
+          const label = document.createElement("span");
+          label.textContent = `${lead.name} · ${lead.phase}`;
+          pill.append(dot, label);
+          els.push(pill);
+        }
+        chip.replaceChildren(...els);
       } else {
         chip.replaceChildren();
       }
@@ -260,7 +290,7 @@ export function weftBridge() {
     // Dashboard dialog and card menu (dashboard/DashDialog.svelte, DashMenu.svelte)
     dashModal: () => ed.dashModalOpts,
     closeDashModal: () => closeDashModal(),
-    overlay: (({ labels: [], ctx: null, agents: { boxes: [], cursors: [] }, crumbs: { page: "Page 1", artboard: "", badge: "", snapped: false } }) as import("./render.ts").Overlay),
+    overlay: (({ labels: [], ctx: null, agents: { boxes: [], cursors: [], shimmers: [], ghost: null }, crumbs: { page: "Page 1", artboard: "", badge: "", snapped: false } }) as import("./render.ts").Overlay),
     ctxAction: (act: string) => ctxAction(act),
     setViewportOverride: (id: string | null | undefined, w: number | string | null) => setViewportOverride(id, w),
     // Inspector and its header (inspector/Inspector.svelte, RightHead.svelte): field events and data-action buttons

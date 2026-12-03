@@ -23,7 +23,7 @@ import {
   updateRootCss,
 } from "./design-system.ts";
 import {
-  agentCursors, agentFromRequest, agentSessions, emitPresence, finishWorking, getUiSelection, look, presence, presenceList,
+  agentCursors, agentFromRequest, agentSessions, clearAgentActivity, emitPresence, finishWorking, getUiSelection, look, noteMcpActivity, presence, presenceList,
   presencePayload, setUiSelection, setupPresence, touch,
 } from "./presence.ts";
 import {
@@ -134,6 +134,7 @@ setupProjects({
   onProjectOpened: () => {
     presence.clear();
     agentCursors.clear();
+    if (!mcpContextStore.getStore()) clearAgentActivity();
     setUiSelection({ ids: [], at: 0 });
   },
   broadcast,
@@ -1374,6 +1375,8 @@ registerRoutes(app, {
   agentCursors,
   agentFromRequest,
   emitPresence,
+  noteMcpActivity,
+  clearAgentActivity,
   mcpContextStore,
   acquireMcpServer,
   releaseMcpServer,

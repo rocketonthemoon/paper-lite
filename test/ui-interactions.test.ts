@@ -1344,6 +1344,75 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await mcp(B, "delete_nodes", { nodeIds: [ab.id] });
   });
 
+  await t.test("progressive MCP agent loading: pre-layer ghost, empty artboard shimmer, write_html transition & cleanup", async () => {
+    const startPage = await ui.evalJs("S.rootId");
+    const emptyPg = await mcp(B, "create_page", { name: "Loading Empty Page" });
+    await waitFor(() => ui.evalJs(`S?.rootId === ${JSON.stringify(emptyPg.id)}`), "switched to empty page");
+    await mcp(B, "finish_working_on_nodes", {});
+    await waitFor(() => ui.evalJs("!document.getElementById(\"empty-onboarding\").hidden"), "onboarding shown on blank page");
+
+    const callNamed = async (tool, args = {}) => {
+      const headers = { "content-type": "application/json", accept: "application/json, text/event-stream", "x-weft-client": "loading-agent" };
+      await fetch(`${B}/mcp`, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "Claude", version: "1" } } }) });
+      const res = await fetch(`${B}/mcp`, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: tool, arguments: args } }) });
+      const raw = await res.text();
+      const line = raw.split(/\r?\n/).find((l) => l.startsWith("data: "));
+      const body = JSON.parse(line ? line.slice(6) : raw);
+      if (body.error || body.result?.isError) throw new Error(body.error?.message || "MCP call failed");
+      return JSON.parse(body.result.content[0].text);
+    };
+
+    // 1. Pre-layer MCP call activates topbar pill + centered ghost card while hiding onboarding
+    await callNamed("update_root_css", { css: ":root { --brand: #d96b43; }" });
+    await waitFor(() => ui.evalJs(`(() => {
+      const chip = document.getElementById("top-agent-chip");
+      const ghost = document.querySelector("#agents .agent-ghost");
+      const onb = document.getElementById("empty-onboarding");
+      return Boolean(chip && !chip.hidden && ghost && onb?.hidden);
+    })()`), "top chip + ghost shown on node-less MCP call");
+    const preState = await ui.evalJs(`({
+      status: document.getElementById("agent-status")?.textContent,
+      pill: document.querySelector("#top-agent-chip .agent-live-pill")?.textContent,
+      ghostPhase: document.querySelector("#agents .agent-ghost-pill span")?.textContent,
+    })`);
+    assert.equal(preState.status, "MCP · active");
+    assert.match(preState.pill || "", /Setting tokens/);
+    assert.equal(preState.ghostPhase, "Setting tokens");
+
+    // 2. First artboard scaffold swaps ghost for artboard shimmer
+    const ab = await callNamed("create_artboard", { name: "Hero Shell", width: 800, height: 500, styles: { backgroundColor: "#ffffff" } });
+    await waitFor(() => ui.evalJs(`(() => {
+      const shimmer = document.querySelector("#agents .agent-shimmer[data-shimmer-id=" + JSON.stringify(${JSON.stringify(ab.id)}) + "]");
+      const ghost = document.querySelector("#agents .agent-ghost");
+      return Boolean(shimmer && !ghost);
+    })()`), "shimmer rendered on empty artboard");
+    const shimmerInfo = await ui.evalJs(`({
+      pill: document.querySelector("#agents .agent-shimmer-pill")?.textContent,
+      hasSkeleton: Boolean(document.querySelector("#agents .agent-shimmer-body")),
+      hasBoxPulse: Boolean(document.querySelector("#agents .agent-box.pulse")),
+    })`);
+    assert.match(shimmerInfo.pill || "", /Scaffolding Hero Shell/);
+    assert.equal(shimmerInfo.hasSkeleton, true);
+    assert.equal(shimmerInfo.hasBoxPulse, false, "agent-box remains static without pulse");
+
+    // 3. write_html removes shimmer once children arrive, keeping agent-box & cursor for refinement
+    await callNamed("write_html", { parentId: ab.id, html: `<div data-name="Hero" style="padding:32px;font-size:24px;color:#111318">Ready</div>` });
+    await waitFor(() => ui.evalJs(`!document.querySelector("#agents .agent-shimmer") && Boolean(document.querySelector("#agents .agent-box"))`), "shimmer clears once children render");
+
+    // 4. finish_working_on_nodes resets status & clears all overlays
+    await callNamed("finish_working_on_nodes", {});
+    await waitFor(() => ui.evalJs(`(() => {
+      const chip = document.getElementById("top-agent-chip");
+      const st = document.getElementById("agent-status")?.textContent;
+      return Boolean(chip?.hidden && st === "MCP · ready" && !document.querySelector("#agents .agent-box"));
+    })()`), "all loading overlays and top chip cleared on finish");
+
+    await mcp(B, "switch_page", { pageId: startPage });
+    await waitFor(() => ui.evalJs(`S?.rootId === ${JSON.stringify(startPage)}`), "restored starting page");
+    await mcp(B, "delete_page", { pageId: emptyPg.id });
+    await mcp(B, "finish_working_on_nodes", {});
+  });
+
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);
