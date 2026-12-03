@@ -30,6 +30,7 @@ import {
   addComment, agentVisibleComment, deleteComment, listComments, mcpGetComments, openCommentCount, replyComment, setupComments, updateComment,
 } from "./comments.ts";
 import { expandIconSpecs } from "./icons.ts";
+import { createLinkedIndex } from "./linked.ts";
 import { exportDesignTokens } from "./design-tokens.ts";
 import { createComponentEngine, extractComponentOverridesFromSpec, trackNodeOverrides } from "./components.ts";
 import {
@@ -251,6 +252,7 @@ function deletePage(id: string, source: string = "api") {
   if (state.pages.length === 1) throw new HttpError(400, "A project needs at least one page");
   return mutate(source, (s) => {
     // If an artboard on this page has linked siblings on another page, detach it without wiping shared children.
+    flushDeferredLinkedSync();
     for (const abId of [...(s.nodes[id]?.children || [])]) {
       const ab = s.nodes[abId];
       if (!ab?.linkedGroupId) continue;
@@ -278,6 +280,7 @@ function deletePage(id: string, source: string = "api") {
     drop(id);
     s.pages = s.pages.filter((p) => p !== id);
     if (s.rootId === id) s.rootId = s.pages[0];
+    invalidateLinkedIndex();
     return { deleted: id };
   }, { tool: source === "mcp" ? "delete_page" : "Delete page", target: page.name });
 }
@@ -324,7 +327,9 @@ function assertCanNest(parent: { id: string, tag: string } | import("./types.ts"
 function insertChild(parent: import("./types.ts").Layer, id: string, index?: number) {
   const i = typeof index === "number" && Number.isInteger(index) ? Math.max(0, Math.min(index, parent.children.length)) : parent.children.length;
   parent.children.splice(i, 0, id);
-  syncLinkedChildren(state, parent.id);
+  if (parent.linkedGroupId && parent.parentId && isPage(parent.parentId)) {
+    syncLinkedChildrenOrDefer(state, parent.id);
+  }
 }
 
 const ARTBOARD_DEFAULTS = { position: "absolute", left: "0px", top: "0px", width: "390px", height: "844px", backgroundColor: "#ffffff", overflow: "hidden" };
@@ -434,7 +439,9 @@ function updateNode(id: string, patch: Record<string, any>, source: string = "ap
       const oldParent = s.nodes[(n.parentId as string)];
       if (oldParent) {
         oldParent.children = oldParent.children.filter((c) => c !== id);
-        syncLinkedChildren(s, oldParent.id);
+        if (oldParent.linkedGroupId && oldParent.parentId && isPage(oldParent.parentId)) {
+          syncLinkedChildrenOrDefer(s, oldParent.id);
+        }
       }
       const wasArtboard = isPage(n.parentId);
       const targetParentId = linkedSource(patch.parentId ?? n.parentId) || (patch.parentId ?? n.parentId);
@@ -443,6 +450,7 @@ function updateNode(id: string, patch: Record<string, any>, source: string = "ap
       const targetGroup = s.nodes[targetParentId]?.linkedGroupId;
       if (targetGroup) n.linkedGroupId = targetGroup;
       else delete n.linkedGroupId;
+      if (wasArtboard || isPage(targetParentId)) invalidateLinkedIndex();
       const parentId = (n.parentId as string);
       // Moved out of its component instance: it's no longer part of it, so detach it (and what it holds from that
       // instance). Otherwise the next update_component would treat it as a stray part of the instance and remove it.
@@ -527,7 +535,7 @@ function updateNodesMatching({ artboardIds, pageId, query, tag, hasClass, classe
   }
   if (!matched.length) return { matched: 0, updated: 0, nodeIds: [] };
   const targetName = matched.length === 1 ? state.nodes[matched[0]]?.name : `${matched.length} layers`;
-  batch(source, () => matched.map((id) => updateNode(id, patch, source).id), {
+  runBatch(source, () => matched.map((id) => updateNode(id, patch, source).id), {
     tool: source === "mcp" ? "update_nodes_matching" : "Batch edit",
     target: targetName,
     nodeIds: matched,
@@ -558,6 +566,7 @@ function detachLinkedArtboard(
   }
   if (removed) removed.push(id);
   delete s.nodes[id];
+  invalidateLinkedIndex();
   // Clear linkedGroupId only once a single artboard actually remains in the group (e.g. delete_page can detach
   // multiple siblings on the same page in sequence before reaching the final survivor).
   const remaining = linkedArtboards(s, groupId);
@@ -572,6 +581,7 @@ function detachLinkedArtboard(
       for (const c of cur.children || []) clearGroup(c);
     };
     clearGroup(remaining[0].id);
+    invalidateLinkedIndex();
   }
 }
 
@@ -588,9 +598,11 @@ function deleteNode(id: string, source: string = "api") {
       : [];
     if (s.nodes[parentId]) {
       s.nodes[parentId].children = s.nodes[parentId].children.filter((c) => c !== id);
-      syncLinkedChildren(s, parentId);
+      syncLinkedChildrenOrDefer(s, parentId);
     }
+    if (s.pages.includes(parentId)) invalidateLinkedIndex();
     if (siblings.length) {
+      flushDeferredLinkedSync();
       detachLinkedArtboard(s, id, pid, siblings, removed);
       return { deleted: removed };
     }
@@ -672,14 +684,32 @@ function artboardOf(id: string): string {
   return n.id;
 }
 
-function linkedArtboards(s: import("./types.ts").Doc, groupId: string | undefined): import("./types.ts").Layer[] {
-  if (!groupId) return [];
-  const list: import("./types.ts").Layer[] = [];
-  for (const n of Object.values(s.nodes)) {
-    if (n && n.parentId && s.pages.includes(n.parentId) && n.linkedGroupId === groupId) list.push(n);
+const { invalidate: invalidateLinkedIndex, artboards: linkedArtboards } = createLinkedIndex();
+let deferredLinkedParents: Set<string> | null = null;
+
+function flushDeferredLinkedSync() {
+  if (!deferredLinkedParents?.size) return;
+  for (const parentId of deferredLinkedParents) syncLinkedChildren(state, parentId);
+  deferredLinkedParents.clear();
+}
+
+function withDeferredLinkedSync<T>(fn: () => T): T {
+  if (deferredLinkedParents) return fn();
+  const pending = new Set<string>();
+  deferredLinkedParents = pending;
+  let ok = false;
+  try {
+    const res = fn();
+    ok = true;
+    return res;
+  } finally {
+    deferredLinkedParents = null;
+    if (ok) for (const parentId of pending) syncLinkedChildren(state, parentId);
   }
-  list.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return list;
+}
+
+function runBatch<T>(source: string, fn: () => T, meta: import("./history.ts").EditMeta | null = null): T {
+  return batch(source, () => withDeferredLinkedSync(fn), meta);
 }
 
 function syncLinkedChildren(s: import("./types.ts").Doc, abId: string) {
@@ -688,6 +718,14 @@ function syncLinkedChildren(s: import("./types.ts").Doc, abId: string) {
   for (const sib of linkedArtboards(s, ab.linkedGroupId)) {
     if (sib.id !== abId) s.nodes[sib.id].children = [...ab.children];
   }
+}
+
+function syncLinkedChildrenOrDefer(s: import("./types.ts").Doc, abId: string) {
+  if (deferredLinkedParents) {
+    deferredLinkedParents.add(abId);
+    return;
+  }
+  syncLinkedChildren(s, abId);
 }
 
 // When a node's parent is one of a linked group of artboards, return the canonical (first) artboard in the group
@@ -747,7 +785,7 @@ function createArtboard({ name = "Frame", width = 390, height = 844, x, y, style
   // The artboard's width overrides must respect the existing cap (1..100000 px) and not be negative.
   const cleanPreviewWidths = Array.isArray(previewWidths) ? previewWidths.filter((w) => Number.isFinite(w) && w > 0 && w <= MAX_ARTBOARD_SIZE).map((w) => Number(w)) : undefined;
   const targetName = cleanName(name, "Frame");
-  return batch(source, () => {
+  return runBatch(source, () => {
     const artboard = createNode(
       { parentId: page, tag: "div", name, styles: { ...styles, width, height, left: x ?? pos.x, top: y ?? pos.y } },
       source,
@@ -773,6 +811,7 @@ function createArtboard({ name = "Frame", width = 390, height = 844, x, y, style
         stamp(sourceNode.id);
         artboard.linkedGroupId = groupId;
         artboard.children = [...sourceNode.children];
+        invalidateLinkedIndex();
       }
     }
     if (cleanPreviewWidths?.length) artboard.previewWidths = cleanPreviewWidths;
@@ -787,13 +826,39 @@ setupDesignSystem({
 });
 
 // Insert a parsed HTML spec tree (lenient: bad tags/styles/attrs are dropped with warnings). Call inside mutate/batch.
-function addSubtree(spec: import("./types.ts").LayerSpec, parentId: string, index: number | undefined, warnings: string[]): string {
+type ArtboardRowCursor = { count: number, top: number, right: number };
+function artboardRowCursor(pageId: string): ArtboardRowCursor {
+  const children = state.nodes[pageId]?.children || [];
+  if (!children.length) return { count: 0, top: 0, right: 0 };
+  let top = Infinity, right = -Infinity;
+  for (const id of children) {
+    const st = state.nodes[id].styles;
+    const t = parseFloat(st.top) || 0;
+    const r = (parseFloat(st.left) || 0) + (parseFloat(st.width) || 390);
+    if (t < top) top = t;
+    if (r > right) right = r;
+  }
+  return { count: children.length, top, right };
+}
+function advanceRowCursor(cur: ArtboardRowCursor, st: Record<string, string>) {
+  const t = parseFloat(st.top) || 0;
+  const r = (parseFloat(st.left) || 0) + (parseFloat(st.width) || 390);
+  cur.top = cur.count ? Math.min(cur.top, t) : t;
+  cur.right = cur.count ? Math.max(cur.right, r) : r;
+  cur.count += 1;
+}
+
+type AddSubtreeOpts = { defined?: Set<string>, abCursor?: ArtboardRowCursor };
+
+function addSubtree(spec: import("./types.ts").LayerSpec, parentId: string, index: number | undefined, warnings: string[], opts: AddSubtreeOpts = {}): string {
   if (spec.component) {
     const comp = state.components?.[spec.component];
     if (comp) {
       const overrides = extractComponentOverridesFromSpec(spec);
       const rootName = spec.name && spec.name !== "Frame" ? spec.name : undefined;
-      return components.instantiateIntoState(comp, parentId, index, overrides, rootName, warnings).rootId;
+      const rootId = components.instantiateIntoState(comp, parentId, index, overrides, rootName, warnings).rootId;
+      if (opts.abCursor && isPage(parentId) && state.nodes[rootId]) advanceRowCursor(opts.abCursor, state.nodes[rootId].styles);
+      return rootId;
     }
     warnings.push(`Component "${spec.component}" is not registered; built as a regular layer`);
   }
@@ -807,8 +872,10 @@ function addSubtree(spec: import("./types.ts").LayerSpec, parentId: string, inde
     tag = "div";
   }
   let styles = lenientMerge(mergeStyles, spec.styles, warnings, label);
-  if (isPage(parent.id)) {
-    const pos = nextArtboardPosition(parent.id);
+  const isTopArtboard = isPage(parent.id);
+  if (isTopArtboard) {
+    const cur = opts.abCursor;
+    const pos = cur ? (cur.count ? { x: Math.round(cur.right + 80), y: Math.round(cur.top) } : { x: 0, y: 0 }) : nextArtboardPosition(parent.id);
     styles = { left: `${pos.x}px`, top: `${pos.y}px`, width: "390px", height: "fit-content", backgroundColor: "#ffffff", overflow: "hidden", ...styles, position: "absolute" };
   }
   const attrs = lenientMerge((b, p) => mergeAttrs(b, p, tag), spec.attrs, warnings, label);
@@ -823,18 +890,20 @@ function addSubtree(spec: import("./types.ts").LayerSpec, parentId: string, inde
   for (const c of spec.classes || []) {
     try { classes = cleanClassList([...classes, c]); } catch (err) { warnings.push(`${label}: ${errorMessage(err)}`); }
   }
-  const defined = new Set(definedRootClasses(state.rootCss));
+  const defined = opts.defined ?? new Set(definedRootClasses(state.rootCss));
   const missing = classes.filter((c) => !defined.has(c));
   if (missing.length) warnings.push(`${label}: ${missing.map((c) => `.${c}`).join(", ")} ${missing.length === 1 ? "isn't" : "aren't"} in the root CSS; add ${missing.length === 1 ? "it" : "them"} with update_root_css first. Dropped`);
   classes = classes.filter((c) => !missing.includes(c));
   if (classes.length) state.nodes[id].classes = classes;
   insertChild(state.nodes[parent.id], id, index);
+  if (isTopArtboard && opts.abCursor) advanceRowCursor(opts.abCursor, styles);
+  const childOpts: AddSubtreeOpts = { defined };
   for (const child of spec.children || []) {
     // Lenient like the rest of write_html: a nested element that couldn't render where it was written is skipped
     // (with its subtree) and reported, instead of failing the whole call or leaving an invisible layer.
     const why = nestError(state.nodes[id], specTag(child));
     if (why) { warnings.push(`${cleanName(child.name, child.tag)}: ${why}; skipped`); continue; }
-    addSubtree(child, id, undefined, warnings);
+    addSubtree(child, id, undefined, warnings, childOpts);
   }
   return id;
 }
@@ -869,9 +938,11 @@ function writeHtml({ html, parentId, targetNodeId, mode = "insert-children", ind
   const targetLabel = mode === "replace"
     ? (specs.length === 1 ? firstLabel : replaceTargetName)
     : (specs.length === 1 ? firstLabel : (isPage(parent) ? `${specs.length} artboards` : parentNode.name));
-  const created = batch(source, () => {
+  const defined = new Set(definedRootClasses(state.rootCss));
+  const created = runBatch(source, () => {
     if (mode === "replace" && targetNodeId) deleteNode(targetNodeId, source);
-    return specs.map((sp, i) => addSubtree(sp, parent, at === undefined ? undefined : at + i, warnings));
+    const abCursor = isPage(parent) ? artboardRowCursor(parent) : undefined;
+    return specs.map((sp, i) => addSubtree(sp, parent, at === undefined ? undefined : at + i, warnings, { defined, abCursor }));
   }, { tool: "write_html", target: targetLabel ?? undefined });
   const countAll = (id: string): number => 1 + state.nodes[id].children.reduce((a, c) => a + countAll(c), 0);
   const subtree = (id: string): string[] => [id, ...state.nodes[id].children.flatMap(subtree)];
@@ -1112,7 +1183,7 @@ const mcpContext: import("./mcp-tools.ts").McpContext = {
   rootCss: { get: (opts) => getRootCss(opts), update: (patch) => updateRootCss(patch, "mcp"), import: (opts) => importRootCss(opts, "mcp"), hints: (ids, opts) => rootCssHints(ids, state, opts) },
   tokens: { export: () => exportDesignTokens(state), import: (opts) => applyDesignTokens(opts, "mcp") },
   icons: { list: () => listIcons(), register: (opts) => registerIcons(opts, "mcp"), remove: (name) => deleteIcon(name, "mcp") },
-  batch: (source, fn, meta) => batch(source, fn, meta),
+  batch: (source, fn, meta) => runBatch(source, fn, meta),
   undo: (source) => stepHistory(source, "undo"),
   agentStep: (direction, opts) => agentHistoryStep(direction, opts),
   redo: (source) => stepHistory(source, "redo"),
@@ -1209,7 +1280,7 @@ if (!existsSync(path.join(ROOT, "public", "index.html"))) {
 registerRoutes(app, {
   getState: () => state,
   mutate,
-  batch,
+  batch: runBatch,
   stepHistory,
   setUiSelection,
   createPage,

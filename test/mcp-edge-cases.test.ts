@@ -180,6 +180,56 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     assert.match(reply.truncated, /cut to 4000 of 5000/);
   });
 
+  await t.test("bulk write_html into linked artboard syncs siblings cleanly and multi-artboard write_html lays out without overlap", async () => {
+    const desk = await call("create_artboard", { name: "DeskLink", width: 1280, height: 800, x: 0, y: 1200 });
+    const mob = await call("create_artboard", { name: "MobLink", width: 390, height: 800, x: 1360, y: 1200, linkedTo: desk.id });
+    const batchHtml = Array.from({ length: 12 }, (_, i) => `<section data-name="S${i}"><h2>T${i}</h2><p>B${i}</p></section>`).join("");
+    const res = await call("write_html", { parentId: mob.id, html: batchHtml });
+    assert.equal(res.created.length, 12);
+    let st = await state();
+    const expectedIds = res.created.map((c: any) => c.id);
+    assert.deepEqual(st.nodes[desk.id].children, expectedIds);
+    assert.deepEqual(st.nodes[mob.id].children, expectedIds);
+    const groupId = st.nodes[desk.id].linkedGroupId;
+    assert.ok(groupId);
+    for (const id of expectedIds) {
+      assert.equal(st.nodes[id].linkedGroupId, groupId);
+      assert.equal(st.nodes[id].parentId, st.nodes[desk.id].id < st.nodes[mob.id].id ? desk.id : mob.id);
+    }
+
+    // replace mode inside a linked artboard syncs sibling children atomically
+    await call("write_html", { mode: "replace", targetNodeId: expectedIds[1], html: `<div data-name="ReplacedSec"><span>X</span></div>` });
+    st = await state();
+    assert.deepEqual(st.nodes[desk.id].children, st.nodes[mob.id].children);
+    assert.equal(st.nodes[desk.id].children.length, 12);
+    assert.equal(st.nodes[st.nodes[desk.id].children[1]].name, "ReplacedSec");
+
+    // Deleting one linked artboard preserves shared children on the survivor and clears linkedGroupId
+    await call("delete_nodes", { nodeIds: [mob.id] });
+    st = await state();
+    assert.equal(st.nodes[mob.id], undefined);
+    assert.equal(st.nodes[desk.id].children.length, 12);
+    assert.equal(st.nodes[desk.id].linkedGroupId, undefined);
+    assert.equal(st.nodes[st.nodes[desk.id].children[0]].linkedGroupId, undefined);
+    await call("delete_nodes", { nodeIds: [desk.id] });
+
+    // Multi-artboard write_html on a page places artboards side-by-side without overlapping
+    const multi = await call("write_html", {
+      html: [
+        `<div data-name="MultiA" style="width:320px;height:200px">A</div>`,
+        `<div data-name="MultiB" style="width:400px;height:200px">B</div>`,
+        `<div data-name="MultiC" style="width:280px;height:200px">C</div>`,
+      ].join(""),
+    });
+    assert.equal(multi.created.length, 3);
+    st = await state();
+    const xs = multi.created.map((c: any) => parseFloat(st.nodes[c.id].styles.left));
+    const ws = multi.created.map((c: any) => parseFloat(st.nodes[c.id].styles.width));
+    assert.ok(xs[1] >= xs[0] + ws[0] + 80, `MultiB (${xs[1]}) should sit right of MultiA (${xs[0]} + ${ws[0]})`);
+    assert.ok(xs[2] >= xs[1] + ws[1] + 80, `MultiC (${xs[2]}) should sit right of MultiB (${xs[1]} + ${ws[1]})`);
+    await call("delete_nodes", { nodeIds: multi.created.map((c: any) => c.id) });
+  });
+
   await t.test("a copy of a layer inside an instance is a plain layer, so update_component keeps both", async () => {
     await call("create_component", { name: "pair", html: `<div data-name="Pair"><h3 data-slot="title">T</h3><p data-slot="body">B</p></div>` });
     const inst = await call("instantiate_component", { component: "pair", parentId: a.id, overrides: { title: "Mine" } });

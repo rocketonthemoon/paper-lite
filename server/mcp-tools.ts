@@ -269,8 +269,12 @@ export function registerTools(mcpServer: import("@modelcontextprotocol/sdk/serve
     const group = state.nodes[artboardId]?.linkedGroupId;
     if (!group) return [];
     const out: string[] = [];
-    for (const n of Object.values(state.nodes)) {
-      if (n.id !== artboardId && n.linkedGroupId === group && n.parentId && state.pages.includes(n.parentId)) out.push(n.id);
+    for (const pid of state.pages) {
+      const page = state.nodes[pid];
+      if (!page?.children) continue;
+      for (const cid of page.children) {
+        if (cid !== artboardId && state.nodes[cid]?.linkedGroupId === group) out.push(cid);
+      }
     }
     return out;
   };

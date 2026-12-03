@@ -1248,3 +1248,67 @@ test("ui css-cache: caches rootParts and untouched artboards across subtree edit
   assert.equal(cache.artboardCss(nodes, "ab2", "#world", sel).changed, true);
   assert.deepEqual(layerCalls, ["ab1", "ab2", "ab1", "ab1", "ab2"]);
 });
+
+test("server linked: createLinkedIndex avoids full-document scans, caches across queries, and invalidates cleanly", async () => {
+  const { createLinkedIndex } = await import("../server/linked.ts");
+  const idx = createLinkedIndex();
+
+  const rawNodes: Record<string, any> = {
+    p1: { id: "p1", name: "Page 1", tag: "div", parentId: null, children: ["ab_b", "ab_plain"], text: "", styles: {}, attrs: {} },
+    p2: { id: "p2", name: "Page 2", tag: "div", parentId: null, children: ["ab_a", "ab_other"], text: "", styles: {}, attrs: {} },
+    ab_b: { id: "ab_b", name: "Mobile", tag: "div", parentId: "p1", children: ["deep_0"], text: "", styles: {}, attrs: {}, linkedGroupId: "grp1" },
+    ab_a: { id: "ab_a", name: "Desktop", tag: "div", parentId: "p2", children: ["deep_0"], text: "", styles: {}, attrs: {}, linkedGroupId: "grp1" },
+    ab_plain: { id: "ab_plain", name: "Plain", tag: "div", parentId: "p1", children: [], text: "", styles: {}, attrs: {} },
+    ab_other: { id: "ab_other", name: "Other", tag: "div", parentId: "p2", children: [], text: "", styles: {}, attrs: {}, linkedGroupId: "grp2" },
+  };
+  for (let i = 0; i < 50; i++) {
+    rawNodes[`deep_${i}`] = { id: `deep_${i}`, name: `D${i}`, tag: "div", parentId: "ab_a", children: [], text: "", styles: {}, attrs: {}, linkedGroupId: "grp1" };
+  }
+
+  let ownKeyCalls = 0;
+  let deepReads = 0;
+  let pageReads = 0;
+  const nodes = new Proxy(rawNodes, {
+    ownKeys(target) {
+      ownKeyCalls += 1;
+      return Reflect.ownKeys(target);
+    },
+    get(target, prop, receiver) {
+      if (typeof prop === "string") {
+        if (prop.startsWith("deep_")) deepReads += 1;
+        if (prop === "p1" || prop === "p2") pageReads += 1;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+
+  const doc = { id: "doc1", name: "T", version: 1, pages: ["p1", "p2"], rootId: "p1", nodes } as unknown as Doc;
+
+  assert.deepEqual(idx.artboards(doc, undefined), []);
+  assert.deepEqual(idx.artboards(doc, "missing"), []);
+  assert.equal(ownKeyCalls, 0, "must never enumerate Object.values(doc.nodes) / ownKeys");
+  assert.equal(deepReads, 0, "must never inspect descendant layers");
+  const initialPageReads = pageReads;
+
+  assert.deepEqual(idx.artboards(doc, "grp1").map((n) => n.id), ["ab_a", "ab_b"]);
+  assert.deepEqual(idx.artboards(doc, "grp2").map((n) => n.id), ["ab_other"]);
+  assert.equal(pageReads, initialPageReads, "repeated lookups at the same version reuse the cached index");
+  assert.equal(ownKeyCalls, 0);
+  assert.equal(deepReads, 0);
+
+  // Structural mutation at the same version requires invalidate() to refresh cached map
+  rawNodes.ab_c = { id: "ab_c", name: "Tablet", tag: "div", parentId: "p1", children: ["deep_0"], text: "", styles: {}, attrs: {}, linkedGroupId: "grp1" };
+  rawNodes.p1.children.push("ab_c");
+  assert.deepEqual(idx.artboards(doc, "grp1").map((n) => n.id), ["ab_a", "ab_b"]);
+  idx.invalidate();
+  assert.deepEqual(idx.artboards(doc, "grp1").map((n) => n.id), ["ab_a", "ab_b", "ab_c"]);
+  assert.ok(pageReads > initialPageReads, "invalidate() forces index rebuild");
+
+  // Version bump also invalidates automatically even without explicit invalidate()
+  rawNodes.ab_d = { id: "ab_d", name: "Wide", tag: "div", parentId: "p2", children: [], text: "", styles: {}, attrs: {}, linkedGroupId: "grp1" };
+  rawNodes.p2.children.push("ab_d");
+  (doc as any).version = 2;
+  assert.deepEqual(idx.artboards(doc, "grp1").map((n) => n.id), ["ab_a", "ab_b", "ab_c", "ab_d"]);
+  assert.equal(ownKeyCalls, 0);
+  assert.equal(deepReads, 0);
+});
