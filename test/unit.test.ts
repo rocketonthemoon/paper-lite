@@ -1382,3 +1382,57 @@ test("ui indexes: memoizes root CSS lookups, class usage counts, and open commen
   assert.equal(badges.get("n2"), undefined);
   assert.deepEqual(badges.get("n3"), { count: 1, replied: false });
 });
+
+test("server render-cache: per-artboard contentKey isolates untouched artboards and auditCache clones & bounds entries", async () => {
+  const { createArtboardContentHasher, createAuditCache } = await import("../server/render-cache.ts");
+  const hasher = createArtboardContentHasher();
+  const doc: any = {
+    id: "proj1",
+    version: 1,
+    rootCss: { vars: { "--c": "#111" }, rules: [] },
+    nodes: {
+      p1: { id: "p1", name: "P1", tag: "div", parentId: null, children: ["ab1", "ab2"], text: "", styles: {}, attrs: {} },
+      ab1: { id: "ab1", name: "Home", tag: "div", parentId: "p1", children: ["t1"], text: "", styles: { width: "400px" }, attrs: {} },
+      t1: { id: "t1", name: "Title", tag: "p", parentId: "ab1", children: [], text: "Hello", styles: { color: "var(--c)" }, attrs: {} },
+      ab2: { id: "ab2", name: "About", tag: "div", parentId: "p1", children: ["t2"], text: "", styles: { width: "400px" }, attrs: {} },
+      t2: { id: "t2", name: "Copy", tag: "p", parentId: "ab2", children: [], text: "World", styles: {}, attrs: {} },
+    },
+  };
+
+  const kAb1v1 = hasher.keyFor(doc, "ab1", 0, 0);
+  const kAb2v1 = hasher.keyFor(doc, "ab2", 0, 0);
+  assert.notEqual(kAb1v1, kAb2v1);
+
+  // Edit on ab2 + version bump must keep ab1's key identical
+  doc.version = 2;
+  doc.nodes.t2 = { ...doc.nodes.t2, text: "Edited" };
+  assert.equal(hasher.keyFor(doc, "ab1", 0, 0), kAb1v1);
+  assert.notEqual(hasher.keyFor(doc, "ab2", 0, 0), kAb2v1);
+
+  // Edit inside ab1, rootCss, fontsRev, or assetsRev changes ab1's key
+  doc.version = 3;
+  doc.nodes.t1 = { ...doc.nodes.t1, text: "Updated" };
+  const kAb1v3 = hasher.keyFor(doc, "ab1", 0, 0);
+  assert.notEqual(kAb1v3, kAb1v1);
+
+  doc.version = 4;
+  doc.rootCss = { vars: { "--c": "#222" }, rules: [] };
+  const kAb1v4 = hasher.keyFor(doc, "ab1", 0, 0);
+  assert.notEqual(kAb1v4, kAb1v3);
+
+  assert.notEqual(hasher.keyFor(doc, "ab1", 1, 0), kAb1v4);
+  assert.notEqual(hasher.keyFor(doc, "ab1", 0, 1), kAb1v4);
+
+  // Audit cache clones entries and evicts LRU
+  const cache = createAuditCache(2);
+  cache.set("k1", { ok: true, summary: { overflows: 0 }, overlaps: [] });
+  cache.set("k2", { ok: false, summary: { overflows: 1 }, overlaps: [] });
+  const hit1 = cache.get("k1");
+  hit1.overlaps.push({ a: "mutated" });
+  assert.deepEqual(cache.get("k1").overlaps, [], "mutating returned clone must not corrupt cache");
+  // k1 was just touched, so inserting k3 must evict k2
+  cache.set("k3", { ok: true, summary: { overflows: 0 }, overlaps: [] });
+  assert.ok(cache.get("k1"));
+  assert.equal(cache.get("k2"), undefined);
+  assert.ok(cache.get("k3"));
+});

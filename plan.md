@@ -49,7 +49,7 @@ Prioritized performance opportunities identified during the codebase and MCP aud
   - Memoize `Map<string, Record<string, string>>` for base class styles keyed on `ed.S.rootCss` reference, and memoize class usage counts keyed on `ed.S.version`.
 - **Expected Impact:** Eliminates quadratic tree-panel & inspector work on projects with large root CSS stylesheets or many comment threads.
 
-### 5. Scope Headless Chrome `contentKey` Per Artboard and Support Selective Cache Invalidations
+### 5. [Completed] Scope Headless Chrome `contentKey` Per Artboard and Support Selective Cache Invalidations
 - **Where:** `server/index.ts:965` (`contentKey`), `server/renderer.ts:236-258` (`load`), `server/index.ts:991-1059` (`auditArtboards`)
 - **Root Cause:**
   - `renderer` sets `contentKey: () => `${state.id}:${state.version}:${fontsRev}``. Any edit anywhere in the project (even on a different page or unrelated artboard) bumps `state.version`, invalidating `renderer.shown` and forcing a full `Page.navigate` + `document.fonts.ready` round trip on the next `get_screenshot`, `audit_artboard`, or `get_computed_styles` call.
