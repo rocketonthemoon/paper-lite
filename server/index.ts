@@ -45,7 +45,7 @@ import {
   cacheSessions, createProject, deleteCachedSessions, deleteProject, dropPlaceholders, duplicateProject, flushWrites,
   getWorkspaceProjects, historyLogFile, layerCountOf, legacyCheckpointFile, loadWorkspace, openProject, persist,
   projectList, projectPreview, queueDisk, readJsonSafe, readProject, renameProject, repoOf, saveSessions,
-  scheduleLogAppend, sessionsOf, setupProjects, storedSessions, writeAtomic,
+  scheduleLogAppend, sessionsOf, setupProjects, sortedSessionsOf, storedSessions, writeAtomic,
 } from "./projects.ts";
 import { registerRoutes } from "./routes/index.ts";
 
@@ -157,7 +157,9 @@ setupHistory({
   repoOf,
   historyLogFile,
   legacyCheckpointFile,
+  persistThrottleMs: PERSIST_THROTTLE_MS,
   sessionsOf,
+  sortedSessionsOf,
   storedSessions,
   cacheSessions,
   deleteCachedSessions,
