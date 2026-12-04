@@ -2,6 +2,7 @@
 // and what their fields and buttons do: Inspector.svelte and RightHead.svelte pass their events to the functions
 // below (inspectorChange, inspectorKeydown, inspectorAction, …).
 import { WeftRootCss } from "../lib/root-css.ts";
+import { isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { $, errMsg, api, elOf, inspector, inspectorFoot, num, patch, patchStyles, px, setSmartGuides, toast } from "./core.ts";
 import { alignContextModel, alignScopeEffective, runAlignAction, wrapSelectionInFlex } from "./guides.ts";
@@ -11,6 +12,7 @@ import { duplicateSelected, removeSelected } from "./selection.ts";
 import { zoomCmd } from "./view.ts";
 import { fontStack, uploadFonts } from "./fonts.ts";
 import { pickAndAddImages, promptAndAddImageFromUrl, promptAndFetchImageToAsset, replaceImageFromFile } from "./imageAdd.ts";
+import { confirmAction, promptText } from "./modals.ts";
 import { openNewComment } from "./comments.ts";
 import type { Layer } from "../lib/types.ts";
 
@@ -53,7 +55,7 @@ async function applyRootCssText(css: string) {
   let kept;
   try { kept = new Set(WeftRootCss.definedClasses(WeftRootCss.parse(css))); } catch (err) { return toast(errMsg(err), { ms: 6000 }); }
   const dropped = definedClassList().filter((c) => !kept.has(c) && classUsage(c));
-  if (dropped.length && !confirm(`${dropped.map((c) => `.${c} (${classUsage(c)} layer${classUsage(c) === 1 ? "" : "s"})`).join(", ")} will be removed from the layers using ${dropped.length === 1 ? "it" : "them"}. Continue?`)) return;
+  if (dropped.length && !(await confirmAction(`${dropped.map((c) => `.${c} (${classUsage(c)} layer${classUsage(c) === 1 ? "" : "s"})`).join(", ")} will be removed from the layers using ${dropped.length === 1 ? "it" : "them"}. Continue?`, { title: "Update root CSS?", okText: "Continue", danger: true }))) return;
   const res = await api("PATCH", "/api/root-css", { css, replace: true });
   if (!res) return;
   renderInspector(true);
@@ -66,7 +68,7 @@ async function makeClassFrom(id: string) {
   const styles = classableStyles(n);
   if (!Object.keys(styles).length) return toast("This layer has no styles of its own to share");
   const suggested = n.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").replace(/^(?=\d)/, "layer-") || n.tag;
-  const raw = window.prompt("Class name (layers can share it from Shared classes)", suggested);
+  const raw = await promptText("Class name (layers can share it from Shared classes)", suggested, { okText: "Create class" });
   if (raw === null) return;
   const name = raw.trim().replace(/^\./, "");
   if (!/^[a-zA-Z][\w-]{0,63}$/.test(name)) return toast("Class names start with a letter and use letters, digits, - or _");
@@ -129,7 +131,7 @@ export function inspectorModel() {
     rootCss: rootOf(),
     definedClasses: definedClassList(),
     viewportOverride: n ? (ed.viewportOverrides[n.id] || null) : null,
-    mcpUrl: `${location.origin}/mcp`,
+    mcpUrl: `${publicOrigin()}/mcp`,
   };
 }
 
@@ -194,6 +196,10 @@ export function openPreview(id: string) {
   const S = ed.S;
   const ab = screenOf(id);
   if (!ab || !S) return toast("Select a screen to preview");
+  if (isDesktop() && window.runtime?.BrowserOpenURL) {
+    window.runtime.BrowserOpenURL(`${publicOrigin()}/preview/${encodeURIComponent(ab)}`);
+    return toast(`Previewing ${S.nodes[ab].name} in your browser`);
+  }
   const w = window.open(`/preview/${encodeURIComponent(ab)}`, "_blank");
   if (!w) return toast("The browser blocked the preview tab; allow pop-ups for weft and try again", { ms: 5000 });
   w.opener = null; // the preview never needs to reach back into the editor
@@ -217,6 +223,13 @@ export function toggleFlex(id: string) {
 }
 
 export async function copyText(text: string, msg: string) {
+  if (isDesktop() && window.runtime?.ClipboardSetText) {
+    try {
+      if (await window.runtime.ClipboardSetText(text)) return toast(msg);
+    } catch {
+      // Fall through to browser clipboard APIs.
+    }
+  }
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -235,6 +248,15 @@ export async function copyExport(format: string, nodeId: string | null) {
 
 export async function downloadZip(projectId = ed.S?.id, format = "html") {
   if (!projectId) return;
+  if (isDesktop() && window.go?.main?.DesktopApp?.SaveZipExport) {
+    try {
+      const savedPath = await window.go.main.DesktopApp.SaveZipExport(projectId, format);
+      if (savedPath) toast(`Saved ${savedPath.split(/[\\/]/).pop() || "export.zip"}`);
+      return;
+    } catch (err) {
+      return toast(errMsg(err));
+    }
+  }
   const q = new URLSearchParams({ projectId, format });
   try {
     const res = await fetch(`/api/export/zip?${q}`);
@@ -379,7 +401,7 @@ export async function inspectorAction(b: HTMLElement) {
   if (act === "toggle-css-json") { ed.cssJsonOpen = !ed.cssJsonOpen; return renderInspector(true); }
   if (act === "remove-font") {
     const f = ed.fontLib.find((x) => x.id === b.dataset.id);
-    if (f && confirm(`Remove ${f.family} from the font library? Layers using it fall back to their fallback fonts.`)) await api("DELETE", `/api/fonts/${encodeURIComponent(f.id)}`);
+    if (f && (await confirmAction(`Remove ${f.family} from the font library? Layers using it fall back to their fallback fonts.`, { title: `Remove ${f.family}?`, okText: "Remove", danger: true }))) await api("DELETE", `/api/fonts/${encodeURIComponent(f.id)}`);
     return;
   }
   if (act === "apply-root-css") {

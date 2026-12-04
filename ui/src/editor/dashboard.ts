@@ -1,15 +1,18 @@
 // Dashboard (all projects): its header (search, sort, view), the card menu and dialog, and project thumbnails.
 // The grid, recent list and activity feed are ../components/dashboard/*.svelte.
 import { WeftRootCss } from "../lib/root-css.ts";
+import { publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { $, closestTo, $input, api, plural, toast, migrateLSKey } from "./core.ts";
 import { buildNodeEl, layerStyleList } from "./render.ts";
 import { copyText, downloadZip } from "./inspector.ts";
+import { dashModal, closeDashModal, openDashModal } from "./modals.ts";
 import type { Layer, RootCss } from "../lib/types.ts";
 
+export { dashModal, closeDashModal, openDashModal };
 export type PreviewData = { rootIds: string[], nodes: Record<string, Layer>, rootCss?: RootCss };
 
-export const dashEl = $("#dashboard"), dashContent = $("#dash-content"), dashMenu = $("#dash-menu"), dashModal = $("#dash-modal");
+export const dashEl = $("#dashboard"), dashContent = $("#dash-content"), dashMenu = $("#dash-menu");
 let dashQuery = "", dashSort = "updated", dashView = migrateLSKey("weft:dash-view", "paper-lite:dash-view") || "grid";
 const dashPreviews: Map<string, { key: string, data: PreviewData }> = new Map();
 
@@ -120,19 +123,8 @@ export function renderDashboard() {
     ? `${plural(list.length, "matching project")} · ${projects.length} total`
     : projects.length ? `${plural(projects.length, "project")} · ${totalLayers.toLocaleString()} layers` : "No projects yet";
   const mcpUrlEl = $("#dash-mcp-url");
-  if (mcpUrlEl) mcpUrlEl.textContent = `${location.origin}/mcp`;
+  if (mcpUrlEl) mcpUrlEl.textContent = `${publicOrigin()}/mcp`;
   window.weft.events.dispatchEvent(new Event("dashboard"));
-}
-export function closeDashModal() {
-  dashModal.hidden = true;
-  ed.dashModalOpts = null;
-  window.weft.events.dispatchEvent(new Event("dash-modal"));
-}
-
-function openDashModal({ title, message = "", value = "", okText, danger = false, input = true, onOk }: import("./state.ts").DashModalOpts) {
-  ed.dashModalOpts = { title, message, value, okText, danger, input, onOk };
-  dashModal.hidden = false;
-  window.weft.events.dispatchEvent(new Event("dash-modal"));
 }
 
 export async function openProjectFromDash(id: string) {
@@ -251,7 +243,7 @@ export function setup() {
   }));
 
   $("#dash-copy-mcp")?.addEventListener("click", () => {
-    copyText(`claude mcp add --transport http weft ${location.origin}/mcp`, "Copied MCP command");
+    copyText(`claude mcp add --transport http weft ${publicOrigin()}/mcp`, "Copied MCP command");
   });
   dashModal.addEventListener("pointerdown", (e) => { if (e.target === dashModal) closeDashModal(); });
   document.addEventListener("pointerdown", (e) => { if (!dashMenu.hidden && !closestTo(e, "#dash-menu, [data-dash-menu]")) closeDashMenu(); });

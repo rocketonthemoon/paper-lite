@@ -1,5 +1,6 @@
 // Live sync and the right panel: the SSE connection (state patches, history, projects, presence, comments,
 // fonts, focus), the right panel tabs, and window.weft, the bridge the Svelte components read.
+import { publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { answerMeasure } from "./measure.ts";
 import { $, closestTo, GENERIC_FONTS, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, toast, viewKey, world } from "./core.ts";
@@ -13,7 +14,8 @@ import { fontStack, renderFontList } from "./fonts.ts";
 import { pagesModel } from "./pages.ts";
 import { openProjectMenu, projectMenuModel } from "./projects.ts";
 import { buildCmdkEntries, openCmdk } from "./cmdk.ts";
-import { clearDashSearch, closeDashModal, dashEl, dashMenuAction, dashModel, loadThumb, openDashMenu, openDashboard, openProjectFromDash, renderDashActivity, renderDashboard, revertSession } from "./dashboard.ts";
+import { clearDashSearch, dashEl, dashMenuAction, dashModel, loadThumb, openDashMenu, openDashboard, openProjectFromDash, renderDashActivity, renderDashboard, revertSession } from "./dashboard.ts";
+import { closeDashModal, confirmAction } from "./modals.ts";
 import { exportAction, exportMenuModel, openExportMenu } from "./chrome.ts";
 import { closeCommentThread, commentPins, commentRows, commentThread, focusAgentNode, openCommentThread, renderCommentPins, renderCommentThread, renderCommentsPanel, submitComment, updateCommentsBadge } from "./comments.ts";
 
@@ -236,7 +238,7 @@ export function connect() {
 // Its return type is window.weft's type (ui/src/globals.d.ts).
 export function weftBridge() {
   return {
-    api, toast, clock, stamp, fullStamp, history: hist, events: new EventTarget(),
+    api, toast, clock, stamp, fullStamp, confirm: confirmAction, history: hist, events: new EventTarget(),
     // Command palette (CommandPalette.svelte)
     cmdkEntries: () => buildCmdkEntries(),
     closeCmdk: () => openCmdk(false),
@@ -289,7 +291,7 @@ export function weftBridge() {
     rootVarNames: () => (ed.S ? Object.keys(rootOf().vars) : []),
     // Dashboard dialog and card menu (dashboard/DashDialog.svelte, DashMenu.svelte)
     dashModal: () => ed.dashModalOpts,
-    closeDashModal: () => closeDashModal(),
+    closeDashModal: (submitted = false) => closeDashModal(submitted),
     overlay: (({ labels: [], ctx: null, agents: { boxes: [], cursors: [], shimmers: [], ghost: null }, crumbs: { page: "Page 1", artboard: "", badge: "", snapped: false } }) as import("./render.ts").Overlay),
     ctxAction: (act: string) => ctxAction(act),
     setViewportOverride: (id: string | null | undefined, w: number | string | null) => setViewportOverride(id, w),
@@ -324,7 +326,7 @@ export function setup() {
       return createNode({ parentId: S.rootId, tag: "section", name: "Mobile · 390×844", styles: { left: 0, top: 0, width: 390, height: 844, backgroundColor: "#ffffff" } });
     }
     if (closestTo(e, "#onb-copy-mcp")) {
-      return copyText(`claude mcp add --transport http weft ${location.origin}/mcp`, "Copied MCP command");
+      return copyText(`claude mcp add --transport http weft ${publicOrigin()}/mcp`, "Copied MCP command");
     }
   });
 }

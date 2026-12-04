@@ -37,7 +37,9 @@
   }
   async function remove(e: MouseEvent, p: PageRow) {
     e.stopPropagation();
-    if (confirm(`Delete page "${p.name}" and its ${p.artboards} artboard(s)? You can undo this.`)) await api("DELETE", `/api/pages/${encodeURIComponent(p.id)}`);
+    if (await weft.confirm(`Delete page "${p.name}" and its ${p.artboards} artboard(s)? You can undo this.`, { title: `Delete ${p.name}?`, okText: "Delete page", danger: true })) {
+      await api("DELETE", `/api/pages/${encodeURIComponent(p.id)}`);
+    }
   }
 </script>
 
