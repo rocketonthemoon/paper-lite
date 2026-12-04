@@ -53,6 +53,9 @@ type Config struct {
 	RenderIdle        time.Duration
 	StaticFS          fs.FS
 	OnEvent           func(event string, data any)
+	// VerifySnapshots compares every incrementally published snapshot with a full deep clone and panics on
+	// a difference. Tests and the undo fuzzer turn it on; it costs a full clone per edit.
+	VerifySnapshots bool
 }
 
 type tabMeasureWaiter struct {
@@ -282,10 +285,14 @@ func New(cfg Config) (*App, error) {
 		WriteAtomic:  projects.WriteAtomic,
 		FlushWrites:  a.Projects.FlushWrites,
 		LayerCountOf: projects.LayerCountOf,
-		Persist:      persistFn,
+		// History publishes the snapshot itself (Publish, before Persist), so these two don't re-clone it.
+		Persist: func(touchUpdatedAt bool) { a.Projects.Persist(touchUpdatedAt) },
+		Publish: a.publishPatchLocked,
 		BroadcastPatch: func(source string, ids []string, baseVersion int) {
-			a.publishSnapshotLocked()
 			a.SSE.BroadcastPatch(source, a.state, ids, baseVersion)
+		},
+		BroadcastPatchChanges: func(source string, ids []string, baseVersion int, rootCssChanged, componentsChanged bool) {
+			a.SSE.BroadcastPatchChanges(source, a.state, ids, baseVersion, rootCssChanged, componentsChanged)
 		},
 		SendEvent: a.SSE.SendEvent,
 		OpenProject: func(ctx context.Context, id, source string) (*types.Doc, error) {
@@ -532,13 +539,6 @@ func cloneDoc(doc *types.Doc) *types.Doc {
 		return nil
 	}
 	snap := history.CloneSnapshot(doc)
-	var commentsCopy []types.Comment
-	if doc.Comments != nil {
-		b, err := json.Marshal(doc.Comments)
-		if err == nil {
-			_ = json.Unmarshal(b, &commentsCopy)
-		}
-	}
 	return &types.Doc{
 		ID:         snap.ID,
 		Name:       snap.Name,
@@ -549,8 +549,120 @@ func cloneDoc(doc *types.Doc) *types.Doc {
 		RootCss:    snap.RootCss,
 		Icons:      snap.Icons,
 		Components: snap.Components,
-		Comments:   commentsCopy,
+		Comments:   cloneComments(doc.Comments),
 	}
+}
+
+// cloneComments deep-copies comment threads (typed; this used to be a JSON round trip on every publish).
+func cloneComments(in []types.Comment) []types.Comment {
+	if in == nil {
+		return nil
+	}
+	out := make([]types.Comment, len(in))
+	for i, c := range in {
+		if c.DeletedInStep != nil {
+			v := *c.DeletedInStep
+			c.DeletedInStep = &v
+		}
+		if c.Messages != nil {
+			msgs := make([]types.CommentMessage, len(c.Messages))
+			for j, m := range c.Messages {
+				if m.LinkedStep != nil {
+					ls := *m.LinkedStep
+					m.LinkedStep = &ls
+				}
+				msgs[j] = m
+			}
+			c.Messages = msgs
+		}
+		out[i] = c
+	}
+	return out
+}
+
+// publishPatchLocked publishes the document after a history step whose changes patch describes, without
+// deep-cloning the whole document: published snapshots are immutable, so the new one shares every unchanged
+// layer (and unchanged rootCss / icons / components) with the previous one and clones only what the step
+// changed. A nil patch, or a previous snapshot of another project, falls back to a full clone.
+func (a *App) publishPatchLocked(p *types.Patch) {
+	prev := a.publishedState.Load()
+	st := a.state
+	if p == nil || prev == nil || st == nil || prev.ID != st.ID {
+		a.publishSnapshotLocked()
+		return
+	}
+	nodes := maps.Clone(prev.Nodes)
+	for id := range p.After.Nodes {
+		if cur := st.Nodes[id]; cur != nil {
+			nodes[id] = history.CloneLayer(cur)
+		} else {
+			delete(nodes, id)
+		}
+	}
+	for id := range p.Before.Nodes { // same keys as After today; kept so a one-sided patch can't go stale
+		if _, done := p.After.Nodes[id]; !done {
+			if cur := st.Nodes[id]; cur != nil {
+				nodes[id] = history.CloneLayer(cur)
+			} else {
+				delete(nodes, id)
+			}
+		}
+	}
+	rootCss, icons, comps := prev.RootCss, prev.Icons, prev.Components
+	if bm, am := p.Before.Meta, p.After.Meta; bm != nil || am != nil {
+		if (bm != nil && bm.RootCss != nil) || (am != nil && am.RootCss != nil) {
+			rootCss = history.CloneRootCss(st.RootCss)
+		}
+		if (bm != nil && bm.Icons != nil) || (am != nil && am.Icons != nil) {
+			icons = history.CloneIcons(st.Icons)
+		}
+		if (bm != nil && bm.Components != nil) || (am != nil && am.Components != nil) {
+			comps = history.CloneComponents(st.Components)
+		}
+	}
+	pages := slices.Clone(st.Pages)
+	if pages == nil {
+		pages = []string{}
+	}
+	snap := &types.Doc{
+		ID:         st.ID,
+		Name:       st.Name,
+		Version:    st.Version,
+		Pages:      pages,
+		RootID:     st.RootID,
+		Nodes:      nodes,
+		RootCss:    rootCss,
+		Icons:      icons,
+		Components: comps,
+		Comments:   cloneComments(st.Comments),
+	}
+	if a.cfg.VerifySnapshots {
+		verifySnapshot(snap, cloneDoc(st))
+	}
+	a.publishedState.Store(snap)
+}
+
+// verifySnapshot panics when an incrementally built snapshot differs from a full clone of the document.
+func verifySnapshot(got, want *types.Doc) {
+	gb, _ := json.Marshal(got)
+	wb, _ := json.Marshal(want)
+	if string(gb) == string(wb) {
+		return
+	}
+	var diff []string
+	for id, n := range want.Nodes {
+		g, _ := json.Marshal(got.Nodes[id])
+		w, _ := json.Marshal(n)
+		if string(g) != string(w) {
+			diff = append(diff, id)
+		}
+	}
+	for id := range got.Nodes {
+		if want.Nodes[id] == nil {
+			diff = append(diff, id+" (deleted)")
+		}
+	}
+	panic(fmt.Sprintf("weft: incremental snapshot differs from the document (nodes %v); a change bypassed the history tracker", diff))
 }
 
 func editMetaFromMap(meta map[string]any) *history.EditMeta {
@@ -1393,6 +1505,3 @@ func (a *App) ExportDesignTokens() map[string]any {
 	defer a.docMu.Unlock()
 	return designtokens.ExportDesignTokens(a.state)
 }
-
-// helper so maps import stays available if needed later
-var _ = maps.Clone[map[string]string]

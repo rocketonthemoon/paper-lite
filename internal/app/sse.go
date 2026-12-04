@@ -174,6 +174,47 @@ func (h *SSEHub) BroadcastState(source string, doc *types.Doc) {
 }
 
 // BroadcastPatch sends an incremental "patch" containing changed/deleted nodes plus RootCss/Components when modified.
+// BroadcastPatchChanges sends a patch for a commit whose step says whether rootCss / components changed.
+// Unchanged ones aren't encoded at all (BroadcastPatch marshals both on every edit to compare them). A changed
+// one is sent and the baseline cleared, so the next BroadcastPatch (undo/redo) compares against nothing and
+// resends: a client never misses a value.
+func (h *SSEHub) BroadcastPatchChanges(source string, doc *types.Doc, ids []string, baseVersion int, rootCssChanged, componentsChanged bool) {
+	if doc == nil {
+		return
+	}
+	nodes := make(map[string]*types.Layer, len(ids))
+	for _, id := range ids {
+		nodes[id] = doc.Nodes[id]
+	}
+	if rootCssChanged || componentsChanged {
+		h.mu.Lock()
+		if rootCssChanged {
+			h.lastSentRootCssJSON = nil
+		}
+		if componentsChanged {
+			h.lastSentComponentsJSON = nil
+		}
+		h.mu.Unlock()
+	}
+	payload := map[string]any{
+		"source":      source,
+		"id":          doc.ID,
+		"baseVersion": baseVersion,
+		"version":     doc.Version,
+		"name":        doc.Name,
+		"pages":       doc.Pages,
+		"rootId":      doc.RootID,
+		"nodes":       nodes,
+	}
+	if rootCssChanged {
+		payload["rootCss"] = doc.RootCss
+	}
+	if componentsChanged {
+		payload["components"] = doc.Components
+	}
+	h.SendEvent("patch", payload)
+}
+
 func (h *SSEHub) BroadcastPatch(source string, doc *types.Doc, ids []string, baseVersion int) {
 	if doc == nil {
 		return

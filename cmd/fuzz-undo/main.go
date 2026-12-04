@@ -70,6 +70,7 @@ func startTempServer() (string, func(), error) {
 		return "", nil, err
 	}
 	a, err := app.New(app.Config{
+		VerifySnapshots:   true,
 		DataDir:           dataDir,
 		PersistThrottleMs: -1,
 		TabMeasureMs:      -1,
