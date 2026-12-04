@@ -19,6 +19,56 @@ const typing = (e: KeyboardEvent) => {
   return Boolean(t?.matches?.("input, textarea, select") || t?.isContentEditable);
 };
 
+// Undo / redo run one at a time with at most one more queued: holding Ctrl+Z steps back steadily and stops
+// soon after the keys are released, instead of firing dozens of racing requests that overshoot.
+let historyBusy = false;
+let historyQueued: "undo" | "redo" | null = null;
+async function historyStep(kind: "undo" | "redo") {
+  if (historyBusy) { historyQueued = kind; return; }
+  historyBusy = true;
+  try {
+    await api("POST", `/api/${kind}`);
+  } finally {
+    historyBusy = false;
+    const next = historyQueued;
+    historyQueued = null;
+    if (next) void historyStep(next);
+  }
+}
+
+// Arrow-key nudges. ed.S only moves when the server's patch comes back, so computing each press from it loses
+// presses while a key repeats. Each nudge session (presses less than NUDGE_SESSION_MS apart) keeps the target
+// position per layer locally and sends it at most every NUDGE_SEND_MS.
+const NUDGE_SEND_MS = 100, NUDGE_SESSION_MS = 1000;
+const nudgeTarget = new Map<string, { left: number, top: number }>();
+const nudgeDirty = new Set<string>();
+let nudgeTimer: ReturnType<typeof setTimeout> | undefined;
+let lastNudge = 0;
+function nudge(ids: string[], dx: number, dy: number) {
+  const now = performance.now();
+  if (now - lastNudge > NUDGE_SESSION_MS && !nudgeDirty.size) nudgeTarget.clear();
+  lastNudge = now;
+  for (const id of ids) {
+    const n = nodeOf(id);
+    if (!n || n.styles.position !== "absolute") continue;
+    const cur = nudgeTarget.get(id) ?? { left: num(n.styles.left), top: num(n.styles.top) };
+    nudgeTarget.set(id, { left: cur.left + dx, top: cur.top + dy });
+    nudgeDirty.add(id);
+  }
+  if (nudgeDirty.size && !nudgeTimer) nudgeTimer = setTimeout(sendNudges, NUDGE_SEND_MS);
+}
+function sendNudges() {
+  nudgeTimer = undefined;
+  const ids = [...nudgeDirty].filter((id) => nodeOf(id));
+  nudgeDirty.clear();
+  if (ids.length === 1) {
+    const t = nudgeTarget.get(ids[0])!;
+    void patchStyles(ids[0], { left: t.left, top: t.top });
+  } else if (ids.length) {
+    void batchEdit(ids.map((id) => { const t = nudgeTarget.get(id)!; return { op: "update", id, patch: { styles: { left: t.left, top: t.top } } }; }));
+  }
+}
+
 // Listeners and initial state; ./index.ts runs each module's setup() once, in startup order.
 export function setup() {
   document.addEventListener("keydown", (e) => {
@@ -63,8 +113,16 @@ export function setup() {
     if (!dashModal.hidden) { if (e.key === "Escape") closeDashModal(); return; }
     if (!dashEl.hidden) { if (e.key === "Escape") openDashboard(false); return; }
     if (e.code === "Space" || e.key === " ") { e.preventDefault(); if (!ed.spaceDown) { ed.spaceDown = true; stage.classList.add("pan-ready"); } return; }
-    if (mod && k === "z") { e.preventDefault(); return api("POST", e.shiftKey ? "/api/redo" : "/api/undo"); }
-    if (mod && k === "y") { e.preventDefault(); return api("POST", "/api/redo"); }
+    // Mid-gesture (dragging, resizing, drawing) the gesture's release writes its own result, so an undo, delete,
+    // duplicate or nudge now would be overwritten or act on a layer that is about to move.
+    const gesture = ed.busy || ed.pointerHeld;
+    const editKey = (mod && (k === "z" || k === "y" || k === "d")) || (!mod && ["delete", "backspace", "enter", "arrowleft", "arrowright", "arrowup", "arrowdown"].includes(k));
+    if (gesture && editKey) { e.preventDefault(); return; }
+    if (mod && k === "z") { e.preventDefault(); return historyStep(e.shiftKey ? "redo" : "undo"); }
+    if (mod && k === "y") { e.preventDefault(); return historyStep("redo"); }
+    // Holding these must not repeat: one duplicate per press, and one delete (a held Delete used to walk up
+    // and delete each parent in turn as the selection moved to it).
+    if (e.repeat && ((mod && k === "d") || k === "delete" || k === "backspace" || k === "enter")) { e.preventDefault(); return; }
     if (mod && k === "d") { e.preventDefault(); return duplicateSelected(); }
     if (mod && k === "c") { if (getSelection()?.toString()) return; e.preventDefault(); return copyExport("html", ed.sel); }
     if (mod && (k === "=" || k === "+")) { e.preventDefault(); return zoomCmd("in"); }
@@ -84,36 +142,33 @@ export function setup() {
     if (e.shiftKey && k === "g") { setSnap(!snapInput.checked); toast(snapInput.checked ? "Snap 8px on" : "Snap 8px off"); return; }
     if (e.shiftKey && k === "a" && ed.sel) return toggleFlex(ed.sel);
     if (!commentThreadEl.hidden && k === "escape") { e.preventDefault(); return closeCommentThread(); }
+    // An open comment thread is in front of the layer: Delete / Backspace there must not delete the layer.
+    if (!commentThreadEl.hidden && (k === "delete" || k === "backspace")) { e.preventDefault(); return; }
     const tools: Record<string, string> = { v: "select", h: "hand", f: "frame", r: "rect", t: "text", c: "comment" };
     if (!e.shiftKey && tools[k]) return setTool(tools[k]);
     const S = ed.S;
     if (!ed.sel || !S) return;
+    const arrows: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
+    const step = e.shiftKey ? 10 : 1;
     if (ed.multi.length) {
       if (k === "delete" || k === "backspace") { e.preventDefault(); return removeSelected(); }
       if (k === "escape") return select(null);
-      const nudgeMap: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
-      const nudge = nudgeMap[k];
-      if (nudge) {
+      if (arrows[k]) {
         e.preventDefault();
-        const step = e.shiftKey ? 10 : 1;
-        const ops = topmostSelected().filter((id) => S.nodes[id].styles.position === "absolute").map((id) => {
-          const st = S.nodes[id].styles;
-          return { op: "update", id, patch: { styles: { left: num(st.left) + nudge[0] * step, top: num(st.top) + nudge[1] * step } } };
-        });
-        if (ops.length) batchEdit(ops);
+        nudge(topmostSelected(), arrows[k][0] * step, arrows[k][1] * step);
       }
       return;
     }
     if (!e.shiftKey && k === "p") return openPreview(ed.sel);
-    const n = S.nodes[ed.sel];
+    // The selected layer can be gone (an agent deleted it) before the deferred render clears the selection.
+    const n = nodeOf(ed.sel);
+    if (!n) { if (k === "escape") select(null); return; }
     if (k === "delete" || k === "backspace") { e.preventDefault(); return removeSelected(); }
-    if (k === "escape" || (k === "enter" && e.shiftKey)) return select(n.parentId === S.rootId ? null : n.parentId);
+    if (k === "escape" || (k === "enter" && e.shiftKey)) return select(n.parentId === S.rootId || !nodeOf(n.parentId) ? null : n.parentId);
     if (k === "enter") { e.preventDefault(); if (isTextNode(ed.sel)) return startEdit(ed.sel); if (n.children[0]) select(n.children[0]); return; }
-    const arrows: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
     if (arrows[k] && n.styles.position === "absolute") {
       e.preventDefault();
-      const step = e.shiftKey ? 10 : 1;
-      patchStyles(ed.sel, { left: num(n.styles.left) + arrows[k][0] * step, top: num(n.styles.top) + arrows[k][1] * step });
+      nudge([ed.sel], arrows[k][0] * step, arrows[k][1] * step);
     }
   });
   document.addEventListener("keyup", (e) => {

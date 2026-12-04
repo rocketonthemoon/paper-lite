@@ -1415,6 +1415,79 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await mcp(B, "finish_working_on_nodes", {});
   });
 
+  await t.test("held and mistimed keys: Delete / Ctrl+D / arrows repeat safely; gestures and comment threads block edits", async () => {
+    // Auto-repeat: one keyDown, then repeats flagged autoRepeat (as a held key sends them), then keyUp.
+    const hold = async (k, code, keyCode, repeats, modifiers = 0) => {
+      const base = { key: k, code, windowsVirtualKeyCode: keyCode, modifiers };
+      await ui.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...base });
+      for (let i = 0; i < repeats; i++) await ui.send("Input.dispatchKeyEvent", { type: "rawKeyDown", autoRepeat: true, ...base });
+      await ui.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+    };
+    const ab = await mcp(B, "create_artboard", { name: "Held keys", width: 600, height: 400 });
+    await mcp(B, "write_html", { parentId: ab.id, html: `<div data-name="Held outer" style="position:absolute;left:40px;top:40px;width:300px;height:300px;background:#eee"><div data-name="Held inner" style="position:absolute;left:100px;top:100px;width:50px;height:50px;background:#f00"></div></div>` });
+    const outer = (await nodeBy((n) => n.name === "Held outer")).id;
+    const inner = (await nodeBy((n) => n.name === "Held inner")).id;
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${inner}"]'))`), "layers on the canvas");
+
+    // Holding Delete deletes the selected layer only, not its parent and grandparent in turn.
+    await pick(inner);
+    await hold("Delete", "Delete", 46, 15);
+    await waitFor(async () => !(await nodeBy((n) => n.id === inner)), "inner deleted");
+    await sleep(600);
+    assert.ok(await nodeBy((n) => n.id === outer), "the parent survives a held Delete");
+    assert.ok(await nodeBy((n) => n.id === ab.id), "the artboard survives a held Delete");
+
+    // Holding Ctrl+D makes one copy.
+    await pick(outer);
+    await hold("d", "KeyD", 68, 10, 2);
+    await waitFor(async () => (await nodes()).filter((n) => n.name?.startsWith("Held outer")).length >= 2, "one duplicate");
+    await sleep(600);
+    assert.equal((await nodes()).filter((n) => n.name?.startsWith("Held outer")).length, 2, "a held Ctrl+D duplicates once");
+
+    // Ten quick arrow presses move the layer 10px even though the server's patches lag behind the keys.
+    await pick(outer);
+    const left0 = parseFloat((await nodeBy((n) => n.id === outer)).styles.left);
+    for (let i = 0; i < 10; i++) await ui.key("ArrowRight");
+    await waitFor(async () => parseFloat((await nodeBy((n) => n.id === outer)).styles.left) === left0 + 10, "nudged 10px");
+    await sleep(400);
+    assert.equal(parseFloat((await nodeBy((n) => n.id === outer)).styles.left), left0 + 10);
+
+    // Ctrl+Z and Delete while the mouse is down on a layer (a drag about to start) do nothing.
+    await ui.key("2", 8); // Shift+2: zoom to the selection so the press lands on it
+    await settle();
+    const v0 = (await state()).version;
+    const r = await nodeRect(outer);
+    await ui.move(r.x + 20, r.y + 20);
+    await ui.mouse("mousePressed", r.x + 20, r.y + 20);
+    assert.equal(await ui.evalJs("pointerHeld"), true, "the press is on the canvas");
+    await ui.key("z", 2);
+    await ui.key("Delete");
+    await ui.mouse("mouseReleased", r.x + 20, r.y + 20);
+    await sleep(500);
+    assert.equal((await state()).version, v0, "no undo or delete happened mid-gesture");
+    assert.ok(await nodeBy((n) => n.id === outer));
+
+    // With a comment thread open (focus outside its text box), Delete doesn't delete the layer behind it.
+    await pick(outer);
+    await ui.evalJs(`openNewComment(${JSON.stringify(outer)}); document.activeElement?.blur(); true`);
+    await waitFor(() => ui.evalJs(`!document.getElementById("comment-thread").hidden`), "comment thread open");
+    await ui.key("Delete");
+    await sleep(400);
+    assert.ok(await nodeBy((n) => n.id === outer), "Delete with a thread open keeps the layer");
+    await ui.key("Escape");
+    await waitFor(() => ui.evalJs(`document.getElementById("comment-thread").hidden`), "thread closed");
+
+    // A selection whose layer vanished locally (before the render that clears it) doesn't throw on Enter / arrows / Escape.
+    await pick(outer);
+    // (As an agent's delete patch leaves it: gone from S and from its parent, while `sel` still names it.)
+    await ui.evalJs(`(() => { const id = ${JSON.stringify(outer)}, p = S.nodes[S.nodes[id].parentId]; p.children = p.children.filter((c) => c !== id); delete S.nodes[id]; return true; })()`);
+    await ui.key("Enter");
+    await ui.key("ArrowLeft");
+    await ui.key("Escape");
+    await mcp(B, "delete_nodes", { nodeIds: [outer] }); // and the server agrees, so the tab stays in sync
+    await waitFor(async () => (await uiSel()) === null, "selection cleared");
+  });
+
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);
