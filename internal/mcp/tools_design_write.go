@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -14,6 +13,7 @@ import (
 	"github.com/rocketonthemoon/weft/internal/designsystem"
 	"github.com/rocketonthemoon/weft/internal/designtokens"
 	"github.com/rocketonthemoon/weft/internal/history"
+	"github.com/rocketonthemoon/weft/internal/types"
 )
 
 func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
@@ -103,7 +103,9 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 			res, err := a.UpdateRootCss(ctx, designsystem.UpdateRootCssOptions{
 				CSS:         in.CSS,
 				Vars:        in.Vars,
+				VarOrder:    types.ExtractNestedObjectKeys(req.Params.Arguments, "vars"),
 				Classes:     in.Classes,
+				ClassOrders: types.ExtractNestedObjectKeysMap(req.Params.Arguments, "classes"),
 				Replace:     in.Replace,
 				PruneUnused: in.PruneUnused,
 				Verbose:     in.Verbose,
@@ -336,6 +338,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 				X:             in.X,
 				Y:             in.Y,
 				Styles:        in.Styles,
+				StyleOrder:    types.ExtractNestedObjectKeys(req.Params.Arguments, "styles"),
 				PageID:        in.PageID,
 				LinkedTo:      in.LinkedTo,
 				PreviewWidths: in.PreviewWidths,
@@ -394,16 +397,18 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 				}
 			}
 			n, err := a.CreateNode(ctx, app.CreateNodeInput{
-				ParentID: *in.ParentID,
-				Name:     in.Name,
-				Tag:      in.Tag,
-				Text:     in.Text,
-				HasText:  rawPresent(req.Params.Arguments, "text"),
-				Classes:  in.Classes,
-				HasClass: rawPresent(req.Params.Arguments, "classes"),
-				Styles:   in.Styles,
-				Attrs:    attrsAny,
-				Index:    in.Index,
+				ParentID:   *in.ParentID,
+				Name:       in.Name,
+				Tag:        in.Tag,
+				Text:       in.Text,
+				HasText:    rawPresent(req.Params.Arguments, "text"),
+				Classes:    in.Classes,
+				HasClass:   rawPresent(req.Params.Arguments, "classes"),
+				Styles:     in.Styles,
+				StyleOrder: types.ExtractNestedObjectKeys(req.Params.Arguments, "styles"),
+				Attrs:      attrsAny,
+				AttrOrder:  types.ExtractNestedObjectKeys(req.Params.Arguments, "attrs"),
+				Index:      in.Index,
 			}, "mcp", nil)
 			if err != nil {
 				return errResult(err)
@@ -470,7 +475,11 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 				if item.Styles == nil {
 					return errMsgResult("each update requires styles")
 				}
-				items[i] = app.StyleUpdateItem{NodeIDs: item.NodeIDs, Styles: item.Styles}
+				items[i] = app.StyleUpdateItem{
+					NodeIDs:    item.NodeIDs,
+					Styles:     item.Styles,
+					StyleOrder: types.ExtractNestedObjectKeys(raw, "styles"),
+				}
 			}
 			lint := true
 			if in.Lint != nil {
@@ -545,7 +554,12 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 					if err := validatePatchClassBounds(m); err != nil {
 						return errResult(err)
 					}
-					items[i] = app.NodeBatchUpdateItem{NodeID: nid, Patch: m}
+					items[i] = app.NodeBatchUpdateItem{
+						NodeID:     nid,
+						Patch:      m,
+						StyleOrder: types.ExtractNestedObjectKeys(raw, "styles"),
+						AttrOrder:  types.ExtractNestedObjectKeys(raw, "attrs"),
+					}
 				}
 				updated, hints, err := a.UpdateNodeBatch(ctx, items, "mcp")
 				if err != nil {
@@ -592,7 +606,11 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 					targetName = doc.Nodes[*in.NodeID].Name
 				}
 			}
+			styleOrder := types.ExtractNestedObjectKeys(req.Params.Arguments, "styles")
+			attrOrder := types.ExtractNestedObjectKeys(req.Params.Arguments, "attrs")
 			n, err := a.UpdateNode(ctx, *in.NodeID, patch, "mcp", &app.UpdateNodeOpts{
+				StyleOrder: styleOrder,
+				AttrOrder:  attrOrder,
 				Meta: &history.EditMeta{
 					Tool:    "update_node",
 					Target:  targetName,
@@ -604,11 +622,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 			}
 			detail := n.Name
 			if st, ok := patch["styles"].(map[string]any); ok && len(st) > 0 {
-				var ks []string
-				for k := range st {
-					ks = append(ks, k)
-				}
-				slices.Sort(ks)
+				ks := types.OrderedAnyKeys(st, styleOrder)
 				if len(ks) > 2 {
 					ks = ks[:2]
 				}
@@ -675,8 +689,10 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 				AddClasses:    in.AddClasses,
 				RemoveClasses: in.RemoveClasses,
 				Styles:        in.Styles,
+				StyleOrder:    types.ExtractNestedObjectKeys(req.Params.Arguments, "styles"),
 				ReplaceStyles: in.ReplaceStyles,
 				Attrs:         in.Attrs,
+				AttrOrder:     types.ExtractNestedObjectKeys(req.Params.Arguments, "attrs"),
 			}, "mcp")
 			if err != nil {
 				return errResult(err)
@@ -1018,6 +1034,12 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 					if err := validatePatchClassBounds(obj); err != nil {
 						return errResult(err)
 					}
+					if styleOrder := types.ExtractNestedObjectKeys(raw, "styles"); len(styleOrder) > 0 {
+						obj["__styleOrder"] = styleOrder
+					}
+					if attrOrder := types.ExtractNestedObjectKeys(raw, "attrs"); len(attrOrder) > 0 {
+						obj["__attrOrder"] = attrOrder
+					}
 					overrides[slotKey] = obj
 				}
 			}
@@ -1135,7 +1157,12 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 					if err := validatePatchClassBounds(pm); err != nil {
 						return errResult(err)
 					}
-					patchesList[i] = components.UpdatePatchItem{Slot: it.Slot, Patch: pm}
+					patchesList[i] = components.UpdatePatchItem{
+						Slot:       it.Slot,
+						Patch:      pm,
+						StyleOrder: types.ExtractNestedObjectKeys(it.Patch, "styles"),
+						AttrOrder:  types.ExtractNestedObjectKeys(it.Patch, "attrs"),
+					}
 				}
 			}
 
@@ -1167,6 +1194,8 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 				HTML:       in.HTML,
 				Slot:       in.Slot,
 				Patch:      patchMap,
+				StyleOrder: types.ExtractNestedObjectKeys(in.Patch, "styles"),
+				AttrOrder:  types.ExtractNestedObjectKeys(in.Patch, "attrs"),
 				Patches:    patchesList,
 				AppendHtml: appendSpec,
 				RemoveSlot: in.RemoveSlot,

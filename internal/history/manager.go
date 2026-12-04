@@ -674,6 +674,7 @@ func (m *Manager) migrateLegacyCheckpoints(id string) error {
 		doc, err := model.NormalizeProject(snapMap, model.NormalizeOptions{
 			ID:       id,
 			Warnings: &warnings,
+			RawJSON:  item.Snapshot,
 		})
 		if err != nil {
 			continue

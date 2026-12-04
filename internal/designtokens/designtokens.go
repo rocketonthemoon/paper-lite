@@ -696,7 +696,7 @@ func AnalyzeDesignLint(nodeIDs []string, doc *types.Doc, opts LintOptions) []str
 	byCategory := map[Category][]string{}
 	varCat := map[string]Category{}
 
-	for _, k := range sortedKeys(vars) {
+	for _, k := range types.OrderedKeys(vars, doc.RootCss.VarOrder) {
 		rawV := vars[k]
 		lower := strings.ToLower(rawV)
 		byValue[lower] = append(byValue[lower], k)
@@ -767,7 +767,7 @@ func AnalyzeDesignLint(nodeIDs []string, doc *types.Doc, opts LintOptions) []str
 		}
 		onPage := isPageID(parentID)
 
-		for _, k := range sortedKeys(n.Styles) {
+		for _, k := range types.OrderedKeys(n.Styles, n.StyleOrder) {
 			if opts.Props != nil {
 				if _, ok := opts.Props[k]; !ok {
 					continue

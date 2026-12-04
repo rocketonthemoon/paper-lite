@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/rocketonthemoon/weft/internal/htmlimport"
@@ -22,10 +23,12 @@ func layerSpecToMap(sp types.LayerSpec) map[string]any {
 		children[i] = layerSpecToMap(c)
 	}
 	return map[string]any{
-		"tag":      sp.Tag,
-		"attrs":    sp.Attrs,
-		"styles":   sp.Styles,
-		"children": children,
+		"tag":          sp.Tag,
+		"attrs":        sp.Attrs,
+		"__attrOrder":  sp.AttrOrder,
+		"styles":       sp.Styles,
+		"__styleOrder": sp.StyleOrder,
+		"children":     children,
 	}
 }
 
@@ -61,13 +64,15 @@ func ParseSvgIcon(rawName, svgMarkup string) (types.Icon, error) {
 		attrs = types.StyleMap{}
 	}
 	icon := types.Icon{
-		Name:     name,
-		ViewBox:  attrs["viewBox"],
-		Attrs:    attrs,
-		Children: cleanRoot.Children,
+		Name:      name,
+		ViewBox:   attrs["viewBox"],
+		Attrs:     attrs,
+		AttrOrder: cleanRoot.AttrOrder,
+		Children:  cleanRoot.Children,
 	}
 	if len(cleanRoot.Styles) > 0 {
 		icon.Styles = cleanRoot.Styles
+		icon.StyleOrder = cleanRoot.StyleOrder
 	}
 	return icon, nil
 }
@@ -90,12 +95,14 @@ func iconNodeToLayerSpec(node types.IconNode, defaultName string) types.LayerSpe
 		children[i] = iconNodeToLayerSpec(c, def)
 	}
 	return types.LayerSpec{
-		Tag:      node.Tag,
-		Name:     model.CleanName(defaultName, node.Tag),
-		Text:     "",
-		Styles:   styles,
-		Attrs:    attrs,
-		Children: children,
+		Tag:        node.Tag,
+		Name:       model.CleanName(defaultName, node.Tag),
+		Text:       "",
+		Styles:     styles,
+		StyleOrder: slices.Clone(node.StyleOrder),
+		Attrs:      attrs,
+		AttrOrder:  slices.Clone(node.AttrOrder),
+		Children:   children,
 	}
 }
 
@@ -117,12 +124,14 @@ func iconToLayerSpec(asset types.Icon, defaultName string) types.LayerSpec {
 		children[i] = iconNodeToLayerSpec(c, def)
 	}
 	return types.LayerSpec{
-		Tag:      "svg",
-		Name:     model.CleanName(defaultName, "SVG"),
-		Text:     "",
-		Styles:   styles,
-		Attrs:    attrs,
-		Children: children,
+		Tag:        "svg",
+		Name:       model.CleanName(defaultName, "SVG"),
+		Text:       "",
+		Styles:     styles,
+		StyleOrder: slices.Clone(asset.StyleOrder),
+		Attrs:      attrs,
+		AttrOrder:  slices.Clone(asset.AttrOrder),
+		Children:   children,
 	}
 }
 
@@ -137,8 +146,16 @@ func ExpandIconAsset(asset types.Icon, instanceSpec *types.LayerSpec) types.Laye
 		return expanded
 	}
 	if len(instanceSpec.Styles) > 0 {
-		for k, v := range instanceSpec.Styles {
-			expanded.Styles[k] = v
+		seen := map[string]bool{}
+		for _, k := range expanded.StyleOrder {
+			seen[k] = true
+		}
+		for _, k := range types.OrderedAnyKeys(instanceSpec.Styles, instanceSpec.StyleOrder) {
+			if !seen[k] {
+				seen[k] = true
+				expanded.StyleOrder = append(expanded.StyleOrder, k)
+			}
+			expanded.Styles[k] = instanceSpec.Styles[k]
 		}
 	}
 	if len(instanceSpec.Classes) > 0 {
@@ -159,12 +176,19 @@ func ExpandIconAsset(asset types.Icon, instanceSpec *types.LayerSpec) types.Laye
 			for k, v := range expanded.Attrs {
 				base[k] = fmt.Sprint(v)
 			}
-			if merged, err := model.MergeAttrs(base, overrideAttrs, "svg"); err == nil {
+			var ovOrder []string
+			for _, k := range types.OrderedAnyKeys(instanceSpec.Attrs, instanceSpec.AttrOrder) {
+				if k != "name" {
+					ovOrder = append(ovOrder, k)
+				}
+			}
+			if merged, attrOrder, err := model.MergeAttrsOrdered(base, expanded.AttrOrder, overrideAttrs, ovOrder, "svg"); err == nil {
 				next := make(map[string]any, len(merged))
 				for k, v := range merged {
 					next[k] = v
 				}
 				expanded.Attrs = next
+				expanded.AttrOrder = attrOrder
 			}
 		}
 	}
@@ -197,11 +221,15 @@ func ExpandIconSpecs(specs []types.LayerSpec, iconsMap map[string]types.Icon, wa
 				}
 				spCopy := sp
 				spCopy.Styles = maps.Clone(sp.Styles)
+				spCopy.StyleOrder = slices.Clone(sp.StyleOrder)
 				spCopy.Attrs = maps.Clone(sp.Attrs)
+				spCopy.AttrOrder = slices.Clone(sp.AttrOrder)
 				out = append(out, ExpandIconAsset(asset, &spCopy))
 				continue
 			}
 			next := sp
+			next.StyleOrder = slices.Clone(sp.StyleOrder)
+			next.AttrOrder = slices.Clone(sp.AttrOrder)
 			next.Children = walkList(sp.Children)
 			out = append(out, next)
 		}

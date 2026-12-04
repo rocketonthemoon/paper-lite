@@ -78,6 +78,56 @@ jobs:
           SEEDS: "1,2,3,4,5"
           N: "300"
 
+  go-parity:
+    name: Go Server Black-Box Parity & Browser E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Ensure headless Chromium/Chrome is available
+        run: |
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends chromium
+          fi
+          which google-chrome chromium chromium-browser || true
+
+      - name: Build Go server & stdio binaries
+        run: |
+          go build -o /tmp/weft-bin ./cmd/weft
+          go build -o /tmp/weft-stdio-bin ./cmd/weft-stdio
+
+      - name: Run full E2E & browser tests against Go server
+        timeout-minutes: 10
+        run: npm test
+        env:
+          WEFT_SERVER_BIN: /tmp/weft-bin
+          WEFT_STDIO_BIN: /tmp/weft-stdio-bin
+
+      - name: Fuzz undo / session revert against Go server
+        timeout-minutes: 5
+        run: npm run fuzz:undo
+        env:
+          WEFT_SERVER_BIN: /tmp/weft-bin
+          SEEDS: "1,2,3,4,5"
+          N: "300"
+
   docker-and-trivy:
     name: Container Build, Runtime Smoke Test & Trivy Scan
     runs-on: ubuntu-latest

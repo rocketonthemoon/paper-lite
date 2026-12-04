@@ -931,7 +931,7 @@ func (s *Store) LoadWorkspace(ctx context.Context) error {
 			if jerr := json.Unmarshal(legRaw, &legMap); jerr == nil {
 				id := model.NewID()
 				warnings := []string{}
-				doc, nerr := model.NormalizeProject(legMap, model.NormalizeOptions{ID: id, Name: "My canvas", Warnings: &warnings})
+				doc, nerr := model.NormalizeProject(legMap, model.NormalizeOptions{ID: id, Name: "My canvas", Warnings: &warnings, RawJSON: legRaw})
 				if nerr == nil {
 					pfile, _ := s.ProjectFile(id)
 					data, _ := json.Marshal(doc)
@@ -978,7 +978,7 @@ func (s *Store) LoadWorkspace(ctx context.Context) error {
 				var rawMap map[string]any
 				if json.Unmarshal(rawP, &rawMap) == nil {
 					warnings := []string{}
-					if doc, nerr := model.NormalizeProject(rawMap, model.NormalizeOptions{ID: p.ID, Name: p.Name, Warnings: &warnings}); nerr == nil {
+					if doc, nerr := model.NormalizeProject(rawMap, model.NormalizeOptions{ID: p.ID, Name: p.Name, Warnings: &warnings, RawJSON: rawP}); nerr == nil {
 						applySummary(p, &doc)
 						backfilled = true
 					}
@@ -1084,7 +1084,7 @@ func (s *Store) ReadProject(id string) (*types.Doc, error) {
 		return nil, model.NewHttpError(422, fmt.Sprintf(`Project "%s" could not be read (file is corrupt)`, meta.Name))
 	}
 	warnings := []string{}
-	doc, err := model.NormalizeProject(rawMap, model.NormalizeOptions{ID: id, Name: meta.Name, Warnings: &warnings})
+	doc, err := model.NormalizeProject(rawMap, model.NormalizeOptions{ID: id, Name: meta.Name, Warnings: &warnings, RawJSON: raw})
 	if err != nil {
 		return nil, err
 	}

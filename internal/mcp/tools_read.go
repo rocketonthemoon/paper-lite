@@ -199,7 +199,12 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 			if want("rootCss") {
 				rcRes, _ := a.DesignSystem.GetRootCss(designsystem.GetRootCssOptions{}, s)
 				varNames := []string{}
-				if vars, ok := rcRes["vars"].(map[string]string); ok {
+				switch vars := rcRes["vars"].(type) {
+				case types.OrderedStringMap:
+					if keys := types.OrderedKeys(vars.Values, vars.Order); len(keys) > 0 {
+						varNames = keys
+					}
+				case map[string]string:
 					for k := range vars {
 						varNames = append(varNames, k)
 					}
@@ -314,13 +319,7 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 				}
 				depth = *in.Depth
 			}
-			id := in.NodeID
-			if id == "" {
-				if doc := a.PublishedState(); doc != nil {
-					id = doc.RootID
-				}
-			}
-			out, err := a.Outline(id, depth, 0, 0)
+			out, err := a.Outline(in.NodeID, depth, 0, 0)
 			if err != nil {
 				return errResult(err)
 			}

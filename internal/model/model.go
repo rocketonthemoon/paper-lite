@@ -217,11 +217,18 @@ func sortedMapKeys[V any](m map[string]V) []string {
 
 // MergeStyles applies a style patch on top of base: nil/"" removes a key, other values are validated.
 func MergeStyles(base types.StyleMap, patch map[string]any) (types.StyleMap, error) {
+	out, _, err := MergeStylesOrdered(base, nil, patch, nil)
+	return out, err
+}
+
+// MergeStylesOrdered applies a style patch onto base while maintaining key insertion order.
+func MergeStylesOrdered(base types.StyleMap, baseOrder []string, patch map[string]any, patchOrder []string) (types.StyleMap, []string, error) {
 	out := copyStyleMap(base)
-	for _, key := range sortedMapKeys(patch) {
+	orderedPatchKeys := types.OrderedAnyKeys(patch, patchOrder)
+	for _, key := range orderedPatchKeys {
 		value := patch[key]
 		if !reCamelKey.MatchString(key) {
-			return nil, NewHttpError(400, fmt.Sprintf(`Style keys must be camelCase: "%s"`, key))
+			return nil, nil, NewHttpError(400, fmt.Sprintf(`Style keys must be camelCase: "%s"`, key))
 		}
 		if value == nil || value == "" {
 			delete(out, key)
@@ -229,18 +236,27 @@ func MergeStyles(base types.StyleMap, patch map[string]any) (types.StyleMap, err
 		}
 		cleaned, err := cleanStyleValue(key, value)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out[key] = cleaned
 	}
-	return out, nil
+	finalOrder := types.MergeKeyOrder(types.OrderedKeys(base, baseOrder), orderedPatchKeys, out)
+	return out, finalOrder, nil
 }
 
 // MergeAttrs validates and applies an attribute patch onto base for a given tag.
 func MergeAttrs(base types.StyleMap, patch map[string]any, tag string) (types.StyleMap, error) {
+	out, _, err := MergeAttrsOrdered(base, nil, patch, nil, tag)
+	return out, err
+}
+
+// MergeAttrsOrdered validates and applies an attribute patch onto base while preserving
+// existing and patched key insertion order.
+func MergeAttrsOrdered(base types.StyleMap, baseOrder []string, patch map[string]any, patchOrder []string, tag string) (types.StyleMap, []string, error) {
 	out := copyStyleMap(base)
 	_, isSVG := SVGTags[tag]
-	for _, key := range sortedMapKeys(patch) {
+	orderedPatchKeys := types.OrderedAnyKeys(patch, patchOrder)
+	for _, key := range orderedPatchKeys {
 		value := patch[key]
 		if value == nil || value == "" {
 			delete(out, key)
@@ -249,10 +265,10 @@ func MergeAttrs(base types.StyleMap, patch map[string]any, tag string) (types.St
 		v := fmt.Sprint(value)
 		if isSVG {
 			if _, ok := SVGAttrs[key]; !ok {
-				return nil, NewHttpError(400, fmt.Sprintf(`SVG attribute "%s" is not supported`, key))
+				return nil, nil, NewHttpError(400, fmt.Sprintf(`SVG attribute "%s" is not supported`, key))
 			}
 			if !reSafeSVGValue.MatchString(v) || reUnsafeSVG.MatchString(v) {
-				return nil, NewHttpError(400, fmt.Sprintf("Unsafe value for %s", key))
+				return nil, nil, NewHttpError(400, fmt.Sprintf("Unsafe value for %s", key))
 			}
 			out[key] = v
 			continue
@@ -265,26 +281,26 @@ func MergeAttrs(base types.StyleMap, patch map[string]any, tag string) (types.St
 			rule, ok = htmlAttrs[key]
 		}
 		if !ok {
-			return nil, NewHttpError(400, fmt.Sprintf(`Attribute "%s" is not supported`, key))
+			return nil, nil, NewHttpError(400, fmt.Sprintf(`Attribute "%s" is not supported`, key))
 		}
 		if len(rule.tags) > 0 && tag != "" && !slices.Contains(rule.tags, tag) {
-			return nil, NewHttpError(400, fmt.Sprintf(`Attribute "%s" is only supported on <%s>`, key, strings.Join(rule.tags, ">, <")))
+			return nil, nil, NewHttpError(400, fmt.Sprintf(`Attribute "%s" is only supported on <%s>`, key, strings.Join(rule.tags, ">, <")))
 		}
 		if rule.url && !reSafeURL.MatchString(v) {
 			_ = reUnsafeURLPrefix.MatchString(v)
-			return nil, NewHttpError(400, fmt.Sprintf("Unsafe URL for %s", key))
+			return nil, nil, NewHttpError(400, fmt.Sprintf("Unsafe URL for %s", key))
 		}
 		if len(rule.values) > 0 && !slices.Contains(rule.values, v) {
-			return nil, NewHttpError(400, fmt.Sprintf("Unsupported value for %s (use %s)", key, strings.Join(rule.values, ", ")))
+			return nil, nil, NewHttpError(400, fmt.Sprintf("Unsupported value for %s (use %s)", key, strings.Join(rule.values, ", ")))
 		}
 		if rule.re != nil && !rule.re.MatchString(v) {
-			return nil, NewHttpError(400, fmt.Sprintf("Unsafe value for %s", key))
+			return nil, nil, NewHttpError(400, fmt.Sprintf("Unsafe value for %s", key))
 		}
 		if rule.text && reUnsafeText.MatchString(v) {
-			return nil, NewHttpError(400, fmt.Sprintf("Unsafe value for %s (plain text only, no < > or control characters)", key))
+			return nil, nil, NewHttpError(400, fmt.Sprintf("Unsafe value for %s (plain text only, no < > or control characters)", key))
 		}
 		if rule.text && len(v) > MaxTextAttr {
-			return nil, NewHttpError(400, fmt.Sprintf("%s is too long (max %d characters)", key, MaxTextAttr))
+			return nil, nil, NewHttpError(400, fmt.Sprintf("%s is too long (max %d characters)", key, MaxTextAttr))
 		}
 		out[key] = v
 	}
@@ -295,7 +311,8 @@ func MergeAttrs(base types.StyleMap, patch map[string]any, tag string) (types.St
 			out["rel"] = "noopener noreferrer"
 		}
 	}
-	return out, nil
+	finalOrder := types.MergeKeyOrder(types.OrderedKeys(base, baseOrder), orderedPatchKeys, out)
+	return out, finalOrder, nil
 }
 
 // EmptyRootCss returns an initialized empty RootCss value.
@@ -308,8 +325,9 @@ func cloneRootCss(r *types.RootCss) types.RootCss {
 		return EmptyRootCss()
 	}
 	out := types.RootCss{
-		Vars:  make(map[string]string, len(r.Vars)),
-		Rules: make([]types.RootCssRule, len(r.Rules)),
+		Vars:     make(map[string]string, len(r.Vars)),
+		VarOrder: slices.Clone(r.VarOrder),
+		Rules:    make([]types.RootCssRule, len(r.Rules)),
 	}
 	for k, v := range r.Vars {
 		out.Vars[k] = v
@@ -320,9 +338,10 @@ func cloneRootCss(r *types.RootCss) types.RootCss {
 			styles[k] = v
 		}
 		out.Rules[i] = types.RootCssRule{
-			Selector: rule.Selector,
-			Media:    rule.Media,
-			Styles:   styles,
+			Selector:   rule.Selector,
+			Media:      rule.Media,
+			Styles:     styles,
+			StyleOrder: slices.Clone(rule.StyleOrder),
 		}
 	}
 	return out
@@ -346,12 +365,13 @@ func cleanVarValue(name string, value any) (string, error) {
 	return cleanStyleValue(name, value)
 }
 
-func mergeRuleStyles(base map[string]string, patch map[string]any, where string) (map[string]string, error) {
+func mergeRuleStylesOrdered(base map[string]string, baseOrder []string, patch map[string]any, patchOrder []string, where string) (map[string]string, []string, error) {
 	out := make(map[string]string, len(base))
 	for k, v := range base {
 		out[k] = v
 	}
-	for _, key := range sortedMapKeys(patch) {
+	orderedPatchKeys := types.OrderedAnyKeys(patch, patchOrder)
+	for _, key := range orderedPatchKeys {
 		value := patch[key]
 		if value == nil || value == "" {
 			delete(out, key)
@@ -360,23 +380,24 @@ func mergeRuleStyles(base map[string]string, patch map[string]any, where string)
 		if strings.HasPrefix(key, "--") {
 			cv, err := cleanVarValue(key, value)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			out[key] = cv
 		} else if !reCamelKey.MatchString(key) {
-			return nil, NewHttpError(400, fmt.Sprintf(`%s: style keys must be camelCase: "%s"`, where, key))
+			return nil, nil, NewHttpError(400, fmt.Sprintf(`%s: style keys must be camelCase: "%s"`, where, key))
 		} else {
 			cv, err := cleanStyleValue(key, value)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			out[key] = cv
 		}
 	}
-	return out, nil
+	order := types.MergeKeyOrder(types.OrderedKeys(base, baseOrder), orderedPatchKeys, out)
+	return out, order, nil
 }
 
-func cleanRule(selector, media string, styles map[string]any) (types.RootCssRule, error) {
+func cleanRuleOrdered(selector, media string, styles map[string]any, styleOrder []string) (types.RootCssRule, error) {
 	var cleanMedia string
 	if media != "" {
 		cm, err := rootcss.CheckMedia(media)
@@ -396,7 +417,7 @@ func cleanRule(selector, media string, styles map[string]any) (types.RootCssRule
 	if cleanSel == ":root" && cleanMedia == "" {
 		return types.RootCssRule{}, NewHttpError(400, "Top-level :root variables go in vars")
 	}
-	mergedStyles, err := mergeRuleStyles(nil, styles, cleanSel)
+	mergedStyles, mergedOrder, err := mergeRuleStylesOrdered(nil, nil, styles, styleOrder, cleanSel)
 	if err != nil {
 		return types.RootCssRule{}, err
 	}
@@ -407,7 +428,7 @@ func cleanRule(selector, media string, styles map[string]any) (types.RootCssRule
 			}
 		}
 	}
-	return types.RootCssRule{Selector: cleanSel, Media: cleanMedia, Styles: mergedStyles}, nil
+	return types.RootCssRule{Selector: cleanSel, Media: cleanMedia, Styles: mergedStyles, StyleOrder: mergedOrder}, nil
 }
 
 func sameRule(a, b types.RootCssRule) bool {
@@ -431,22 +452,24 @@ func coalesceMatchingRule(rules []types.RootCssRule, rule types.RootCssRule) ([]
 				firstIdx = len(kept)
 				kept = append(kept, r)
 			} else {
-				merged, err := mergeRuleStyles(kept[firstIdx].Styles, toAnyMap(r.Styles), r.Selector)
+				merged, order, err := mergeRuleStylesOrdered(kept[firstIdx].Styles, kept[firstIdx].StyleOrder, toAnyMap(r.Styles), r.StyleOrder, r.Selector)
 				if err != nil {
 					return nil, err
 				}
 				kept[firstIdx].Styles = merged
+				kept[firstIdx].StyleOrder = order
 			}
 		} else {
 			kept = append(kept, r)
 		}
 	}
 	if firstIdx != -1 {
-		merged, err := mergeRuleStyles(kept[firstIdx].Styles, toAnyMap(rule.Styles), rule.Selector)
+		merged, order, err := mergeRuleStylesOrdered(kept[firstIdx].Styles, kept[firstIdx].StyleOrder, toAnyMap(rule.Styles), rule.StyleOrder, rule.Selector)
 		if err != nil {
 			return nil, err
 		}
 		kept[firstIdx].Styles = merged
+		kept[firstIdx].StyleOrder = order
 		return kept, nil
 	}
 	kept = append(kept, rule)
@@ -455,17 +478,20 @@ func coalesceMatchingRule(rules []types.RootCssRule, rule types.RootCssRule) ([]
 
 // RootCssPatch describes an incremental or replacement update to RootCss.
 type RootCssPatch struct {
-	CSS     *string
-	Vars    map[string]any
-	Classes map[string]any
-	Rules   []RawRuleInput
+	CSS         *string
+	Vars        map[string]any
+	VarOrder    []string
+	Classes     map[string]any
+	ClassOrders map[string][]string
+	Rules       []RawRuleInput
 }
 
 // RawRuleInput represents an incoming structured rule in MergeRootCss.
 type RawRuleInput struct {
-	Selector string
-	Media    string
-	Styles   map[string]any
+	Selector   string
+	Media      string
+	Styles     map[string]any
+	StyleOrder []string
 }
 
 // MergeRootCss applies a root-CSS patch on top of base (or replaces it when replace is true).
@@ -488,16 +514,20 @@ func MergeRootCss(base *types.RootCss, patch RootCssPatch, replace bool) (types.
 		if err != nil {
 			return types.RootCss{}, AsHttpError(err)
 		}
-		for _, rawK := range sortedMapKeys(parsed.Vars) {
+		prevVarsOrder := types.OrderedKeys(out.Vars, out.VarOrder)
+		var cssVarOrder []string
+		for _, rawK := range types.OrderedKeys(parsed.Vars, parsed.VarOrder) {
 			k := cleanCssMapKey(rawK)
 			v, err := cleanVarValue(k, parsed.Vars[rawK])
 			if err != nil {
 				return types.RootCss{}, err
 			}
 			out.Vars[k] = v
+			cssVarOrder = append(cssVarOrder, k)
 		}
+		out.VarOrder = types.MergeKeyOrder(prevVarsOrder, cssVarOrder, out.Vars)
 		for _, raw := range parsed.Rules {
-			rule, err := cleanRule(raw.Selector, raw.Media, toAnyMap(raw.Styles))
+			rule, err := cleanRuleOrdered(raw.Selector, raw.Media, toAnyMap(raw.Styles), raw.StyleOrder)
 			if err != nil {
 				return types.RootCss{}, err
 			}
@@ -513,7 +543,7 @@ func MergeRootCss(base *types.RootCss, patch RootCssPatch, replace bool) (types.
 	}
 
 	for _, raw := range patch.Rules {
-		rule, err := cleanRule(raw.Selector, raw.Media, raw.Styles)
+		rule, err := cleanRuleOrdered(raw.Selector, raw.Media, raw.Styles, raw.StyleOrder)
 		if err != nil {
 			return types.RootCss{}, err
 		}
@@ -527,21 +557,27 @@ func MergeRootCss(base *types.RootCss, patch RootCssPatch, replace bool) (types.
 		}
 	}
 
-	for _, rawName := range sortedMapKeys(patch.Vars) {
-		value := patch.Vars[rawName]
-		name := cleanCssMapKey(rawName)
-		if !rootcss.VarNameRe.MatchString(name) {
-			return types.RootCss{}, NewHttpError(400, fmt.Sprintf(`CSS variable names look like --color-primary: "%s"`, name))
-		}
-		if value == nil || value == "" {
-			delete(out.Vars, name)
-		} else {
-			cv, err := cleanVarValue(name, value)
-			if err != nil {
-				return types.RootCss{}, err
+	if len(patch.Vars) > 0 {
+		prevVarsOrder := types.OrderedKeys(out.Vars, out.VarOrder)
+		var patchVarNames []string
+		for _, rawName := range types.OrderedAnyKeys(patch.Vars, patch.VarOrder) {
+			value := patch.Vars[rawName]
+			name := cleanCssMapKey(rawName)
+			if !rootcss.VarNameRe.MatchString(name) {
+				return types.RootCss{}, NewHttpError(400, fmt.Sprintf(`CSS variable names look like --color-primary: "%s"`, name))
 			}
-			out.Vars[name] = cv
+			if value == nil || value == "" {
+				delete(out.Vars, name)
+			} else {
+				cv, err := cleanVarValue(name, value)
+				if err != nil {
+					return types.RootCss{}, err
+				}
+				out.Vars[name] = cv
+				patchVarNames = append(patchVarNames, name)
+			}
 		}
+		out.VarOrder = types.MergeKeyOrder(prevVarsOrder, patchVarNames, out.Vars)
 	}
 
 	for _, rawName := range sortedMapKeys(patch.Classes) {
@@ -565,6 +601,14 @@ func MergeRootCss(base *types.RootCss, patch RootCssPatch, replace bool) (types.
 		if !ok {
 			return types.RootCss{}, NewHttpError(400, fmt.Sprintf(`Class "%s" must be an object of camelCase styles`, name))
 		}
+		var classOrder []string
+		if patch.ClassOrders != nil {
+			if o, ok := patch.ClassOrders[rawName]; ok {
+				classOrder = o
+			} else if o, ok := patch.ClassOrders[name]; ok {
+				classOrder = o
+			}
+		}
 		hitIdx := -1
 		for idx, r := range out.Rules {
 			if r.Selector == selector && r.Media == "" {
@@ -573,17 +617,18 @@ func MergeRootCss(base *types.RootCss, patch RootCssPatch, replace bool) (types.
 			}
 		}
 		if hitIdx >= 0 {
-			merged, err := mergeRuleStyles(out.Rules[hitIdx].Styles, stylesMap, selector)
+			merged, order, err := mergeRuleStylesOrdered(out.Rules[hitIdx].Styles, out.Rules[hitIdx].StyleOrder, stylesMap, classOrder, selector)
 			if err != nil {
 				return types.RootCss{}, err
 			}
 			out.Rules[hitIdx].Styles = merged
+			out.Rules[hitIdx].StyleOrder = order
 		} else {
-			merged, err := mergeRuleStyles(nil, stylesMap, selector)
+			merged, order, err := mergeRuleStylesOrdered(nil, nil, stylesMap, classOrder, selector)
 			if err != nil {
 				return types.RootCss{}, err
 			}
-			out.Rules = append(out.Rules, types.RootCssRule{Selector: selector, Styles: merged})
+			out.Rules = append(out.Rules, types.RootCssRule{Selector: selector, Styles: merged, StyleOrder: order})
 		}
 	}
 
@@ -797,6 +842,7 @@ func PruneUnusedRootCss(root *types.RootCss, nodes map[string]*types.Layer) type
 			delete(base.Vars, k)
 		}
 	}
+	base.VarOrder = types.MergeKeyOrder(base.VarOrder, nil, base.Vars)
 	finalRules := make([]types.RootCssRule, 0, len(base.Rules))
 	for _, rule := range base.Rules {
 		if rule.Selector != ":root" {
@@ -808,6 +854,7 @@ func PruneUnusedRootCss(root *types.RootCss, nodes map[string]*types.Layer) type
 				delete(rule.Styles, k)
 			}
 		}
+		rule.StyleOrder = types.MergeKeyOrder(rule.StyleOrder, nil, rule.Styles)
 		if len(rule.Styles) > 0 {
 			finalRules = append(finalRules, rule)
 		}
@@ -818,20 +865,37 @@ func PruneUnusedRootCss(root *types.RootCss, nodes map[string]*types.Layer) type
 
 // LenientMerge validates one property at a time, dropping invalid properties and recording up to 50 warnings.
 func LenientMerge(merge func(types.StyleMap, map[string]any) (types.StyleMap, error), obj map[string]any, warnings *[]string, where string) types.StyleMap {
+	out, _ := LenientMergeOrdered(merge, obj, nil, warnings, where)
+	return out
+}
+
+// LenientMergeOrdered validates one property at a time while preserving key order.
+func LenientMergeOrdered(merge func(types.StyleMap, map[string]any) (types.StyleMap, error), obj map[string]any, order []string, warnings *[]string, where string) (types.StyleMap, []string) {
 	out := types.StyleMap{}
-	for _, k := range sortedMapKeys(obj) {
-		res, err := merge(types.StyleMap{}, map[string]any{k: obj[k]})
+	var outOrder []string
+	seen := map[string]bool{}
+	for _, k := range types.OrderedAnyKeys(obj, order) {
+		res, err := merge(out, map[string]any{k: obj[k]})
 		if err != nil {
 			if warnings != nil && len(*warnings) < 50 {
 				*warnings = append(*warnings, fmt.Sprintf("%s: %s", where, err.Error()))
 			}
 			continue
 		}
-		for rk, rv := range res {
-			out[rk] = rv
+		out = res
+		if _, ok := out[k]; ok && !seen[k] {
+			seen[k] = true
+			outOrder = append(outOrder, k)
+		}
+		for _, rk := range sortedMapKeys(out) {
+			if !seen[rk] {
+				seen[rk] = true
+				outOrder = append(outOrder, rk)
+			}
 		}
 	}
-	return out
+	outOrder = types.MergeKeyOrder(outOrder, nil, out)
+	return out, outOrder
 }
 
 // NamedItem is an item with ID and optional Name used by DidYouMean.
@@ -1083,6 +1147,7 @@ type NormalizeOptions struct {
 	ID       string
 	Name     string
 	Warnings *[]string
+	RawJSON  []byte
 }
 
 // NormalizeProject normalizes a raw JSON project document (from disk or import) into a consistent Doc.
@@ -1146,11 +1211,13 @@ func NormalizeProject(raw map[string]any, opts NormalizeOptions) (types.Doc, err
 		}
 
 		rawStyles := asMap(n["styles"])
+		inStyleOrder, _ := n["__styleOrder"].([]string)
 		var styles types.StyleMap
+		var styleOrder []string
 		if warnings != nil {
-			styles = LenientMerge(MergeStyles, rawStyles, warnings, label)
+			styles, styleOrder = LenientMergeOrdered(MergeStyles, rawStyles, inStyleOrder, warnings, label)
 		} else {
-			styles, err = MergeStyles(nil, rawStyles)
+			styles, styleOrder, err = MergeStylesOrdered(nil, nil, rawStyles, inStyleOrder)
 			if err != nil {
 				walkErr = err
 				return nil
@@ -1158,13 +1225,15 @@ func NormalizeProject(raw map[string]any, opts NormalizeOptions) (types.Doc, err
 		}
 
 		rawAttrs := asMap(n["attrs"])
+		inAttrOrder, _ := n["__attrOrder"].([]string)
 		var attrs types.StyleMap
+		var attrOrder []string
 		if warnings != nil {
-			attrs = LenientMerge(func(b types.StyleMap, p map[string]any) (types.StyleMap, error) {
+			attrs, attrOrder = LenientMergeOrdered(func(b types.StyleMap, p map[string]any) (types.StyleMap, error) {
 				return MergeAttrs(b, p, tag)
-			}, rawAttrs, warnings, label)
+			}, rawAttrs, inAttrOrder, warnings, label)
 		} else {
-			attrs, err = MergeAttrs(nil, rawAttrs, tag)
+			attrs, attrOrder, err = MergeAttrsOrdered(nil, nil, rawAttrs, inAttrOrder, tag)
 			if err != nil {
 				walkErr = err
 				return nil
@@ -1177,14 +1246,16 @@ func NormalizeProject(raw map[string]any, opts NormalizeOptions) (types.Doc, err
 		}
 
 		layer := &types.Layer{
-			ID:       nid,
-			Name:     label,
-			Tag:      tag,
-			ParentID: parentID,
-			Children: []string{},
-			Text:     textStr,
-			Styles:   styles,
-			Attrs:    attrs,
+			ID:         nid,
+			Name:       label,
+			Tag:        tag,
+			ParentID:   parentID,
+			Children:   []string{},
+			Text:       textStr,
+			Styles:     styles,
+			StyleOrder: styleOrder,
+			Attrs:      attrs,
+			AttrOrder:  attrOrder,
 		}
 		nodes[nid] = layer
 
@@ -1311,7 +1382,7 @@ func NormalizeProject(raw map[string]any, opts NormalizeOptions) (types.Doc, err
 		return types.Doc{}, err
 	}
 
-	return types.Doc{
+	doc := types.Doc{
 		Version:    version,
 		ID:         docID,
 		Name:       CleanName(docName, "Untitled"),
@@ -1322,7 +1393,81 @@ func NormalizeProject(raw map[string]any, opts NormalizeOptions) (types.Doc, err
 		Icons:      icons,
 		Components: comps,
 		Comments:   normalizeComments(raw["comments"]),
-	}, nil
+	}
+	if len(opts.RawJSON) > 0 {
+		applyRawJSONOrder(&doc, opts.RawJSON)
+	}
+	return doc, nil
+}
+
+func applyRawIconNodeOrder(n *types.IconNode, raw types.IconNode) {
+	if n == nil {
+		return
+	}
+	n.StyleOrder = types.MergeKeyOrder(raw.StyleOrder, nil, n.Styles)
+	n.AttrOrder = types.MergeKeyOrder(raw.AttrOrder, nil, n.Attrs)
+	for i := range n.Children {
+		if i < len(raw.Children) && n.Children[i].Tag == raw.Children[i].Tag {
+			applyRawIconNodeOrder(&n.Children[i], raw.Children[i])
+		}
+	}
+}
+
+func applyRawComponentTreeOrder(t *types.ComponentTree, raw types.ComponentTree) {
+	if t == nil {
+		return
+	}
+	t.StyleOrder = types.MergeKeyOrder(raw.StyleOrder, nil, t.Styles)
+	t.AttrOrder = types.MergeKeyOrder(raw.AttrOrder, nil, t.Attrs)
+	for i := range t.Children {
+		for j := range raw.Children {
+			if t.Children[i].Key == raw.Children[j].Key || (i == j && t.Children[i].Tag == raw.Children[j].Tag) {
+				applyRawComponentTreeOrder(&t.Children[i], raw.Children[j])
+				break
+			}
+		}
+	}
+}
+
+func applyRawJSONOrder(doc *types.Doc, rawJSON []byte) {
+	var rawDoc types.Doc
+	if err := json.Unmarshal(rawJSON, &rawDoc); err != nil {
+		return
+	}
+	for id, layer := range doc.Nodes {
+		if rawLayer, ok := rawDoc.Nodes[id]; ok && rawLayer != nil {
+			layer.StyleOrder = types.MergeKeyOrder(rawLayer.StyleOrder, nil, layer.Styles)
+			layer.AttrOrder = types.MergeKeyOrder(rawLayer.AttrOrder, nil, layer.Attrs)
+		}
+	}
+	doc.RootCss.VarOrder = types.MergeKeyOrder(rawDoc.RootCss.VarOrder, nil, doc.RootCss.Vars)
+	for i := range doc.RootCss.Rules {
+		r := &doc.RootCss.Rules[i]
+		for _, rr := range rawDoc.RootCss.Rules {
+			if rr.Selector == r.Selector && rr.Media == r.Media {
+				r.StyleOrder = types.MergeKeyOrder(rr.StyleOrder, nil, r.Styles)
+				break
+			}
+		}
+	}
+	for k, ic := range doc.Icons {
+		if rawIc, ok := rawDoc.Icons[k]; ok {
+			ic.StyleOrder = types.MergeKeyOrder(rawIc.StyleOrder, nil, ic.Styles)
+			ic.AttrOrder = types.MergeKeyOrder(rawIc.AttrOrder, nil, ic.Attrs)
+			for i := range ic.Children {
+				if i < len(rawIc.Children) {
+					applyRawIconNodeOrder(&ic.Children[i], rawIc.Children[i])
+				}
+			}
+			doc.Icons[k] = ic
+		}
+	}
+	for k, comp := range doc.Components {
+		if rawComp, ok := rawDoc.Components[k]; ok {
+			applyRawComponentTreeOrder(&comp.Tree, rawComp.Tree)
+			doc.Components[k] = comp
+		}
+	}
 }
 
 // SanitizeSvgSpecNode validates and recursively sanitizes an SVG element tree for an icon.
@@ -1335,11 +1480,13 @@ func SanitizeSvgSpecNode(spec map[string]any, label string) (types.IconNode, err
 	if _, ok := SVGTags[tag]; !ok {
 		return types.IconNode{}, NewHttpError(400, fmt.Sprintf("%s: icon markup can only contain SVG elements (got <%s>)", label, tag))
 	}
-	attrs, err := MergeAttrs(nil, asMap(spec["attrs"]), tag)
+	inAttrOrder, _ := spec["__attrOrder"].([]string)
+	attrs, attrOrder, err := MergeAttrsOrdered(nil, nil, asMap(spec["attrs"]), inAttrOrder, tag)
 	if err != nil {
 		return types.IconNode{}, err
 	}
-	styles, err := MergeStyles(nil, asMap(spec["styles"]))
+	inOrder, _ := spec["__styleOrder"].([]string)
+	styles, styleOrder, err := MergeStylesOrdered(nil, nil, asMap(spec["styles"]), inOrder)
 	if err != nil {
 		return types.IconNode{}, err
 	}
@@ -1358,9 +1505,11 @@ func SanitizeSvgSpecNode(spec map[string]any, label string) (types.IconNode, err
 	}
 	if len(attrs) > 0 {
 		node.Attrs = attrs
+		node.AttrOrder = attrOrder
 	}
 	if len(styles) > 0 {
 		node.Styles = styles
+		node.StyleOrder = styleOrder
 	}
 	return node, nil
 }
@@ -1409,13 +1558,15 @@ func NormalizeIcons(rawIcons any, warnings *[]string) (map[string]types.Icon, er
 			attrs = types.StyleMap{}
 		}
 		icon := types.Icon{
-			Name:     name,
-			ViewBox:  attrs["viewBox"],
-			Attrs:    attrs,
-			Children: cleanRoot.Children,
+			Name:      name,
+			ViewBox:   attrs["viewBox"],
+			Attrs:     attrs,
+			AttrOrder: cleanRoot.AttrOrder,
+			Children:  cleanRoot.Children,
 		}
 		if len(cleanRoot.Styles) > 0 {
 			icon.Styles = cleanRoot.Styles
+			icon.StyleOrder = cleanRoot.StyleOrder
 		}
 		out[name] = icon
 	}
@@ -1469,7 +1620,7 @@ func normalizeRootCss(raw any, warnings *[]string) (types.RootCss, error) {
 		}
 	}
 	for _, r := range rules {
-		rule, err := cleanRule(r.selector, r.media, r.styles)
+		rule, err := cleanRuleOrdered(r.selector, r.media, r.styles, nil)
 		if err != nil {
 			where := r.selector
 			if where == "" {
@@ -1604,23 +1755,27 @@ func NormalizeComponentTree(raw map[string]any, opts *ComponentTreeOpts) (types.
 	}
 	noText := HoldsNoText(tag)
 	rawStyles := asMap(raw["styles"])
+	inOrder, _ := raw["__styleOrder"].([]string)
 	var styles types.StyleMap
+	var styleOrder []string
 	if opts.Warnings != nil {
-		styles = LenientMerge(MergeStyles, rawStyles, opts.Warnings, label)
+		styles, styleOrder = LenientMergeOrdered(MergeStyles, rawStyles, inOrder, opts.Warnings, label)
 	} else {
-		styles, err = MergeStyles(nil, rawStyles)
+		styles, styleOrder, err = MergeStylesOrdered(nil, nil, rawStyles, inOrder)
 		if err != nil {
 			return types.ComponentTree{}, err
 		}
 	}
 	rawAttrs := asMap(raw["attrs"])
+	inAttrOrder, _ := raw["__attrOrder"].([]string)
 	var attrs types.StyleMap
+	var attrOrder []string
 	if opts.Warnings != nil {
-		attrs = LenientMerge(func(b types.StyleMap, p map[string]any) (types.StyleMap, error) {
+		attrs, attrOrder = LenientMergeOrdered(func(b types.StyleMap, p map[string]any) (types.StyleMap, error) {
 			return MergeAttrs(b, p, tag)
-		}, rawAttrs, opts.Warnings, label)
+		}, rawAttrs, inAttrOrder, opts.Warnings, label)
 	} else {
-		attrs, err = MergeAttrs(nil, rawAttrs, tag)
+		attrs, attrOrder, err = MergeAttrsOrdered(nil, nil, rawAttrs, inAttrOrder, tag)
 		if err != nil {
 			return types.ComponentTree{}, err
 		}
@@ -1680,15 +1835,17 @@ func NormalizeComponentTree(raw map[string]any, opts *ComponentTreeOpts) (types.
 		text = fmt.Sprint(raw["text"])
 	}
 	return types.ComponentTree{
-		Key:      key,
-		Slot:     slot,
-		Tag:      tag,
-		Name:     label,
-		Text:     text,
-		Styles:   styles,
-		Attrs:    attrs,
-		Classes:  classes,
-		Children: children,
+		Key:        key,
+		Slot:       slot,
+		Tag:        tag,
+		Name:       label,
+		Text:       text,
+		Styles:     styles,
+		StyleOrder: styleOrder,
+		Attrs:      attrs,
+		AttrOrder:  attrOrder,
+		Classes:    classes,
+		Children:   children,
 	}, nil
 }
 

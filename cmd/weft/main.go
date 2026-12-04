@@ -1,0 +1,182 @@
+// Command weft runs the standalone HTTP, SSE, and Streamable HTTP MCP server.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/rocketonthemoon/weft/internal/app"
+	"github.com/rocketonthemoon/weft/internal/httpapi"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatalf("[weft] %v", err)
+	}
+}
+
+func run() error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = "."
+	}
+
+	dataDir := strings.TrimSpace(os.Getenv("DATA_DIR"))
+	if dataDir == "" {
+		dataDir = filepath.Join(cwd, "data")
+	}
+
+	host := strings.TrimSpace(os.Getenv("HOST"))
+	if host == "" {
+		host = "127.0.0.1"
+	}
+
+	port := 3000
+	if rawPort := strings.TrimSpace(os.Getenv("PORT")); rawPort != "" {
+		if p, err := strconv.Atoi(rawPort); err == nil && p >= 0 {
+			port = p
+		}
+	}
+
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", net.JoinHostPort(host, strconv.Itoa(port)), err)
+	}
+	actualPort := port
+	if addr, ok := ln.Addr().(*net.TCPAddr); ok {
+		actualPort = addr.Port
+	}
+
+	publicURL := strings.TrimSpace(os.Getenv("PUBLIC_URL"))
+	if publicURL == "" {
+		publicURL = fmt.Sprintf("http://localhost:%d", actualPort)
+	}
+	publicURL = strings.TrimRight(publicURL, "/")
+
+	var allowedHosts []string
+	if rawAllowed := os.Getenv("ALLOWED_HOSTS"); rawAllowed != "" {
+		for _, part := range strings.Split(rawAllowed, ",") {
+			if clean := strings.TrimSpace(part); clean != "" {
+				allowedHosts = append(allowedHosts, clean)
+			}
+		}
+	}
+
+	persistMs := 0 // 0 -> App default (300ms); <0 -> immediate disk writes
+	if rawPersist, ok := os.LookupEnv("PERSIST_THROTTLE_MS"); ok {
+		if v, err := strconv.Atoi(strings.TrimSpace(rawPersist)); err == nil {
+			if v <= 0 {
+				persistMs = -1
+			} else {
+				persistMs = v
+			}
+		}
+	}
+
+	tabMeasureMs := 0 // 0 -> App default (500ms); <0 -> disabled
+	if rawTab, ok := os.LookupEnv("TAB_MEASURE_MS"); ok {
+		if v, err := strconv.Atoi(strings.TrimSpace(rawTab)); err == nil {
+			if v <= 0 {
+				tabMeasureMs = -1
+			} else {
+				tabMeasureMs = v
+			}
+		}
+	}
+
+	var renderIdle time.Duration
+	if rawIdle := strings.TrimSpace(os.Getenv("RENDER_IDLE_MS")); rawIdle != "" {
+		if ms, err := strconv.Atoi(rawIdle); err == nil && ms > 0 {
+			renderIdle = time.Duration(ms) * time.Millisecond
+		}
+	}
+
+	version := readPackageVersion(filepath.Join(cwd, "package.json"))
+	publicDir := filepath.Join(cwd, "public")
+	staticFS := os.DirFS(publicDir)
+
+	a, err := app.New(app.Config{
+		DataDir:           dataDir,
+		PublicURL:         publicURL,
+		Host:              host,
+		Port:              actualPort,
+		Version:           version,
+		AllowedHosts:      allowedHosts,
+		PersistThrottleMs: persistMs,
+		TabMeasureMs:      tabMeasureMs,
+		ChromePath:        os.Getenv("CHROME_PATH"),
+		RenderIdle:        renderIdle,
+		StaticFS:          staticFS,
+	})
+	if err != nil {
+		_ = ln.Close()
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := a.Start(ctx); err != nil {
+		_ = ln.Close()
+		return err
+	}
+
+	handler := httpapi.NewHandler(a)
+	srv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 30 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		fmt.Printf("weft UI   %s\n", publicURL)
+		fmt.Printf("weft MCP  %s/mcp\n", publicURL)
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+			return
+		}
+		errCh <- nil
+	}()
+
+	select {
+	case serveErr := <-errCh:
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = a.Shutdown(shutCtx)
+		return serveErr
+	case <-ctx.Done():
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutCtx)
+		if err := a.Shutdown(shutCtx); err != nil {
+			log.Printf("[weft] flush on signal failed: %v", err)
+		}
+		return <-errCh
+	}
+}
+
+func readPackageVersion(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "0.3.0"
+	}
+	var pkg struct {
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(data, &pkg) == nil && pkg.Version != "" {
+		return pkg.Version
+	}
+	return "0.3.0"
+}

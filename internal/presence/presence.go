@@ -488,6 +488,24 @@ func (m *Manager) GetSession(key string) (AgentSession, bool) {
 	return *s, true
 }
 
+// DeleteSession deletes an issued session by key, clears its cursor and active indicator,
+// and emits an updated presence event if removed.
+func (m *Manager) DeleteSession(key string) bool {
+	m.mu.Lock()
+	s, ok := m.agentSessions[key]
+	if !ok {
+		m.mu.Unlock()
+		return false
+	}
+	delete(m.agentSessions, key)
+	m.sessionOrder = slices.DeleteFunc(m.sessionOrder, func(k string) bool { return k == key })
+	delete(m.agentCursors, s.ID)
+	delete(m.activeAgents, s.ID)
+	m.mu.Unlock()
+	m.EmitPresence(false)
+	return true
+}
+
 func (m *Manager) presenceListLocked() []PublicOutline {
 	nowMs := time.Now().UnixMilli()
 	ttlMs := PresenceTTL.Milliseconds()

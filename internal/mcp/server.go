@@ -4,11 +4,16 @@ package mcp
 
 import (
 	"encoding/json"
-	"fmt"
+	"math"
+	"regexp"
+	"strconv"
+	"strings"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rocketonthemoon/weft/internal/app"
 )
+
+var reLeadingFloat = regexp.MustCompile(`^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?`)
 
 // NewServer constructs a configured MCP Server with all 68 weft tools registered.
 // Safe to call per-session or pooled; carries no package-global state.
@@ -108,7 +113,17 @@ func emptySchema() map[string]any {
 }
 
 func floatStrPx(raw string) float64 {
-	var f float64
-	_, _ = fmt.Sscanf(raw, "%f", &f)
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0
+	}
+	m := reLeadingFloat.FindString(s)
+	if m == "" {
+		return 0
+	}
+	f, err := strconv.ParseFloat(m, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0
+	}
 	return f
 }

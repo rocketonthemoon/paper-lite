@@ -29,7 +29,9 @@ type Layer struct {
 	Children           []string            `json:"children"`
 	Text               string              `json:"text"`
 	Styles             StyleMap            `json:"styles"`
+	StyleOrder         []string            `json:"-"`
 	Attrs              StyleMap            `json:"attrs"`
+	AttrOrder          []string            `json:"-"`
 	Classes            []string            `json:"classes,omitempty"`
 	Slot               string              `json:"slot,omitempty"`
 	ComponentID        string              `json:"componentId,omitempty"`
@@ -40,30 +42,152 @@ type Layer struct {
 	PreviewWidths      []int               `json:"previewWidths,omitempty"`
 }
 
+// MarshalJSON preserves StyleOrder and AttrOrder when serializing Styles and Attrs.
+func (l Layer) MarshalJSON() ([]byte, error) {
+	type layerAlias Layer
+	type layerWire struct {
+		layerAlias
+		Styles OrderedStringMap `json:"styles"`
+		Attrs  OrderedStringMap `json:"attrs"`
+	}
+	return json.Marshal(layerWire{
+		layerAlias: layerAlias(l),
+		Styles:     OrderedStringMap{Values: l.Styles, Order: l.StyleOrder},
+		Attrs:      OrderedStringMap{Values: l.Attrs, Order: l.AttrOrder},
+	})
+}
+
+// UnmarshalJSON captures Styles and Attrs key order into StyleOrder and AttrOrder.
+func (l *Layer) UnmarshalJSON(data []byte) error {
+	type layerAlias Layer
+	var tmp layerAlias
+	if err := json.Unmarshal(data, &tmp); err != nil {
+		return err
+	}
+	*l = Layer(tmp)
+	if len(l.Styles) > 0 {
+		l.StyleOrder = ExtractNestedObjectKeys(data, "styles")
+	}
+	if len(l.Attrs) > 0 {
+		l.AttrOrder = ExtractNestedObjectKeys(data, "attrs")
+	}
+	return nil
+}
+
 // RootCssRule is one root CSS rule: a selector, optional @media query, and camelCase styles.
 type RootCssRule struct {
-	Selector string            `json:"selector"`
-	Media    string            `json:"media,omitempty"`
-	Styles   map[string]string `json:"styles"`
+	Selector   string            `json:"selector"`
+	Media      string            `json:"media,omitempty"`
+	Styles     map[string]string `json:"styles"`
+	StyleOrder []string          `json:"-"`
+}
+
+// MarshalJSON preserves StyleOrder when serializing Styles.
+func (r RootCssRule) MarshalJSON() ([]byte, error) {
+	type ruleAlias RootCssRule
+	type ruleWire struct {
+		ruleAlias
+		Styles OrderedStringMap `json:"styles"`
+	}
+	return json.Marshal(ruleWire{
+		ruleAlias: ruleAlias(r),
+		Styles:    OrderedStringMap{Values: r.Styles, Order: r.StyleOrder},
+	})
+}
+
+// UnmarshalJSON captures Styles key order into StyleOrder.
+func (r *RootCssRule) UnmarshalJSON(data []byte) error {
+	type ruleAlias RootCssRule
+	var tmp ruleAlias
+	if err := json.Unmarshal(data, &tmp); err != nil {
+		return err
+	}
+	*r = RootCssRule(tmp)
+	if len(r.Styles) > 0 {
+		r.StyleOrder = ExtractNestedObjectKeys(data, "styles")
+	}
+	return nil
 }
 
 // RootCss is the project-wide stylesheet shared by all layers.
 type RootCss struct {
-	Vars  map[string]string `json:"vars"`
-	Rules []RootCssRule     `json:"rules"`
+	Vars     map[string]string `json:"vars"`
+	VarOrder []string          `json:"-"`
+	Rules    []RootCssRule     `json:"rules"`
+}
+
+// MarshalJSON preserves VarOrder when serializing Vars.
+func (r RootCss) MarshalJSON() ([]byte, error) {
+	type rootCssAlias RootCss
+	type rootCssWire struct {
+		rootCssAlias
+		Vars OrderedStringMap `json:"vars"`
+	}
+	return json.Marshal(rootCssWire{
+		rootCssAlias: rootCssAlias(r),
+		Vars:         OrderedStringMap{Values: r.Vars, Order: r.VarOrder},
+	})
+}
+
+// UnmarshalJSON captures Vars key order into VarOrder.
+func (r *RootCss) UnmarshalJSON(data []byte) error {
+	type rootCssAlias RootCss
+	var tmp rootCssAlias
+	if err := json.Unmarshal(data, &tmp); err != nil {
+		return err
+	}
+	*r = RootCss(tmp)
+	if len(r.Vars) > 0 {
+		r.VarOrder = ExtractNestedObjectKeys(data, "vars")
+	}
+	return nil
 }
 
 // ComponentTree is a component's stored nested template tree (keyed instead of by ID).
 type ComponentTree struct {
-	Key      string          `json:"key"`
-	Slot     string          `json:"slot,omitempty"`
-	Tag      string          `json:"tag"`
-	Name     string          `json:"name"`
-	Text     string          `json:"text"`
-	Styles   StyleMap        `json:"styles"`
-	Attrs    StyleMap        `json:"attrs"`
-	Classes  []string        `json:"classes,omitempty"`
-	Children []ComponentTree `json:"children"`
+	Key        string          `json:"key"`
+	Slot       string          `json:"slot,omitempty"`
+	Tag        string          `json:"tag"`
+	Name       string          `json:"name"`
+	Text       string          `json:"text"`
+	Styles     StyleMap        `json:"styles"`
+	StyleOrder []string        `json:"-"`
+	Attrs      StyleMap        `json:"attrs"`
+	AttrOrder  []string        `json:"-"`
+	Classes    []string        `json:"classes,omitempty"`
+	Children   []ComponentTree `json:"children"`
+}
+
+// MarshalJSON preserves StyleOrder and AttrOrder when serializing Styles and Attrs.
+func (c ComponentTree) MarshalJSON() ([]byte, error) {
+	type ctAlias ComponentTree
+	type ctWire struct {
+		ctAlias
+		Styles OrderedStringMap `json:"styles"`
+		Attrs  OrderedStringMap `json:"attrs"`
+	}
+	return json.Marshal(ctWire{
+		ctAlias: ctAlias(c),
+		Styles:  OrderedStringMap{Values: c.Styles, Order: c.StyleOrder},
+		Attrs:   OrderedStringMap{Values: c.Attrs, Order: c.AttrOrder},
+	})
+}
+
+// UnmarshalJSON captures Styles and Attrs key order into StyleOrder and AttrOrder.
+func (c *ComponentTree) UnmarshalJSON(data []byte) error {
+	type ctAlias ComponentTree
+	var tmp ctAlias
+	if err := json.Unmarshal(data, &tmp); err != nil {
+		return err
+	}
+	*c = ComponentTree(tmp)
+	if len(c.Styles) > 0 {
+		c.StyleOrder = ExtractNestedObjectKeys(data, "styles")
+	}
+	if len(c.Attrs) > 0 {
+		c.AttrOrder = ExtractNestedObjectKeys(data, "attrs")
+	}
+	return nil
 }
 
 // Component is a reusable named component definition.
@@ -75,19 +199,99 @@ type Component struct {
 
 // IconNode is a sanitized SVG element inside an Icon.
 type IconNode struct {
-	Tag      string     `json:"tag"`
-	Attrs    StyleMap   `json:"attrs,omitempty"`
-	Styles   StyleMap   `json:"styles,omitempty"`
-	Children []IconNode `json:"children"`
+	Tag        string     `json:"tag"`
+	Attrs      StyleMap   `json:"attrs,omitempty"`
+	AttrOrder  []string   `json:"-"`
+	Styles     StyleMap   `json:"styles,omitempty"`
+	StyleOrder []string   `json:"-"`
+	Children   []IconNode `json:"children"`
+}
+
+// MarshalJSON preserves AttrOrder and StyleOrder when non-empty.
+func (n IconNode) MarshalJSON() ([]byte, error) {
+	type inAlias IconNode
+	type inWire struct {
+		inAlias
+		Attrs  *OrderedStringMap `json:"attrs,omitempty"`
+		Styles *OrderedStringMap `json:"styles,omitempty"`
+	}
+	var attrsPtr *OrderedStringMap
+	if len(n.Attrs) > 0 {
+		attrsPtr = &OrderedStringMap{Values: n.Attrs, Order: n.AttrOrder}
+	}
+	var stylesPtr *OrderedStringMap
+	if len(n.Styles) > 0 {
+		stylesPtr = &OrderedStringMap{Values: n.Styles, Order: n.StyleOrder}
+	}
+	return json.Marshal(inWire{
+		inAlias: inAlias(n),
+		Attrs:   attrsPtr,
+		Styles:  stylesPtr,
+	})
+}
+
+// UnmarshalJSON captures Attrs and Styles key order into AttrOrder and StyleOrder.
+func (n *IconNode) UnmarshalJSON(data []byte) error {
+	type inAlias IconNode
+	var tmp inAlias
+	if err := json.Unmarshal(data, &tmp); err != nil {
+		return err
+	}
+	*n = IconNode(tmp)
+	if len(n.Attrs) > 0 {
+		n.AttrOrder = ExtractNestedObjectKeys(data, "attrs")
+	}
+	if len(n.Styles) > 0 {
+		n.StyleOrder = ExtractNestedObjectKeys(data, "styles")
+	}
+	return nil
 }
 
 // Icon is a registered SVG icon in the project library.
 type Icon struct {
-	Name     string     `json:"name"`
-	ViewBox  string     `json:"viewBox,omitempty"`
-	Attrs    StyleMap   `json:"attrs"`
-	Styles   StyleMap   `json:"styles,omitempty"`
-	Children []IconNode `json:"children"`
+	Name       string     `json:"name"`
+	ViewBox    string     `json:"viewBox,omitempty"`
+	Attrs      StyleMap   `json:"attrs"`
+	AttrOrder  []string   `json:"-"`
+	Styles     StyleMap   `json:"styles,omitempty"`
+	StyleOrder []string   `json:"-"`
+	Children   []IconNode `json:"children"`
+}
+
+// MarshalJSON preserves AttrOrder and StyleOrder.
+func (i Icon) MarshalJSON() ([]byte, error) {
+	type iconAlias Icon
+	type iconWire struct {
+		iconAlias
+		Attrs  OrderedStringMap  `json:"attrs"`
+		Styles *OrderedStringMap `json:"styles,omitempty"`
+	}
+	var stylesPtr *OrderedStringMap
+	if len(i.Styles) > 0 {
+		stylesPtr = &OrderedStringMap{Values: i.Styles, Order: i.StyleOrder}
+	}
+	return json.Marshal(iconWire{
+		iconAlias: iconAlias(i),
+		Attrs:     OrderedStringMap{Values: i.Attrs, Order: i.AttrOrder},
+		Styles:    stylesPtr,
+	})
+}
+
+// UnmarshalJSON captures Attrs and Styles key order into AttrOrder and StyleOrder.
+func (i *Icon) UnmarshalJSON(data []byte) error {
+	type iconAlias Icon
+	var tmp iconAlias
+	if err := json.Unmarshal(data, &tmp); err != nil {
+		return err
+	}
+	*i = Icon(tmp)
+	if len(i.Attrs) > 0 {
+		i.AttrOrder = ExtractNestedObjectKeys(data, "attrs")
+	}
+	if len(i.Styles) > 0 {
+		i.StyleOrder = ExtractNestedObjectKeys(data, "styles")
+	}
+	return nil
 }
 
 // LinkedStep references a history step from a comment message.
@@ -124,16 +328,58 @@ type Comment struct {
 
 // LayerSpec describes a layer before it exists in a document (from write_html, a component, or an icon).
 type LayerSpec struct {
-	Tag       string         `json:"tag"`
-	Name      string         `json:"name,omitempty"`
-	Text      string         `json:"text,omitempty"`
-	Styles    map[string]any `json:"styles,omitempty"`
-	Attrs     map[string]any `json:"attrs,omitempty"`
-	Classes   []string       `json:"classes,omitempty"`
-	IconName  string         `json:"iconName,omitempty"`
-	Component string         `json:"component,omitempty"`
-	Slot      string         `json:"slot,omitempty"`
-	Children  []LayerSpec    `json:"children,omitempty"`
+	Tag        string         `json:"tag"`
+	Name       string         `json:"name,omitempty"`
+	Text       string         `json:"text,omitempty"`
+	Styles     map[string]any `json:"styles,omitempty"`
+	StyleOrder []string       `json:"-"`
+	Attrs      map[string]any `json:"attrs,omitempty"`
+	AttrOrder  []string       `json:"-"`
+	Classes    []string       `json:"classes,omitempty"`
+	IconName   string         `json:"iconName,omitempty"`
+	Component  string         `json:"component,omitempty"`
+	Slot       string         `json:"slot,omitempty"`
+	Children   []LayerSpec    `json:"children,omitempty"`
+}
+
+// MarshalJSON preserves StyleOrder and AttrOrder when Styles/Attrs are non-empty.
+func (s LayerSpec) MarshalJSON() ([]byte, error) {
+	type lsAlias LayerSpec
+	type lsWire struct {
+		lsAlias
+		Styles *OrderedAnyMap `json:"styles,omitempty"`
+		Attrs  *OrderedAnyMap `json:"attrs,omitempty"`
+	}
+	var stylesPtr *OrderedAnyMap
+	if len(s.Styles) > 0 {
+		stylesPtr = &OrderedAnyMap{Values: s.Styles, Order: s.StyleOrder}
+	}
+	var attrsPtr *OrderedAnyMap
+	if len(s.Attrs) > 0 {
+		attrsPtr = &OrderedAnyMap{Values: s.Attrs, Order: s.AttrOrder}
+	}
+	return json.Marshal(lsWire{
+		lsAlias: lsAlias(s),
+		Styles:  stylesPtr,
+		Attrs:   attrsPtr,
+	})
+}
+
+// UnmarshalJSON captures Styles and Attrs key order into StyleOrder and AttrOrder.
+func (s *LayerSpec) UnmarshalJSON(data []byte) error {
+	type lsAlias LayerSpec
+	var tmp lsAlias
+	if err := json.Unmarshal(data, &tmp); err != nil {
+		return err
+	}
+	*s = LayerSpec(tmp)
+	if len(s.Styles) > 0 {
+		s.StyleOrder = ExtractNestedObjectKeys(data, "styles")
+	}
+	if len(s.Attrs) > 0 {
+		s.AttrOrder = ExtractNestedObjectKeys(data, "attrs")
+	}
+	return nil
 }
 
 // Doc is a complete project document.

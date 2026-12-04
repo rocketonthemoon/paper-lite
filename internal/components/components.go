@@ -17,12 +17,14 @@ import (
 
 // SlotOverride represents an override for one component slot/key in an instance.
 type SlotOverride struct {
-	Text    *string        `json:"text,omitempty"`
-	Name    *string        `json:"name,omitempty"`
-	Tag     *string        `json:"tag,omitempty"`
-	Styles  map[string]any `json:"styles,omitempty"`
-	Attrs   map[string]any `json:"attrs,omitempty"`
-	Classes any            `json:"classes,omitempty"`
+	Text       *string        `json:"text,omitempty"`
+	Name       *string        `json:"name,omitempty"`
+	Tag        *string        `json:"tag,omitempty"`
+	Styles     map[string]any `json:"styles,omitempty"`
+	StyleOrder []string       `json:"-"`
+	Attrs      map[string]any `json:"attrs,omitempty"`
+	AttrOrder  []string       `json:"-"`
+	Classes    any            `json:"classes,omitempty"`
 }
 
 // Overrides maps slot name / component key / layer name -> SlotOverride (or string text shorthand).
@@ -182,10 +184,12 @@ func ExtractComponentOverridesFromSpec(spec types.LayerSpec) Overrides {
 	}
 	if len(spec.Styles) > 0 {
 		rootOv.Styles = spec.Styles
+		rootOv.StyleOrder = slices.Clone(spec.StyleOrder)
 		hasRoot = true
 	}
 	if len(spec.Attrs) > 0 {
 		rootOv.Attrs = spec.Attrs
+		rootOv.AttrOrder = slices.Clone(spec.AttrOrder)
 		hasRoot = true
 	}
 	if len(spec.Classes) > 0 {
@@ -209,10 +213,12 @@ func ExtractComponentOverridesFromSpec(spec types.LayerSpec) Overrides {
 				}
 				if len(c.Styles) > 0 {
 					cov.Styles = c.Styles
+					cov.StyleOrder = slices.Clone(c.StyleOrder)
 					hasCov = true
 				}
 				if len(c.Attrs) > 0 {
 					cov.Attrs = c.Attrs
+					cov.AttrOrder = slices.Clone(c.AttrOrder)
 					hasCov = true
 				}
 				if len(c.Classes) > 0 {
@@ -398,15 +404,17 @@ func (e *Engine) nodeToComponentTree(nodeID string, doc *types.Doc) (types.Compo
 			classes = slices.Clone(n.Classes)
 		}
 		return types.ComponentTree{
-			Key:      key,
-			Slot:     slot,
-			Tag:      n.Tag,
-			Name:     n.Name,
-			Text:     text,
-			Styles:   styles,
-			Attrs:    attrs,
-			Classes:  classes,
-			Children: children,
+			Key:        key,
+			Slot:       slot,
+			Tag:        n.Tag,
+			Name:       n.Name,
+			Text:       text,
+			Styles:     styles,
+			StyleOrder: types.MergeKeyOrder(n.StyleOrder, nil, styles),
+			Attrs:      attrs,
+			AttrOrder:  types.MergeKeyOrder(n.AttrOrder, nil, attrs),
+			Classes:    classes,
+			Children:   children,
 		}, nil
 	}
 	return build(nodeID, true)
@@ -464,10 +472,10 @@ func (e *Engine) specToComponentTree(spec types.LayerSpec, opts specTreeOpts) ty
 	}
 	opts.usedKeys[key] = struct{}{}
 
-	styles := model.LenientMerge(model.MergeStyles, spec.Styles, opts.warnings, label)
-	attrs := model.LenientMerge(func(b types.StyleMap, p map[string]any) (types.StyleMap, error) {
+	styles, styleOrder := model.LenientMergeOrdered(model.MergeStyles, spec.Styles, spec.StyleOrder, opts.warnings, label)
+	attrs, attrOrder := model.LenientMergeOrdered(func(b types.StyleMap, p map[string]any) (types.StyleMap, error) {
 		return model.MergeAttrs(b, p, tag)
-	}, spec.Attrs, opts.warnings, label)
+	}, spec.Attrs, spec.AttrOrder, opts.warnings, label)
 
 	var classes []string
 	for _, c := range spec.Classes {
@@ -551,15 +559,17 @@ func (e *Engine) specToComponentTree(spec types.LayerSpec, opts specTreeOpts) ty
 	}
 
 	return types.ComponentTree{
-		Key:      key,
-		Slot:     slot,
-		Tag:      tag,
-		Name:     label,
-		Text:     text,
-		Styles:   styles,
-		Attrs:    attrs,
-		Classes:  classes,
-		Children: children,
+		Key:        key,
+		Slot:       slot,
+		Tag:        tag,
+		Name:       label,
+		Text:       text,
+		Styles:     styles,
+		StyleOrder: styleOrder,
+		Attrs:      attrs,
+		AttrOrder:  attrOrder,
+		Classes:    classes,
+		Children:   children,
 	}
 }
 
@@ -633,6 +643,9 @@ func resolveSpecOverride(spec *types.ComponentTree, overrides Overrides) *SlotOv
 			}
 			ov.Styles = m
 		}
+		if so, ok := v["__styleOrder"].([]string); ok {
+			ov.StyleOrder = slices.Clone(so)
+		}
 		if at, ok := v["attrs"].(map[string]any); ok {
 			ov.Attrs = at
 		} else if at, ok := v["attrs"].(types.StyleMap); ok {
@@ -641,6 +654,9 @@ func resolveSpecOverride(spec *types.ComponentTree, overrides Overrides) *SlotOv
 				m[k] = val
 			}
 			ov.Attrs = m
+		}
+		if ao, ok := v["__attrOrder"].([]string); ok {
+			ov.AttrOrder = slices.Clone(ao)
 		}
 		if cl, exists := v["classes"]; exists {
 			ov.Classes = cl
@@ -695,6 +711,7 @@ func (e *Engine) createInstanceNodeFromSpec(
 	}
 
 	var styles types.StyleMap
+	var styleOrder []string
 	if isRoot && e.deps.IsPage(parentID) {
 		x, y := e.deps.NextArtboardPosition(parentID)
 		styles = types.StyleMap{
@@ -709,19 +726,24 @@ func (e *Engine) createInstanceNodeFromSpec(
 			styles[k] = v
 		}
 		styles["position"] = "absolute"
+		styleOrder = append([]string{"left", "top", "width", "height", "backgroundColor", "overflow"}, spec.StyleOrder...)
+		styleOrder = append(styleOrder, "position")
+		styleOrder = types.MergeKeyOrder(styleOrder, nil, styles)
 	} else {
 		styles = maps.Clone(spec.Styles)
 		if styles == nil {
 			styles = types.StyleMap{}
 		}
+		styleOrder = types.MergeKeyOrder(spec.StyleOrder, nil, styles)
 	}
 	if ovInput != nil && len(ovInput.Styles) > 0 {
-		merged := model.LenientMerge(model.MergeStyles, ovInput.Styles, warnings, label)
+		merged, mOrder := model.LenientMergeOrdered(model.MergeStyles, ovInput.Styles, ovInput.StyleOrder, warnings, label)
 		for k, v := range merged {
 			styles[k] = v
 		}
+		styleOrder = types.MergeKeyOrder(styleOrder, mOrder, styles)
 		if len(merged) > 0 {
-			ov.Styles = sortedKeys(merged)
+			ov.Styles = mOrder
 			hasOv = true
 		}
 	}
@@ -730,11 +752,12 @@ func (e *Engine) createInstanceNodeFromSpec(
 	if attrs == nil {
 		attrs = types.StyleMap{}
 	}
+	attrOrder := types.MergeKeyOrder(spec.AttrOrder, nil, attrs)
 	if ovInput != nil && len(ovInput.Attrs) > 0 {
 		attrTag := tag
-		merged := model.LenientMerge(func(b types.StyleMap, p map[string]any) (types.StyleMap, error) {
+		merged, mAttrOrder := model.LenientMergeOrdered(func(b types.StyleMap, p map[string]any) (types.StyleMap, error) {
 			return model.MergeAttrs(b, p, attrTag)
-		}, ovInput.Attrs, warnings, label)
+		}, ovInput.Attrs, ovInput.AttrOrder, warnings, label)
 		for k, v := range ovInput.Attrs {
 			if v == nil || v == "" {
 				delete(attrs, k)
@@ -743,8 +766,9 @@ func (e *Engine) createInstanceNodeFromSpec(
 		for k, v := range merged {
 			attrs[k] = v
 		}
+		attrOrder = types.MergeKeyOrder(attrOrder, mAttrOrder, attrs)
 		if len(ovInput.Attrs) > 0 {
-			ov.Attrs = sortedKeys(ovInput.Attrs)
+			ov.Attrs = types.OrderedAnyKeys(ovInput.Attrs, ovInput.AttrOrder)
 			hasOv = true
 		}
 	}
@@ -802,7 +826,9 @@ func (e *Engine) createInstanceNodeFromSpec(
 		Children:     []string{},
 		Text:         text,
 		Styles:       styles,
+		StyleOrder:   styleOrder,
 		Attrs:        attrs,
+		AttrOrder:    attrOrder,
 		Classes:      classes,
 		ComponentID:  compID,
 		ComponentKey: spec.Key,
@@ -984,30 +1010,36 @@ func (e *Engine) Propagate(comp types.Component, warnings *[]string) PropagateSt
 					}
 				}
 			}
+			nextOrder := slices.Clone(spec.StyleOrder)
+			if isRoot && e.deps.IsPage(parentID) {
+				nextOrder = append(nextOrder, "left", "top", "position")
+			}
 			for _, k := range ov.Styles {
 				if val, ok := existing.Styles[k]; ok {
 					nextStyles[k] = val
+					nextOrder = append(nextOrder, k)
 				} else {
 					delete(nextStyles, k)
 				}
 			}
 			existing.Styles = nextStyles
+			existing.StyleOrder = types.MergeKeyOrder(nextOrder, nil, nextStyles)
 
 			nextAttrs := maps.Clone(spec.Attrs)
 			if nextAttrs == nil {
 				nextAttrs = types.StyleMap{}
 			}
+			nextAttrOrder := slices.Clone(spec.AttrOrder)
 			for _, k := range ov.Attrs {
-				if val, ok := existing.Styles[k]; ok {
-					_ = val
-				}
 				if val, ok := existing.Attrs[k]; ok {
 					nextAttrs[k] = val
+					nextAttrOrder = append(nextAttrOrder, k)
 				} else {
 					delete(nextAttrs, k)
 				}
 			}
 			existing.Attrs = nextAttrs
+			existing.AttrOrder = types.MergeKeyOrder(nextAttrOrder, nil, nextAttrs)
 
 			if !ov.Classes {
 				var cls []string
@@ -1443,8 +1475,10 @@ func (e *Engine) Instantiate(opts InstantiateOptions, source string) (Instantiat
 
 // UpdatePatchItem targets a single slot with a layer patch in Engine.Update.
 type UpdatePatchItem struct {
-	Slot  string         `json:"slot"`
-	Patch map[string]any `json:"patch"`
+	Slot       string         `json:"slot"`
+	Patch      map[string]any `json:"patch"`
+	StyleOrder []string       `json:"-"`
+	AttrOrder  []string       `json:"-"`
 }
 
 // AppendHtmlSpec appends HTML children into a parent slot in Engine.Update.
@@ -1460,6 +1494,8 @@ type UpdateOptions struct {
 	HTML       *string
 	Slot       string
 	Patch      map[string]any
+	StyleOrder []string
+	AttrOrder  []string
 	Patches    []UpdatePatchItem
 	AppendHtml *AppendHtmlSpec
 	RemoveSlot string
@@ -1481,10 +1517,12 @@ type UpdateResult struct {
 func cloneComponentTree(t types.ComponentTree) types.ComponentTree {
 	out := t
 	out.Styles = maps.Clone(t.Styles)
+	out.StyleOrder = slices.Clone(t.StyleOrder)
 	if out.Styles == nil {
 		out.Styles = types.StyleMap{}
 	}
 	out.Attrs = maps.Clone(t.Attrs)
+	out.AttrOrder = slices.Clone(t.AttrOrder)
 	if out.Attrs == nil {
 		out.Attrs = types.StyleMap{}
 	}
@@ -1609,7 +1647,7 @@ func (e *Engine) Update(opts UpdateOptions, source string) (UpdateResult, error)
 			if sl == "" {
 				sl = "root"
 			}
-			patchList = []UpdatePatchItem{{Slot: sl, Patch: opts.Patch}}
+			patchList = []UpdatePatchItem{{Slot: sl, Patch: opts.Patch, StyleOrder: opts.StyleOrder, AttrOrder: opts.AttrOrder}}
 		}
 		for _, item := range patchList {
 			targetSlot := item.Slot
@@ -1643,21 +1681,25 @@ func (e *Engine) Update(opts UpdateOptions, source string) (UpdateResult, error)
 			}
 			if rawStyles, ok := p["styles"].(map[string]any); ok {
 				base := target.Styles
+				baseOrder := target.StyleOrder
 				if rep, _ := p["replaceStyles"].(bool); rep {
 					base = types.StyleMap{}
+					baseOrder = nil
 				}
-				merged, err := model.MergeStyles(base, rawStyles)
+				merged, nextOrder, err := model.MergeStylesOrdered(base, baseOrder, rawStyles, item.StyleOrder)
 				if err != nil {
 					return UpdateResult{}, err
 				}
 				target.Styles = merged
+				target.StyleOrder = nextOrder
 			}
 			if rawAttrs, ok := p["attrs"].(map[string]any); ok {
-				merged, err := model.MergeAttrs(target.Attrs, rawAttrs, target.Tag)
+				merged, nextAttrOrder, err := model.MergeAttrsOrdered(target.Attrs, target.AttrOrder, rawAttrs, item.AttrOrder, target.Tag)
 				if err != nil {
 					return UpdateResult{}, err
 				}
 				target.Attrs = merged
+				target.AttrOrder = nextAttrOrder
 			}
 			nextClasses := slices.Clone(target.Classes)
 			if rawCls, ok := p["classes"]; ok {
@@ -1840,13 +1882,15 @@ func treeToRawMap(t types.ComponentTree) map[string]any {
 		children[i] = treeToRawMap(c)
 	}
 	m := map[string]any{
-		"key":      t.Key,
-		"tag":      t.Tag,
-		"name":     t.Name,
-		"text":     t.Text,
-		"styles":   styles,
-		"attrs":    attrs,
-		"children": children,
+		"key":          t.Key,
+		"tag":          t.Tag,
+		"name":         t.Name,
+		"text":         t.Text,
+		"styles":       styles,
+		"__styleOrder": t.StyleOrder,
+		"attrs":        attrs,
+		"__attrOrder":  t.AttrOrder,
+		"children":     children,
 	}
 	if t.Slot != "" {
 		m["slot"] = t.Slot
