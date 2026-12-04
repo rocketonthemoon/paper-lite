@@ -1488,6 +1488,48 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => (await uiSel()) === null, "selection cleared");
   });
 
+  await t.test("inspector: a half-typed field commits to its own layer; absolute keeps the spot; no negative sizes", async () => {
+    const ab = await mcp(B, "create_artboard", { name: "Inspector target", width: 600, height: 400 });
+    await mcp(B, "write_html", { parentId: ab.id, html: `<div data-name="Insp A" style="position:absolute;left:40px;top:40px;width:100px;height:80px;background:#36f"></div><div data-name="Insp B" style="position:absolute;left:300px;top:40px;width:100px;height:80px;background:#f60"></div><div data-name="Insp static parent" style="position:absolute;left:40px;top:200px;width:400px;height:150px;padding:0"><div data-name="Insp static wrap" style="padding:20px 0 0 30px"><div data-name="Insp static kid" style="width:50px;height:30px;background:#0a0"></div></div></div>` });
+    const A = (await nodeBy((n) => n.name === "Insp A")).id, Bn = (await nodeBy((n) => n.name === "Insp B")).id;
+    const kid = (await nodeBy((n) => n.name === "Insp static kid")).id;
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${kid}"]'))`), "layers on the canvas");
+    await pick(ab.id);
+    await ui.key("2", 8); // zoom to the artboard so A and B are both on screen
+    await settle();
+    await pick(A);
+    await ui.evalJs(`document.querySelector('#right-tabs [data-tab="design"]').click(); true`); // an earlier test left another tab open
+    await waitFor(() => ui.evalJs(`!document.getElementById("inspector").hidden`), "design tab");
+
+    // Type a width for A, then click B on the canvas without pressing Enter: the width lands on A, not B.
+    await ui.evalJs(`(() => { const el = document.querySelector('#inspector input[data-style="width"]'); el.focus(); el.select(); return true; })()`);
+    await ui.type("240");
+    assert.equal(await ui.evalJs(`document.activeElement?.value`), "240", "typed into the width field");
+    const b = await nodeRect(Bn);
+    await ui.click(b.x + b.w / 2, b.y + b.h / 2);
+    await waitFor(async () => (await uiSel()) === Bn, "the click selected B");
+    await waitFor(async () => (await nodeBy((n) => n.id === A)).styles.width === "240px", "A gets the typed width");
+    await sleep(300);
+    assert.equal((await nodeBy((n) => n.id === Bn)).styles.width, "100px", "B (selected by the click) keeps its width");
+
+    // Switching a static layer to absolute keeps it where it was inside its (static) parent.
+    await pick(kid);
+    const before = await nodeRect(kid);
+    await ui.evalJs(`(() => { const s = document.querySelector('#inspector select[data-style="position"]'); s.focus(); s.value = "absolute"; s.dispatchEvent(new Event("change", { bubbles: true })); s.blur(); return true; })()`);
+    await waitFor(async () => (await nodeBy((n) => n.id === kid)).styles.position === "absolute", "absolute");
+    await settle();
+    const after = await nodeRect(kid);
+    assert.ok(Math.abs(after.x - before.x) < 2 && Math.abs(after.y - before.y) < 2, `layer stayed put (${JSON.stringify(before)} → ${JSON.stringify(after)})`);
+
+    // Negative sizes: typed values are refused, arrow-stepping stops at 0.
+    await pick(A);
+    await ui.evalJs(`(() => { const el = document.querySelector('#inspector input[data-style="borderRadius"]'); el.focus(); el.value = "-8"; el.dispatchEvent(new Event("change", { bubbles: true })); el.blur(); return true; })()`);
+    await sleep(300);
+    assert.notEqual((await nodeBy((n) => n.id === A)).styles.borderRadius, "-8px", "negative radius refused");
+    await ui.evalJs(`(() => { const el = document.querySelector('#inspector input[data-style="borderRadius"]'); el.focus(); el.value = "0"; el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); return el.value; })()`).then((v) => assert.equal(v, "0", "ArrowDown at 0 stays 0"));
+    await ui.evalJs(`document.activeElement?.blur(); true`);
+  });
+
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);

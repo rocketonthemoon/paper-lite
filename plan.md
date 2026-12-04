@@ -183,7 +183,7 @@ Second pass over `ui/src/editor/*` and `desktop/` for what happens when someone 
 2. **Switching project or page while a field is focused:** the same mechanism sends the value to a node id that doesn't exist (404 toast) or, worse, to a matching id after a checkpoint restore. Covered by the fix in item 1, plus a project-id check (see PR 13).
 3. **The position → absolute switch** uses `el.offsetLeft/offsetTop`, which are relative to the `offsetParent`, not the layer's parent node. The layer jumps when the parent isn't positioned. Compute the position relative to the parent's rect.
 4. Arrow-stepping clamps only `percent` fields. W, H, font-size and border-radius can go negative. The CSS validity check rejects some values but not all (negative `fontSize` → toast, but negative `borderRadius` is silently invalid). Clamp at 0 for size properties.
-5. **The class-add field** accepts an empty, duplicate or whitespace-containing class name (`"a b"` becomes one class token). Trim, split on whitespace, and drop duplicates.
+5. **The class-add field** accepts an empty, duplicate or whitespace-containing class name (`"a b"` becomes one class token). Trim, split on whitespace, and drop duplicates. *On inspection it is a `<select>` of defined classes, not a text field, so whitespace can't be typed in. Duplicates are now dropped.*
 6. Escape on a *textarea* (CSS JSON, root CSS) discards a long edit with no confirmation. Ask first when the content differs from the saved value.
 
 ---

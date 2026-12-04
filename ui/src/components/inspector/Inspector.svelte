@@ -31,7 +31,7 @@
 <!-- Field events and data-action buttons from both panels go to the editor engine (weft.inspector*), which saves them
      to the selected layer or the page. display:contents keeps the panels' sections direct children for layout. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div style="display:contents" oninput={weft.inspectorInput} onchange={weft.inspectorChange} onkeydown={weft.inspectorKeydown} onfocusout={weft.inspectorFocusout} onclick={click}>
+<div style="display:contents" oninput={weft.inspectorInput} onchange={weft.inspectorChange} onkeydown={weft.inspectorKeydown} onfocusin={weft.inspectorFocusin} onfocusout={weft.inspectorFocusout} onclick={click}>
   {#key key}
     {#if m?.multi}
       <MultiPanel {m} />

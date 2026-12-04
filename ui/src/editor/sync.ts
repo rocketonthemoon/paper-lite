@@ -5,7 +5,7 @@ import { ed } from "./state.ts";
 import { answerMeasure } from "./measure.ts";
 import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, toast, viewKey, world } from "./core.ts";
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, render, renderLayers, resolveVars, rootOf, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
-import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel } from "./inspector.ts";
+import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel } from "./inspector.ts";
 import { createNode, select, shareSelection, toggleSelected } from "./selection.ts";
 import { fitTo, worldBounds } from "./view.ts";
 import { labelPointerDown } from "./pointer.ts";
@@ -440,6 +440,7 @@ export function weftBridge() {
     inspectorInput: (e: Event) => inspectorInput(e),
     inspectorChange: (e: Event) => inspectorChange(e),
     inspectorKeydown: (e: KeyboardEvent) => inspectorKeydown(e),
+    inspectorFocusin: (e: FocusEvent) => inspectorFocusin(e),
     inspectorFocusout: () => inspectorFocusout(),
     inspectorAction: (button: HTMLElement) => inspectorAction(button),
     openProject: (id: string) => openProjectFromDash(id),
