@@ -60,6 +60,8 @@ npm ci
 npm run build:desktop    # outputs desktop/build/bin/weft.app (macOS) or desktop binary
 ```
 
+Installers come with every release: push a `v*` tag (or publish a GitHub release) and the [Release workflow](.github/workflows/release.yml) attaches a macOS `.dmg` (universal), a Windows `.msi` (x64) and a Linux `.deb` (amd64). Packaging sources are in [`desktop/packaging/`](desktop/packaging/). The installers are unsigned, so macOS Gatekeeper and Windows SmartScreen will warn on first launch.
+
 ## Connect an MCP client
 
 Add this with Claude Code CLI:

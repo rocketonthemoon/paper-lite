@@ -1,0 +1,163 @@
+name: Release
+
+# Builds the desktop app installers: macOS .dmg (universal), Windows .msi (x64)
+# and Linux .deb (amd64). Pushing a v* tag (or publishing a GitHub release,
+# which creates the tag) attaches them to that tag's release. Pull requests that
+# touch packaging, and manual runs, build them as workflow artifacts only.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "desktop/packaging/**"
+      - "desktop/build/**"
+      - "desktop/wails.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Package ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS .dmg
+            os: macos-latest
+            platform: darwin/universal
+          - name: Windows .msi
+            os: windows-latest
+            platform: windows/amd64
+          - name: Linux .deb
+            # Oldest runner with WebKitGTK 4.1, so the .deb runs on more distros.
+            os: ubuntu-22.04
+            platform: linux/amd64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install Linux GTK / WebKitGTK dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config dpkg-dev
+
+      - name: Work out version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$(node -p 'require("./package.json").version')"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # Stamp it into the app bundle metadata (Info.plist, Windows file info).
+          node -e '
+            const fs = require("fs"); const f = "desktop/wails.json";
+            const j = JSON.parse(fs.readFileSync(f, "utf8"));
+            j.info.productVersion = process.argv[1];
+            fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n");
+          ' "${version%%-*}"
+
+      - name: Install Wails CLI
+        run: |
+          wails_version="$(grep -E '^\s*github.com/wailsapp/wails/v2 ' desktop/go.mod | awk '{print $2}')"
+          go install "github.com/wailsapp/wails/v2/cmd/wails@${wails_version}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build UI and embed it
+        run: |
+          npm ci
+          npm run build
+          node desktop/sync-assets.mjs
+
+      - name: Build desktop app
+        working-directory: desktop
+        run: |
+          tags=()
+          if [[ "$RUNNER_OS" == Linux ]]; then tags=(-tags webkit2_41); fi
+          wails build -s -m -trimpath -clean -platform "${{ matrix.platform }}" "${tags[@]}"
+          ls -la build/bin
+
+      - name: Package .dmg
+        if: runner.os == 'macOS'
+        run: desktop/packaging/macos/build-dmg.sh "${{ steps.version.outputs.version }}" "$(ls -d desktop/build/bin/*.app | head -n1)" dist
+
+      - name: Package .deb
+        if: runner.os == 'Linux'
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          desktop/packaging/linux/build-deb.sh "${version//-/\~}" desktop/build/bin/weft dist
+          dpkg-deb --info dist/*.deb
+
+      - name: Package .msi
+        if: runner.os == 'Windows'
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          dotnet tool install --global wix --version 5.0.2
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          wix build -arch x64 \
+            -d "Version=${version%%-*}" \
+            -d "ExePath=desktop/build/bin/weft.exe" \
+            -d "IconPath=desktop/build/windows/icon.ico" \
+            -o "dist/Weft_${version}_windows_x64.msi" \
+            desktop/packaging/windows/weft.wxs
+          rm -f dist/*.wixpdb
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ runner.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Attach installers to GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -la dist
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            prerelease=()
+            if [[ "$TAG" == *-* ]]; then prerelease=(--prerelease); fi
+            gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag "${prerelease[@]}"
+          fi
+          gh release upload "$TAG" dist/* --clobber

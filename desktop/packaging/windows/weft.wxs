@@ -1,0 +1,31 @@
+<!--
+  WiX v5 source for the Windows .msi installer.
+  Build: wix build -arch x64 -d Version=1.2.3 -d ExePath=...\weft.exe -d IconPath=...\icon.ico -o weft.msi weft.wxs
+  Keep UpgradeCode fixed forever: it is how a new version replaces an old one.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Weft"
+           Manufacturer="Weft"
+           Version="$(var.Version)"
+           UpgradeCode="ED76AA16-932B-4759-BA8C-278565B795F4"
+           Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Weft is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="WeftIcon" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="WeftIcon" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Weft" />
+    </StandardDirectory>
+
+    <Feature Id="Main">
+      <Component Directory="INSTALLFOLDER">
+        <File Id="WeftExe" Source="$(var.ExePath)" Name="weft.exe" KeyPath="yes">
+          <Shortcut Id="WeftStartMenu" Directory="ProgramMenuFolder" Name="Weft"
+                    WorkingDirectory="INSTALLFOLDER" Icon="WeftIcon" Advertise="yes" />
+        </File>
+      </Component>
+    </Feature>
+  </Package>
+</Wix>
