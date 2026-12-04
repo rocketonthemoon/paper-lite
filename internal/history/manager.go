@@ -1479,7 +1479,11 @@ func (m *Manager) Mutate(ctx context.Context, source string, fn func(*types.Doc)
 			m.tracker.TouchIcons()
 			m.tracker.TouchComponents()
 		}
-		return fn(state)
+		err := fn(state)
+		if meta != nil && meta.TouchAll && state != nil {
+			m.tracker.TouchAddedNodes()
+		}
+		return err
 	}
 
 	histSource := "you"
@@ -1492,9 +1496,7 @@ func (m *Manager) Mutate(ctx context.Context, source string, fn func(*types.Doc)
 	}
 	tr := m.tracker.BeginTracking()
 	if meta != nil && meta.TouchAll && state != nil {
-		for id := range state.Nodes {
-			m.tracker.Touch(id)
-		}
+		m.tracker.MarkNodesReplaced(state.Nodes)
 		m.tracker.TouchRootCss()
 		m.tracker.TouchIcons()
 		m.tracker.TouchComponents()

@@ -1,9 +1,9 @@
 // Editor state shared by the modules in this folder: one object, so any module can update it (an imported `let`
 // can't be assigned). State only one module uses stays in that module.
-import type { Doc, Comment, Font as FontEntry } from "../../../server/types.ts";
+import type { Doc, Comment, Font as FontEntry } from "../lib/types.ts";
 import type { DistanceGuide, GapGuide, SnapLine } from "./align.ts";
 export type { Doc, Comment, FontEntry };
-export type ProjectRow = import("../../../server/types.ts").ProjectMeta & { active?: boolean, agentEditing?: boolean };
+export type ProjectRow = import("../lib/types.ts").ProjectMeta & { active?: boolean, agentEditing?: boolean };
 export type AgentNode = { id: string, label: string, color: string };
 export type AgentCursor = { id: string, name: string, color: string, nodeIds: string[], tool: string, detail: string, mode: string, at: number };
 export type AgentActivity = { id: string, name: string, color: string, tool: string, detail: string, phase: string, mode: "plan" | "build" | "edit" | "look", at: number };
@@ -61,7 +61,7 @@ export const ed = {
   activeThreadId: (null) as string | null,
   draftCommentNodeId: (null) as string | null,
   showResolvedPins: false,
-  activitySessions: ([]) as import("../../../server/types.ts").ActivitySession[], // dashboard activity sessions
+  activitySessions: ([]) as import("../lib/types.ts").ActivitySession[], // dashboard activity sessions
   // The toast's contents are ui/src/components/Toast.svelte; this shows and hides it.
   toastNow: (null) as ToastModel | null,
   layerFilter: "",

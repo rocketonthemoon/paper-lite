@@ -18,7 +18,7 @@ import { exportAction, exportMenuModel, openExportMenu } from "./chrome.ts";
 import { closeCommentThread, commentPins, commentRows, commentThread, focusAgentNode, openCommentThread, renderCommentPins, renderCommentThread, renderCommentsPanel, submitComment, updateCommentsBadge } from "./comments.ts";
 
 // The undo history and checkpoints as the server sends them (GET /api/history and the "history" event).
-let hist: import("../../../server/types.ts").HistoryState = { entries: [], cursor: -1, limit: 60, checkpoints: [] };
+let hist: import("../lib/types.ts").HistoryState = { entries: [], cursor: -1, limit: 60, checkpoints: [] };
 const historyEl = $("#history-panel");
 function renderHistory() {
   window.weft.history = hist;
@@ -61,7 +61,7 @@ export function connect() {
       if (full) applyState(p.source, full);
       return;
     }
-    for (const [id, n] of Object.entries<import("../../../server/types.ts").Layer | null>(p.nodes)) {
+    for (const [id, n] of Object.entries<import("../lib/types.ts").Layer | null>(p.nodes)) {
       if (n) ed.S.nodes[id] = n;
       else delete ed.S.nodes[id];
     }

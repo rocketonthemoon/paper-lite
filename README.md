@@ -78,8 +78,8 @@ If your client only supports stdio, start the server first, then use the relay:
 {
   "mcpServers": {
     "weft": {
-      "command": "node",
-      "args": ["/absolute/path/to/weft/server/mcp-stdio.ts"],
+      "command": "go",
+      "args": ["run", "/absolute/path/to/weft/cmd/weft-stdio"],
       "env": { "WEFT_URL": "http://localhost:3000/mcp" }
     }
   }
@@ -110,34 +110,35 @@ than ignored.
 
 ## Project structure
 
-| File | Role |
+| Path | Role |
 | --- | --- |
-| [`server/index.ts`](server/index.ts) | Express 5 server: document state, JSON persistence, SSE (`/events`), and startup/shutdown |
-| [`server/routes/`](server/routes/) | Modular Express route handlers (`canvas`, `projects`, `history`, `system`) including `/mcp` |
-| [`server/mcp-tools.ts`](server/mcp-tools.ts) | Zod schemas and handlers for all 68 MCP tools |
-| [`server/mcp-stdio.ts`](server/mcp-stdio.ts) | stdio ↔ HTTP relay for stdio-only clients |
-| [`server/presence.ts`](server/presence.ts) | Agent session tracking, pre-layer MCP activity, layer presence outlines, live cursors, and selection sync |
-| [`server/tracking.ts`](server/tracking.ts) | Copy-on-write metadata refs, structural equality checks, and transactional node patch tracking |
-| [`server/model.ts`](server/model.ts) | Project/node/comment normalization, CSS and attribute validation |
-| [`server/html-import.ts`](server/html-import.ts) | `parse5`-based HTML → node converter used by `write_html` |
-| [`server/renderer.ts`](server/renderer.ts) | Chrome DevTools Protocol client for screenshots and computed styles |
-| [`server/render-cache.ts`](server/render-cache.ts) | Per-artboard content fingerprinting and bounded audit caching |
-| [`server/preview.ts`](server/preview.ts) | Standalone live screen preview (`/preview/:id`) and headless renderer page (`/render/:id`) |
-| [`server/checkpoint-store.ts`](server/checkpoint-store.ts) | Checkpoints as commits in a per-project bare git repo ([isomorphic-git](https://isomorphic-git.org)) |
-| [`server/fonts.ts`](server/fonts.ts) | Uploaded fonts (WOFF2/WOFF/TTF/OTF), Google Fonts, and `/fonts.css` |
-| [`server/assets.ts`](server/assets.ts) | Project asset library: file/base64 uploads and SSRF-checked URL fetching (`/api/assets`) |
-| [`server/components.ts`](server/components.ts) | Reusable components: definitions, instances and overrides |
-| [`server/linked.ts`](server/linked.ts) | Indexed lookup of linked artboards (`linkedGroupId`) |
-| [`server/selective-revert.ts`](server/selective-revert.ts) | Takes back one author's history steps while keeping everyone else's later changes (agent `undo`, Revert session) |
-| [`server/design-system.ts`](server/design-system.ts) | Shared root CSS operations, design token workflows, and icon registry helpers |
-| [`server/icons.ts`](server/icons.ts) | Icon registry (`<icon name>` in `write_html`) and SVG import |
-| [`server/design-tokens.ts`](server/design-tokens.ts) | Design tokens (W3C DTCG `tokens.json`) import/export and design lint |
-| [`server/audit.ts`](server/audit.ts) | Overflow, broken-image, contrast, font/glyph, tap-target, and sibling overlap checks run in the renderer (`audit_artboard`) |
+| [`cmd/weft/`](cmd/weft/) | Standalone Go HTTP, SSE, and Streamable HTTP MCP server entrypoint (`npm start`) |
+| [`cmd/weft-stdio/`](cmd/weft-stdio/) | Go stdio ↔ HTTP relay for stdio-only MCP clients |
+| [`cmd/fuzz-undo/`](cmd/fuzz-undo/) | Concurrent agent/user undo & selective-revert black-box fuzzer (`npm run fuzz:undo`) |
+| [`cmd/gen-css-properties/`](cmd/gen-css-properties/) | Regenerates [`internal/model/css_properties.go`](internal/model/css_properties.go) from Chrome (`npm run gen:css-properties`) |
+| [`internal/app/`](internal/app/) | Core embeddable document, canvas, page, and SSE engine |
+| [`internal/httpapi/`](internal/httpapi/) | `net/http` router (`/mcp`, `/events`, `/api/*`, `/render/*`, `/preview/*`, static UI) |
+| [`internal/mcp/`](internal/mcp/) | Typed JSON Schema definitions and handlers for all 68 MCP tools |
+| [`internal/history/`](internal/history/) | CoW patch tracking, undo/redo, selective revert, sessions, and checkpoints |
+| [`internal/checkpoint/`](internal/checkpoint/) | Checkpoints as commits in per-project bare git repos (`go-git` + direct loose-object fast path) |
+| [`internal/projects/`](internal/projects/) | Workspace JSON, atomic persistence, write queue, `.history.jsonl`, and `.sessions.json` |
+| [`internal/presence/`](internal/presence/) | Agent sessions, ephemeral activity, layer outlines, cursors, and selection sync |
+| [`internal/model/`](internal/model/) | Project/node/comment normalization, CSS and attribute validation |
+| [`internal/rootcss/`](internal/rootcss/) | Go root CSS parser/serializer matching [`shared/root-css.ts`](shared/root-css.ts) |
+| [`internal/htmlimport/`](internal/htmlimport/) | `golang.org/x/net/html` HTML → node converter used by `write_html` |
+| [`internal/renderer/`](internal/renderer/) | Pure-Go Chrome DevTools Protocol client for screenshots, styles, and DOM audit |
+| [`internal/fonts/`](internal/fonts/) | Uploaded fonts (WOFF2/WOFF/TTF/OTF), Google Fonts, and `/fonts.css` |
+| [`internal/assets/`](internal/assets/) | Project asset library: file/base64 uploads and SSRF-hardened URL fetching (`/api/assets`) |
+| [`internal/components/`](internal/components/) | Reusable components: definitions, instances, and overrides |
+| [`internal/designsystem/`](internal/designsystem/) | Shared root CSS operations, design token workflows, and icon registry helpers |
+| [`internal/designtokens/`](internal/designtokens/) | Design tokens (W3C DTCG `tokens.json`) import/export and design lint |
+| [`internal/icons/`](internal/icons/) | Icon registry (`<icon name>` in `write_html`) and SVG import |
+| [`internal/audit/`](internal/audit/) | Overflow, broken-image, contrast, font/glyph, tap-target, and sibling overlap checks |
+| [`internal/export/`](internal/export/) | HTML/CSS, JSX component extraction, and ZIP export |
+| [`internal/preview/`](internal/preview/) | Standalone live screen preview (`/preview/:id`) and headless renderer page (`/render/:id`) |
 | [`ui/`](ui/) | Browser canvas UI source (Vite + Svelte 5; `npm run build` writes `public/`). [`ui/index.html`](ui/index.html) is the page (markup and CSS); [`ui/src/editor/`](ui/src/editor/) is the canvas engine, smart guides, alignment, and editor state; panels and menus are Svelte components in [`ui/src/components/`](ui/src/components/) |
-| [`shared/root-css.ts`](shared/root-css.ts) | Root CSS parser/serialiser used by both the server and the editor (served at `/root-css.ts`) |
-| [`shared/css-properties.ts`](shared/css-properties.ts) | Every CSS property Chrome knows, for "isn't a CSS property" hints (`npm run gen:css-properties`) |
-| [`scripts/`](scripts/) | UI build check before `npm start` (`ensure-ui-build.ts`, run automatically via `prestart`), the undo fuzzer (`npm run fuzz:undo`), and the CSS property list generator (`npm run gen:css-properties`) |
-| [`test/`](test/) | `node:test` suites (`npm test`) and the linter (`npm run lint`) |
+| [`shared/root-css.ts`](shared/root-css.ts) | Root CSS parser/serializer used by the editor (served at `/root-css.ts`) |
+| [`test/`](test/) | `node:test` browser/E2E/UI suites (`npm test`) and the linter (`npm run lint`) |
 
 ## HTTP endpoints
 
@@ -218,7 +219,7 @@ Each project's checkpoints are commits in a git repo (`DATA_DIR/projects/<id>.gi
 | `CHROME_FLAGS` | empty (`--no-sandbox --disable-dev-shm-usage --disable-gpu` in Docker) | Extra Chrome flags, space-separated |
 | `TAB_MEASURE_MS` | `500` | `get_computed_styles` first asks open editor tabs, which already have the artboard laid out (a few ms, and no headless Chrome start). A tab answers only if it shows that artboard at the current version; otherwise, or after this long, headless Chrome measures. `0` always uses headless Chrome |
 | `PERSIST_THROTTLE_MS` | `300` | Edits apply in memory at once; disk writes are coalesced to at most one per this interval (`0` writes immediately). Pending writes are flushed on shutdown |
-| `WEFT_URL` | `http://localhost:3000/mcp` | Server URL used by `server/mcp-stdio.ts` |
+| `WEFT_URL` | `http://localhost:3000/mcp` | Server URL used by `cmd/weft-stdio` |
 
 ## Development
 
@@ -226,16 +227,16 @@ Each project's checkpoints are commits in a git repo (`DATA_DIR/projects/<id>.gi
 npm run build  # build the editor UI: ui/ -> public/ (not committed)
 npm run dev:ui # editor with hot reload on :5173; run `npm start` alongside for the API on :3000
 npm run lint   # syntax, CSS/DOM checks, ESLint
-npm run typecheck  # tsc for the server, shared code and scripts (strict) and the tests, svelte-check for the editor UI (strict). See CONTRIBUTING.md
+npm run typecheck  # tsc for shared code and tests (strict), svelte-check for the editor UI (strict). See CONTRIBUTING.md
 npm test       # builds the UI, then unit, MCP tool coverage, integration, stdio relay, browser E2E
 npm run fuzz:undo           # random edits by two agents and the user, checking undo / session revert keep the
                             # document consistent (SEEDS=1,2,3 N=500 for longer runs)
-npm run gen:css-properties  # regenerate shared/css-properties.ts after upgrading Chrome
+npm run gen:css-properties  # regenerate internal/model/css_properties.go after upgrading Chrome
 ```
 
 Browser tests need Chrome or Chromium installed and are skipped if none is found.
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `npm audit`, `lint`, `typecheck`, `npm test`, and `fuzz:undo` on Node 22, then builds the Docker image, smoke-tests a screenshot over MCP, and runs Trivy scans.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `go vet`, `go test -race`, `fuzz-undo`, `govulncheck`, UI lint/typecheck, browser/Go E2E tests, Docker build & MCP screenshot smoke test, and Trivy scans.
 
 ## Links & License
 

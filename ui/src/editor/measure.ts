@@ -4,7 +4,7 @@
 // has; otherwise it says it can't, and the server falls back to headless Chrome.
 import { ed } from "./state.ts";
 import { api, elOf } from "./core.ts";
-import type { Layer } from "../../../server/types.ts";
+import type { Layer } from "../lib/types.ts";
 
 export type MeasureReq = { id: string, projectId: string, version: number, fontsRev: number, artboardId: string, nodeIds: string[], properties: string[] };
 export type MeasuredNode = { box: { x: number, y: number, width: number, height: number }, styles: Record<string, string> };

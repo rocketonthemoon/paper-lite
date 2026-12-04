@@ -127,6 +127,24 @@ func (t *Tracker) TouchComponents() {
 	tr.Meta.componentsCloned = true
 }
 
+// TouchAddedNodes marks any keys currently in state.Nodes that were not previously touched
+// as newly created (previous value = nil). Useful when a mutation adds nodes directly without Touch.
+func (t *Tracker) TouchAddedNodes() {
+	tr := t.activeTracking
+	if tr == nil {
+		return
+	}
+	state := t.getState()
+	if state == nil {
+		return
+	}
+	for id := range state.Nodes {
+		if _, seen := tr.Touched[id]; !seen {
+			tr.Touched[id] = nil
+		}
+	}
+}
+
 // MarkNodesReplaced marks that doc.Nodes was replaced with a new map during the transaction,
 // prompting EndTracking to diff all keys between tr.Raw and state.Nodes.
 func (t *Tracker) MarkNodesReplaced(prevRaw map[string]*types.Layer) {

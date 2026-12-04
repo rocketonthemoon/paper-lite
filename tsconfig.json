@@ -13,6 +13,6 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["server/**/*.ts", "shared/**/*.ts", "scripts/**/*.ts", "ui/vite.config.ts"],
+  "include": ["shared/root-css.ts", "ui/vite.config.ts"],
   "exclude": ["**/graft/**"]
 }

@@ -1,10 +1,37 @@
-// Shared helpers for tests that run a real weft server in a child process.
-import { spawn } from "node:child_process";
+// Shared helpers for tests that run a real weft Go server in a child process.
+import { execFileSync, spawn } from "node:child_process";
+import fsSync from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const EXE = process.platform === "win32" ? ".exe" : "";
+
+let builtServerBin: string | null = null;
+let builtStdioBin: string | null = null;
+
+function buildGoBin(pkg: string, prefix: string): string {
+  const out = path.join(os.tmpdir(), `${prefix}-${process.pid}${EXE}`);
+  execFileSync("go", ["build", "-o", out, pkg], { cwd: ROOT, stdio: "inherit" });
+  process.once("exit", () => { try { fsSync.rmSync(out, { force: true }); } catch {} });
+  return out;
+}
+
+export function resolveServerBin(): string {
+  const env = process.env.WEFT_SERVER_BIN?.trim();
+  if (env) return env;
+  if (!builtServerBin) builtServerBin = buildGoBin("./cmd/weft", "weft-test-server");
+  return builtServerBin;
+}
+
+export function resolveStdioBin(): string {
+  const env = process.env.WEFT_STDIO_BIN?.trim();
+  if (env) return env;
+  if (!builtStdioBin) builtStdioBin = buildGoBin("./cmd/weft-stdio", "weft-test-stdio");
+  return builtStdioBin;
+}
 
 async function freePort() {
   return new Promise<number>((resolve, reject) => {
@@ -21,13 +48,12 @@ async function freePort() {
 export async function startServer(dataDir: string, extraEnv: Record<string, string> = {}) {
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
-  const serverBin = process.env.WEFT_SERVER_BIN;
-  const child = spawn(serverBin || process.execPath, serverBin ? [] : ["server/index.ts"], {
+  const serverBin = resolveServerBin();
+  const child = spawn(serverBin, [], {
     cwd: ROOT,
     env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: baseUrl, DATA_DIR: dataDir, CHROME_PATH: "", ...extraEnv },
-    stdio: serverBin ? ["ignore", "pipe", "pipe"] : ["ignore", "pipe", "pipe", "ipc"],
+    stdio: ["ignore", "pipe", "pipe"],
   });
-  child.channel?.unref(); // the IPC channel alone must not keep a failed test run alive
   let logs = "";
   child.stdout?.on("data", (d) => { logs += d; });
   child.stderr?.on("data", (d) => { logs += d; });
@@ -38,13 +64,10 @@ export async function startServer(dataDir: string, extraEnv: Record<string, stri
     if (Date.now() > deadline) throw new Error(`Server did not start:\n${logs}`);
     await new Promise<void>((r) => setTimeout(r, 60));
   }
-  // "SIGTERM" means a graceful stop (flush pending writes, then exit). It goes over IPC so it behaves the same on
-  // Windows, where child.kill("SIGTERM") terminates the process without running its signal handlers.
   const stop = (signal: NodeJS.Signals = "SIGKILL") => new Promise<void>((r) => {
     if (child.exitCode !== null) return r();
     child.once("exit", () => r());
-    if (!serverBin && signal === "SIGTERM" && child.connected) child.send("shutdown");
-    else child.kill(signal);
+    child.kill(signal);
   });
   return { baseUrl, child, stop };
 }
@@ -55,7 +78,6 @@ export const api = (base: string) => async (method: string, url: string, body?: 
   if (!res.ok) throw new Error(`${method} ${url} → ${res.status} ${JSON.stringify(data)}`);
   return data;
 };
-
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 

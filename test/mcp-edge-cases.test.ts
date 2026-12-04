@@ -1,14 +1,64 @@
 // Regressions found by driving the MCP tools with odd and edge-case input.
 import test from "node:test";
 import assert from "node:assert/strict";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { Renderer } from "../server/renderer.ts";
 import { mcpCall, startServer } from "./helpers.ts";
+
+function hasChromeBinary(): boolean {
+  const candidates = [
+    process.env.CHROME_PATH,
+    "/usr/local/bin/chrome-headless-shell",
+    "/usr/bin/chromium-headless-shell",
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  ].filter(Boolean) as string[];
+  return candidates.some((p) => fsSync.existsSync(p));
+}
+
+async function connectMcpSession(baseUrl: string, clientInfo: { name: string; version: string }) {
+  const parseRpc = async (res: Response) => {
+    const raw = await res.text();
+    const line = raw.split(/\r?\n/).find((l) => l.startsWith("data: "));
+    return JSON.parse(line ? line.slice(6) : raw);
+  };
+  const initRes = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo } }),
+  });
+  if (!initRes.ok) throw new Error(`initialize failed: ${initRes.status}`);
+  const sessionId = initRes.headers.get("mcp-session-id") || "";
+  await parseRpc(initRes);
+  await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...(sessionId ? { "mcp-session-id": sessionId } : {}) },
+    body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+  });
+  let nextId = 2;
+  const callTool = async ({ name, arguments: args = {} }: { name: string; arguments?: Record<string, unknown> }) => {
+    const res = await fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...(sessionId ? { "mcp-session-id": sessionId } : {}) },
+      body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method: "tools/call", params: { name, arguments: args } }),
+    });
+    const body = await parseRpc(res);
+    if (body.error) throw new Error(body.error.message);
+    return body.result;
+  };
+  const terminateSession = async () => {
+    if (!sessionId) return;
+    await fetch(`${baseUrl}/mcp`, { method: "DELETE", headers: { "mcp-session-id": sessionId } });
+  };
+  const close = async () => {};
+  return { client: { callTool, close }, transport: { sessionId, terminateSession } };
+}
 
 test("MCP edge cases: instances in duplicated containers, artboard sizes and placement, override and patch typos, var loops", { timeout: 60_000 }, async (t) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "pl-edge-"));
@@ -306,12 +356,7 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
 
   await t.test("each MCP connection is its own agent: session id, color, name and outline color", async () => {
     // Same client name and User-Agent, like two Claude Code windows: before, these were one agent.
-    const connect = async () => {
-      const client = new Client({ name: "claude-code", version: "1" });
-      const transport = new StreamableHTTPClientTransport(new URL(`${srv.baseUrl}/mcp`));
-      await client.connect(transport);
-      return { client, transport };
-    };
+    const connect = () => connectMcpSession(srv.baseUrl, { name: "claude-code", version: "1" });
     const [one, two] = [await connect(), await connect()];
     try {
       assert.match(one.transport.sessionId!, /^weft-/);
@@ -344,9 +389,7 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
   });
 
   await t.test("non-Claude and anonymous MCP clients get their own name or fall back to Agent, never Claude", async () => {
-    const client = new Client({ name: "antigravity", version: "1" });
-    const transport = new StreamableHTTPClientTransport(new URL(`${srv.baseUrl}/mcp`));
-    await client.connect(transport);
+    const { client, transport } = await connectMcpSession(srv.baseUrl, { name: "antigravity", version: "1" });
     try {
       const tool = async (name: string, args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name, arguments: args })) as any).content[0].text);
       const n = await tool("create_node", { parentId: a.id, name: "Antigravity Node" });
@@ -404,9 +447,7 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
       ctl.abort();
       return JSON.parse(/event: presence\ndata: (.*)\n/.exec(buf)![1]);
     };
-    const client = new Client({ name: "claude-code", version: "1" });
-    const transport = new StreamableHTTPClientTransport(new URL(`${srv.baseUrl}/mcp`));
-    await client.connect(transport);
+    const { client, transport } = await connectMcpSession(srv.baseUrl, { name: "claude-code", version: "1" });
     try {
       const callTool = async (name: string, args: Record<string, unknown> = {}) => {
         const res: any = await client.callTool({ name, arguments: args });
@@ -796,7 +837,7 @@ test("MCP upload_asset({ url }), audit_artboard overlap ok-gate/backdrop filter,
   assert.equal(served.status, 200);
   assert.equal(Buffer.compare(Buffer.from(await served.arrayBuffer()), pngBytes), 0);
 
-  if (!new Renderer("http://127.0.0.1:1").available) return;
+  if (!hasChromeBinary()) return;
 
   // 2. Non-backdrop overlapping cards keep audit.ok === true even with summary.overlaps === 1
   const abOverlap = await call("create_artboard", { name: "OverlapOk", width: 400, height: 300, styles: { backgroundColor: "#ffffff" } });

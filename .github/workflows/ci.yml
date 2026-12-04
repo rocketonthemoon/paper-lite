@@ -14,10 +14,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  go-checks:
-    name: Go Vet & Tests
+  go-test:
+    name: Go Vet, Tests & Undo Fuzz
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -25,7 +25,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: stable
           cache: false
 
       - name: Run go vet
@@ -34,52 +34,18 @@ jobs:
       - name: Run Go tests with race detector
         run: go test -race ./cmd/... ./internal/...
 
-  lint-and-test:
-    name: Lint, Audit & Automated Tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-          cache: npm
-
-      - name: Install production dependencies
-        run: npm ci
-
-      - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
-
-      - name: Run syntax, CSS/DOM & ESLint checks
-        run: npm run lint
-
-      - name: Type-check (tsc for server, scripts and tests; svelte-check for the editor UI)
-        run: npm run typecheck
-
-      - name: Ensure headless Chromium/Chrome is available
-        run: |
-          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
-            sudo apt-get update && sudo apt-get install -y --no-install-recommends chromium
-          fi
-          which google-chrome chromium chromium-browser || true
-
-      - name: Run unit, integration & browser E2E tests
-        timeout-minutes: 10
-        run: npm test
-
       - name: Fuzz undo / session revert with interleaved agents and user
         timeout-minutes: 5
-        run: npm run fuzz:undo
+        run: go run ./cmd/fuzz-undo
         env:
           SEEDS: "1,2,3,4,5"
           N: "300"
 
-  go-parity:
-    name: Go Server Black-Box Parity & Browser E2E
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./cmd/... ./internal/...
+
+  ui-and-e2e:
+    name: Lint, Audit & Automated Tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -89,7 +55,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: stable
           cache: false
 
       - name: Set up Node.js 22
@@ -98,8 +64,17 @@ jobs:
           node-version: "22"
           cache: npm
 
-      - name: Install dependencies
+      - name: Install UI & test dependencies
         run: npm ci
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Run syntax, CSS/DOM & ESLint checks
+        run: npm run lint
+
+      - name: Type-check shared, tests and editor UI
+        run: npm run typecheck
 
       - name: Ensure headless Chromium/Chrome is available
         run: |
@@ -119,14 +94,6 @@ jobs:
         env:
           WEFT_SERVER_BIN: /tmp/weft-bin
           WEFT_STDIO_BIN: /tmp/weft-stdio-bin
-
-      - name: Fuzz undo / session revert against Go server
-        timeout-minutes: 5
-        run: npm run fuzz:undo
-        env:
-          WEFT_SERVER_BIN: /tmp/weft-bin
-          SEEDS: "1,2,3,4,5"
-          N: "300"
 
   docker-and-trivy:
     name: Container Build, Runtime Smoke Test & Trivy Scan

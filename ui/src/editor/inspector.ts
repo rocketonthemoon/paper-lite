@@ -12,7 +12,7 @@ import { zoomCmd } from "./view.ts";
 import { fontStack, uploadFonts } from "./fonts.ts";
 import { pickAndAddImages, promptAndAddImageFromUrl, promptAndFetchImageToAsset, replaceImageFromFile } from "./imageAdd.ts";
 import { openNewComment } from "./comments.ts";
-import type { Layer } from "../../../server/types.ts";
+import type { Layer } from "../lib/types.ts";
 
 
 // The inspector's fields are rendered by ui/src/components/inspector/*.svelte (same data-* attributes as before);

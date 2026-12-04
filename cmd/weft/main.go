@@ -22,9 +22,35 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "--healthcheck" || os.Args[1] == "-healthcheck") {
+		if err := runHealthcheck(); err != nil {
+			fmt.Fprintf(os.Stderr, "[weft] healthcheck failed: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		log.Fatalf("[weft] %v", err)
 	}
+}
+
+func runHealthcheck() error {
+	port := "3000"
+	if p := strings.TrimSpace(os.Getenv("PORT")); p != "" {
+		if n, err := strconv.Atoi(p); err == nil && n > 0 {
+			port = strconv.Itoa(n)
+		}
+	}
+	cli := &http.Client{Timeout: 3 * time.Second}
+	resp, err := cli.Get("http://127.0.0.1:" + port + "/api/projects")
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("unexpected status %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func run() error {
