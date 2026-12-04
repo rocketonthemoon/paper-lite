@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Weft
+Comment=Self-hosted HTML/CSS design canvas with a live MCP server
+Exec=weft
+Icon=weft
+Terminal=false
+Categories=Graphics;Development;
+StartupWMClass=weft
