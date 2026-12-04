@@ -2,6 +2,7 @@ package renderer
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -456,5 +457,25 @@ func TestDisabledRendererNeverStarts(t *testing.T) {
 	t.Setenv("WEFT_RENDERER", "off")
 	if New("http://127.0.0.1:1", Opts{Candidates: []string{os.Args[0]}}).Available() {
 		t.Fatal("WEFT_RENDERER=off must disable the renderer")
+	}
+}
+
+func TestEvaluateResult(t *testing.T) {
+	for _, tc := range []struct{ raw, want, err string }{
+		{`{"result":{"type":"object","value":{"a":1}}}`, `{"a":1}`, ""},
+		{`{"result":{"type":"undefined"}}`, `null`, ""},
+		{`{"result":{"type":"object","subtype":"error"},"exceptionDetails":{"text":"Uncaught","exception":{"description":"Error: boom"}}}`, "", "Error: boom"},
+		{`{"result":{},"exceptionDetails":{"text":"Uncaught"}}`, "", "evaluate failed"},
+	} {
+		got, err := EvaluateResult(json.RawMessage(tc.raw))
+		if tc.err != "" {
+			if err == nil || err.Error() != tc.err {
+				t.Fatalf("EvaluateResult(%s) error = %v, want %q", tc.raw, err, tc.err)
+			}
+			continue
+		}
+		if err != nil || string(got) != tc.want {
+			t.Fatalf("EvaluateResult(%s) = %s, %v; want %s", tc.raw, got, err, tc.want)
+		}
 	}
 }

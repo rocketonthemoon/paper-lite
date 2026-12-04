@@ -1,4 +1,4 @@
-//go:build !cgo || (!darwin && !linux)
+//go:build !windows && (!cgo || (!darwin && !linux))
 
 package nativerender
 
@@ -11,6 +11,8 @@ import (
 )
 
 const engine = ""
+
+func engineInstalled() bool { return false }
 
 var errUnsupported = errors.New("no built-in web engine renderer on this platform")
 
