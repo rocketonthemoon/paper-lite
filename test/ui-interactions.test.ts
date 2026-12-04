@@ -1452,6 +1452,20 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await sleep(400);
     assert.equal(parseFloat((await nodeBy((n) => n.id === outer)).styles.left), left0 + 10);
 
+    // Ctrl+Z right after arrows (before the nudge was sent) undoes the nudge instead of the step before it, with
+    // the nudge landing afterwards; and the next arrow starts from where the undo left the layer.
+    await ui.key("ArrowRight");
+    await ui.key("ArrowRight");
+    await ui.key("z", 2);
+    await sleep(600);
+    await synced();
+    const afterUndo = parseFloat((await nodeBy((n) => n.id === outer)).styles.left);
+    assert.notEqual(afterUndo, left0 + 12, "the nudge didn't land after the undo");
+    await ui.key("ArrowRight");
+    await waitFor(async () => parseFloat((await nodeBy((n) => n.id === outer)).styles.left) === afterUndo + 1, "the next nudge starts from the undone position");
+    await sleep(400);
+    assert.equal(parseFloat((await nodeBy((n) => n.id === outer)).styles.left), afterUndo + 1);
+
     // Ctrl+Z and Delete while the mouse is down on a layer (a drag about to start) do nothing.
     await ui.key("2", 8); // Shift+2: zoom to the selection so the press lands on it
     await settle();
@@ -1718,6 +1732,16 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     assert.match(before, /Disconnected/);
     await waitFor(() => ui.evalJs(`eventSource !== window.__es && eventSource.readyState === EventSource.OPEN`), "a new connection", 8000);
     await waitFor(async () => /Live/.test(await ui.evalJs(`document.getElementById("live-text").textContent`)), "live again");
+
+    // weft itself stopped while the browser is online: the live connection drops, and edits made meanwhile get one
+    // notice between them, not an error each.
+    await ui.evalJs(`(() => { window.__toasts = []; window.__onToast = () => window.__toasts.push(document.getElementById("toast").textContent); weft.events.addEventListener("toast", window.__onToast); window.__f = window.fetch; window.fetch = (u, o) => (String(u).startsWith("/api/nodes") ? Promise.reject(new TypeError("Failed to fetch")) : window.__f(u, o)); eventSource.dispatchEvent(new Event("error")); return true; })()`);
+    await ui.evalJs(`(async () => { for (let i = 0; i < 4; i++) await api("PATCH", "/api/nodes/x" + i, {}); return true; })()`);
+    const downToasts = await ui.evalJs(`window.__toasts`);
+    assert.equal(downToasts.length, 1, `one notice while weft is unreachable, got ${JSON.stringify(downToasts)}`);
+    assert.match(downToasts[0], /Can't reach weft/);
+    await ui.evalJs(`window.fetch = window.__f; eventSource.dispatchEvent(new Event("open")); weft.events.removeEventListener("toast", window.__onToast); true`);
+    await waitFor(async () => /Connection is back/.test(await toastText()), "back once the live connection reopens");
 
     // Switching away mid-drag (alt-tab, a system dialog) ends the drag instead of leaving the editor busy.
     r = await nodeRect(id);

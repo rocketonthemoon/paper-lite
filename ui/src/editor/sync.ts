@@ -4,7 +4,7 @@ import { store } from "../lib/storage.ts";
 import { desktopAppBindings, folderDisplayName, isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { answerMeasure } from "./measure.ts";
-import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, setOnline, toast, viewKey, world } from "./core.ts";
+import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, setStreamDown, toast, viewKey, world } from "./core.ts";
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, render, renderLayers, resolveVars, rootOf, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel } from "./inspector.ts";
 import { createNode, select, shareSelection, toggleSelected } from "./selection.ts";
@@ -357,12 +357,13 @@ export function connect() {
   es.addEventListener("open", () => {
     reconnectDelay = RECONNECT_MIN_MS;
     live.classList.add("live"); $("#live-text").textContent = "Live · synced";
-    setOnline(true);
+    setStreamDown(false);
     if (ed.S) shareSelection();
   });
   es.addEventListener("error", () => {
     if (myGen !== syncGen) return;
     live.classList.remove("live");
+    setStreamDown(true);
     if (es.readyState !== EventSource.CLOSED) { $("#live-text").textContent = "Reconnecting…"; return; }
     // The browser gives up for good when /events answers with an error status (a 403 after the address
     // changed, a restarted server mid-upgrade). Start a new connection ourselves, backing off up to 30s.

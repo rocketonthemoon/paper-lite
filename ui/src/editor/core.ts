@@ -154,6 +154,13 @@ export function setOnline(up: boolean) {
   else toast("Connection is back");
 }
 export const isOffline = () => offline;
+// Whether the live connection to the server is down. The browser can be online while weft itself is stopped
+// or restarting; then a failed request means "can't reach weft" too, and gets the same single notice.
+let streamDown = false;
+export function setStreamDown(down: boolean) {
+  streamDown = down;
+  if (!down) setOnline(true);
+}
 
 export async function api(method: string, url: string, body?: unknown, { onError, timeoutMs }: { onError?: (status: number, data: { error?: string, needsRestore?: boolean, othersEdits?: number, othersWho?: string[] }) => boolean | undefined | void, timeoutMs?: number } = {}) {
   lastApiError = "";
@@ -174,7 +181,7 @@ export async function api(method: string, url: string, body?: unknown, { onError
     } catch (err) {
       if (ctl.signal.aborted) throw new Error("weft didn't answer in time. Try again.", { cause: err });
       // fetch rejects (TypeError) only when the request never got an answer: the server is down or unreachable.
-      if (!navigator.onLine || offline) { setOnline(false); lastApiError = "offline"; return null; }
+      if (!navigator.onLine || offline || streamDown) { setOnline(false); lastApiError = "offline"; return null; }
       throw new Error("Can't reach weft. Is it still running?", { cause: err });
     } finally {
       clearTimeout(timer);

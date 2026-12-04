@@ -45,6 +45,8 @@ export const ed = {
   // True while the mouse button is held on the canvas. Re-rendering then would swap out the element a gesture is acting
   // on (interact.js grabs it on pointerdown, before busy is set), so live updates wait until release.
   pointerHeld: false,
+  // Bumped when a layer is moved some other way than by arrow keys (drag, resize), which ends a nudge session.
+  moveEpoch: 0,
   spaceDown: false,
   shiftDown: false,
   modDown: false,
