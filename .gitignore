@@ -7,5 +7,7 @@ public/
 desktop/assets/*
 !desktop/assets/.gitkeep
 desktop/build/bin/
+# `go build` binary in the desktop module
+/desktop/desktop
 desktop/wailsjs/
 package.json.md5
