@@ -130,7 +130,15 @@ export function finishEdit(commit: boolean) {
   else render();
 }
 
+// One delete / duplicate at a time: a second press while the first request runs would act on the same (or a
+// stale) selection.
+let removing = false, duplicating = false;
 export async function removeSelected() {
+  if (removing) return;
+  removing = true;
+  try { await removeSelectedNow(); } finally { removing = false; }
+}
+async function removeSelectedNow() {
   if (ed.multi.length) {
     const epoch = ed.selEpoch;
     const ok = await batchEdit(topmostSelected().map((id) => ({ op: "delete", id })));
@@ -145,6 +153,11 @@ export async function removeSelected() {
 
 // Only jump to the new layer if the user hasn't selected something else (or switched tools) while the request ran.
 export async function duplicateSelected() {
+  if (duplicating) return;
+  duplicating = true;
+  try { await duplicateSelectedNow(); } finally { duplicating = false; }
+}
+async function duplicateSelectedNow() {
   if (ed.multi.length) {
     const epoch = ed.selEpoch;
     const res = await batchEdit(topmostSelected().map((id) => ({ op: "duplicate", id })));

@@ -81,7 +81,7 @@ export function setup() {
   // names are not globals).
   for (const [name, get] of Object.entries({
     S: () => ed.S, sel: () => ed.sel, tool: () => ed.tool, view: () => ed.view, hoverId: () => ed.hoverId, editingId: () => ed.editingId,
-    busy: () => ed.busy, pendingRender: () => ed.pendingRender, activeThreadId: () => ed.activeThreadId, projects: () => ed.projects,
+    busy: () => ed.busy, pointerHeld: () => ed.pointerHeld, pendingRender: () => ed.pendingRender, activeThreadId: () => ed.activeThreadId, projects: () => ed.projects,
     comments: () => ed.comments,
   })) Object.defineProperty(window, name, { get, configurable: true });
   Object.assign(window, { interact, app, stage, api, toast, render, select, setTool, openDashboard, openNewComment, renderCommentPins });
