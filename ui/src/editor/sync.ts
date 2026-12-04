@@ -3,7 +3,7 @@
 import { desktopAppBindings, folderDisplayName, isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { answerMeasure } from "./measure.ts";
-import { $, closestTo, GENERIC_FONTS, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, toast, viewKey, world } from "./core.ts";
+import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, toast, viewKey, world } from "./core.ts";
 import { applyView, baseStylesOf, flushViewSave, kebabCss, layerRows, render, renderLayers, resolveVars, rootOf, rulesUsing, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel } from "./inspector.ts";
 import { createNode, select, shareSelection, toggleSelected } from "./selection.ts";
@@ -57,13 +57,18 @@ function applyState(source: string, state: import("./state.ts").Doc) {
   flushViewSave();
   if (prevProject && prevProject !== ed.S.id) expanded.clear();
   ed.sel = null; ed.hoverId = null; ed.pendingSel = ed.pendingSel && ed.S.nodes[ed.pendingSel] ? ed.pendingSel : null;
-  const saved = localStorage.getItem(viewKey() ?? "");
-  if (saved) ed.view = JSON.parse(saved);
+  const saved = parseStored(localStorage.getItem(viewKey() ?? ""), isSavedView);
+  if (saved) ed.view = saved;
   applyView();
   render();
   if (!saved) requestAnimationFrame(() => { const b = worldBounds([...world.children]); if (b) fitTo(b, 1); });
   shareSelection();
 }
+
+const isSavedView = (v: unknown): v is typeof ed.view => {
+  const o = v as { x?: unknown, y?: unknown, z?: unknown } | null;
+  return typeof o === "object" && o !== null && [o.x, o.y, o.z].every((n) => typeof n === "number" && Number.isFinite(n)) && (o.z as number) > 0;
+};
 
 function handleServerEvent(eventName: string, data: any, gen: number) {
   if (gen !== syncGen) return;

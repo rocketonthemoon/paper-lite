@@ -3,6 +3,7 @@
 package components
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -57,7 +58,7 @@ type Deps struct {
 	InsertChild          func(parent *types.Layer, id string, index *int)
 	NextArtboardPosition func(pageID string) (int, int)
 	DefinedClasses       func(classes []string) ([]string, error)
-	Mutate               func(source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error)
+	Mutate               func(ctx context.Context, source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error)
 	SpecTag              func(spec types.LayerSpec) string
 }
 
@@ -1282,7 +1283,7 @@ type CreateResult struct {
 }
 
 // Create registers a new component from either an existing layer subtree or HTML.
-func (e *Engine) Create(opts CreateOptions, source string) (CreateResult, error) {
+func (e *Engine) Create(ctx context.Context, opts CreateOptions, source string) (CreateResult, error) {
 	if source == "" {
 		source = "mcp"
 	}
@@ -1349,7 +1350,7 @@ func (e *Engine) Create(opts CreateOptions, source string) (CreateResult, error)
 	if opts.NodeID != "" {
 		nodeIDs = []string{opts.NodeID}
 	}
-	_, err = e.deps.Mutate(source, func(s *types.Doc) (any, error) {
+	_, err = e.deps.Mutate(ctx, source, func(s *types.Doc) (any, error) {
 		next := maps.Clone(s.Components)
 		if next == nil {
 			next = map[string]types.Component{}
@@ -1401,7 +1402,7 @@ type InstantiateResult struct {
 }
 
 // Instantiate creates a live component instance under parentId (or the active page).
-func (e *Engine) Instantiate(opts InstantiateOptions, source string) (InstantiateResult, error) {
+func (e *Engine) Instantiate(ctx context.Context, opts InstantiateOptions, source string) (InstantiateResult, error) {
 	if source == "" {
 		source = "mcp"
 	}
@@ -1455,7 +1456,7 @@ func (e *Engine) Instantiate(opts InstantiateOptions, source string) (Instantiat
 		rootID string
 		count  int
 	}
-	rawRes, err := e.deps.Mutate(source, func(s *types.Doc) (any, error) {
+	rawRes, err := e.deps.Mutate(ctx, source, func(s *types.Doc) (any, error) {
 		rootID, count := e.InstantiateIntoState(comp, parent.ID, opts.Index, opts.Overrides, opts.Name, &warnings)
 		return instOut{rootID: rootID, count: count}, nil
 	}, map[string]any{"tool": "instantiate_component", "target": comp.ID})
@@ -1537,7 +1538,7 @@ func cloneComponentTree(t types.ComponentTree) types.ComponentTree {
 }
 
 // Update edits a component template (HTML replace, slot removal, appendHtml, or slot patch list) and propagates to instances.
-func (e *Engine) Update(opts UpdateOptions, source string) (UpdateResult, error) {
+func (e *Engine) Update(ctx context.Context, opts UpdateOptions, source string) (UpdateResult, error) {
 	if source == "" {
 		source = "mcp"
 	}
@@ -1762,7 +1763,7 @@ func (e *Engine) Update(opts UpdateOptions, source string) (UpdateResult, error)
 	}
 
 	var stats PropagateStats
-	_, err = e.deps.Mutate(source, func(s *types.Doc) (any, error) {
+	_, err = e.deps.Mutate(ctx, source, func(s *types.Doc) (any, error) {
 		next := maps.Clone(s.Components)
 		if next == nil {
 			next = map[string]types.Component{}
@@ -1822,7 +1823,7 @@ type RemoveResult struct {
 }
 
 // Remove deletes a component definition and optionally detaches all instances.
-func (e *Engine) Remove(opts RemoveOptions, source string) (RemoveResult, error) {
+func (e *Engine) Remove(ctx context.Context, opts RemoveOptions, source string) (RemoveResult, error) {
 	if source == "" {
 		source = "mcp"
 	}
@@ -1837,7 +1838,7 @@ func (e *Engine) Remove(opts RemoveOptions, source string) (RemoveResult, error)
 	}
 
 	detachedInstances := 0
-	_, err := e.deps.Mutate(source, func(s *types.Doc) (any, error) {
+	_, err := e.deps.Mutate(ctx, source, func(s *types.Doc) (any, error) {
 		nextComps := maps.Clone(s.Components)
 		delete(nextComps, comp.ID)
 		s.Components = nextComps

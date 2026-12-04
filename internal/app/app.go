@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net"
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -85,7 +87,6 @@ type App struct {
 	docMu                 sync.Mutex
 	state                 *types.Doc
 	publishedState        atomic.Pointer[types.Doc]
-	activeCtx             context.Context
 	deferredLinkedParents map[string]struct{}
 
 	fontsRev  atomic.Int64
@@ -309,8 +310,7 @@ func New(cfg Config) (*App, error) {
 		TouchNode:       a.History.TouchNode,
 		TouchIcons:      a.History.TouchIcons,
 		TouchComponents: a.History.TouchComponents,
-		Mutate: func(source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error) {
-			ctx := a.currentCtx()
+		Mutate: func(ctx context.Context, source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error) {
 			var out any
 			err := a.History.Mutate(ctx, source, func(s *types.Doc) error {
 				res, err := fn(s)
@@ -338,8 +338,7 @@ func New(cfg Config) (*App, error) {
 		InsertChild:          a.insertChildLocked,
 		NextArtboardPosition: a.nextArtboardPositionTupleLocked,
 		DefinedClasses:       a.DesignSystem.DefinedClasses,
-		Mutate: func(source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error) {
-			ctx := a.currentCtx()
+		Mutate: func(ctx context.Context, source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error) {
 			var out any
 			err := a.History.Mutate(ctx, source, func(s *types.Doc) error {
 				res, err := fn(s)
@@ -385,7 +384,7 @@ func New(cfg Config) (*App, error) {
 	})
 	a.Preview = preview.New(a.Export)
 
-	renderBase := fmt.Sprintf("http://127.0.0.1:%d", cfg.Port)
+	renderBase := "http://" + net.JoinHostPort(RenderHost(cfg.Host), strconv.Itoa(cfg.Port))
 	a.Renderer = renderer.New(renderBase, renderer.Opts{
 		ChromePath:   cfg.ChromePath,
 		ChromeFlags:  cfg.ChromeFlags,
@@ -400,6 +399,18 @@ func New(cfg Config) (*App, error) {
 	})
 
 	return a, nil
+}
+
+// RenderHost is the address headless Chrome uses to load /render pages from this server, given the host the
+// server listens on. Wildcard and localhost listeners are reached over IPv4 loopback; a server bound to one
+// specific address (::1, a LAN IP) is only reachable there, so Chrome must use that address too.
+func RenderHost(listenHost string) string {
+	h := strings.Trim(strings.TrimSpace(listenHost), "[]")
+	switch strings.ToLower(h) {
+	case "", "0.0.0.0", "::", "localhost":
+		return "127.0.0.1"
+	}
+	return h
 }
 
 // Config returns the resolved App configuration.
@@ -505,17 +516,7 @@ func (a *App) StateSnapshot() *types.Doc {
 func (a *App) WithDoc(ctx context.Context, fn func(doc *types.Doc) error) error {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prevCtx := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prevCtx }()
 	return fn(a.state)
-}
-
-func (a *App) currentCtx() context.Context {
-	if a.activeCtx != nil {
-		return a.activeCtx
-	}
-	return context.Background()
 }
 
 func (a *App) publishSnapshotLocked() {
@@ -855,9 +856,6 @@ func (a *App) AnswerTabMeasure(id string, version int, result map[string]any) bo
 func (a *App) OpenProject(ctx context.Context, id, source string) (*types.Doc, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 	return a.Projects.OpenProject(ctx, id, source)
 }
 
@@ -865,9 +863,6 @@ func (a *App) OpenProject(ctx context.Context, id, source string) (*types.Doc, e
 func (a *App) CreateProject(ctx context.Context, name string, opts projects.CreateProjectOpts) (projects.ProjectRef, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 	return a.Projects.CreateProject(ctx, name, opts)
 }
 
@@ -889,9 +884,6 @@ func (a *App) DuplicateProject(ctx context.Context, id, name string) (projects.P
 func (a *App) DeleteProject(ctx context.Context, id, source string) (string, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 	return a.Projects.DeleteProject(ctx, id, source)
 }
 
@@ -899,9 +891,6 @@ func (a *App) DeleteProject(ctx context.Context, id, source string) (string, err
 func (a *App) StepHistory(ctx context.Context, source, direction string) bool {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 	return a.History.StepHistory(source, direction)
 }
 
@@ -909,9 +898,6 @@ func (a *App) StepHistory(ctx context.Context, source, direction string) bool {
 func (a *App) AgentHistoryStep(ctx context.Context, direction string, includeUserEdits, includeOtherAgentsEdits bool) (history.AgentStepResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 	return a.History.AgentHistoryStep(ctx, direction, includeUserEdits, includeOtherAgentsEdits)
 }
 
@@ -933,9 +919,6 @@ func (a *App) UndoLastAgentRun(ctx context.Context, source string) history.UndoL
 func (a *App) RestoreCheckpoint(ctx context.Context, id, source string) (history.CheckpointRef, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 	return a.History.RestoreCheckpointByID(ctx, id, source)
 }
 
@@ -943,9 +926,6 @@ func (a *App) RestoreCheckpoint(ctx context.Context, id, source string) (history
 func (a *App) RestoreCheckpointForMCP(ctx context.Context, id string, force bool) (history.CheckpointRef, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 	return a.History.RestoreCheckpointForMCP(ctx, id, force)
 }
 
@@ -953,9 +933,6 @@ func (a *App) RestoreCheckpointForMCP(ctx context.Context, id string, force bool
 func (a *App) RevertActivitySession(ctx context.Context, sid, mode string, force bool, source string) (history.SessionRevertResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 	return a.History.RevertActivitySession(ctx, sid, mode, force, source)
 }
 
@@ -963,9 +940,6 @@ func (a *App) RevertActivitySession(ctx context.Context, sid, mode string, force
 func (a *App) UpdateRootCss(ctx context.Context, opts designsystem.UpdateRootCssOptions, source string) (map[string]any, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 	return a.DesignSystem.UpdateRootCss(ctx, opts, source)
 }
 
@@ -973,9 +947,6 @@ func (a *App) UpdateRootCss(ctx context.Context, opts designsystem.UpdateRootCss
 func (a *App) ImportRootCss(ctx context.Context, opts designsystem.ImportRootCssOptions, source string) (map[string]any, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 	return a.DesignSystem.ImportRootCss(ctx, opts, source)
 }
 
@@ -983,9 +954,6 @@ func (a *App) ImportRootCss(ctx context.Context, opts designsystem.ImportRootCss
 func (a *App) ApplyDesignTokens(ctx context.Context, opts designsystem.ApplyDesignTokensOptions, source string) (map[string]any, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 	return a.DesignSystem.ApplyDesignTokens(ctx, opts, source)
 }
 
@@ -993,60 +961,42 @@ func (a *App) ApplyDesignTokens(ctx context.Context, opts designsystem.ApplyDesi
 func (a *App) RegisterIcons(ctx context.Context, opts designsystem.RegisterIconsOptions, source string) (map[string]any, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
-	return a.DesignSystem.RegisterIcons(opts, source)
+	return a.DesignSystem.RegisterIcons(ctx, opts, source)
 }
 
 // DeleteIcon removes an SVG icon under the document lock.
 func (a *App) DeleteIcon(ctx context.Context, name, source string) (map[string]any, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
-	return a.DesignSystem.DeleteIcon(name, source)
+	return a.DesignSystem.DeleteIcon(ctx, name, source)
 }
 
 // CreateComponent creates or updates a reusable component under the document lock.
 func (a *App) CreateComponent(ctx context.Context, opts components.CreateOptions, source string) (components.CreateResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
-	return a.Components.Create(opts, source)
+	return a.Components.Create(ctx, opts, source)
 }
 
 // InstantiateComponent instantiates a component under the document lock.
 func (a *App) InstantiateComponent(ctx context.Context, opts components.InstantiateOptions, source string) (components.InstantiateResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
-	return a.Components.Instantiate(opts, source)
+	return a.Components.Instantiate(ctx, opts, source)
 }
 
 // UpdateComponent updates a component template and propagates changes to instances under the document lock.
 func (a *App) UpdateComponent(ctx context.Context, opts components.UpdateOptions, source string) (components.UpdateResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
-	return a.Components.Update(opts, source)
+	return a.Components.Update(ctx, opts, source)
 }
 
 // RemoveComponent deletes a component definition under the document lock.
 func (a *App) RemoveComponent(ctx context.Context, opts components.RemoveOptions, source string) (components.RemoveResult, error) {
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
-	return a.Components.Remove(opts, source)
+	return a.Components.Remove(ctx, opts, source)
 }
 
 // Selection returns the UI selection filtered to layers still present in the open project.
@@ -1074,6 +1024,10 @@ func (a *App) FocusNodes(ctx context.Context, ids []string, zoom bool) error {
 		return nil
 	}
 	a.docMu.Lock()
+	if err := a.requireDocLocked(); err != nil {
+		a.docMu.Unlock()
+		return err
+	}
 	page, err := a.pageOfLocked(ids[0])
 	if err != nil {
 		a.docMu.Unlock()
@@ -1248,9 +1202,6 @@ func (a *App) ReplaceState(ctx context.Context, raw map[string]any, source strin
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 
 	stateName := ""
 	stateID := ""

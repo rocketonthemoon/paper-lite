@@ -92,7 +92,7 @@ PRs are independent unless a dependency is noted. Land them in the order listed.
 
 **Files:** `internal/app/canvas.go`, `internal/app/app.go`, `ui/src/editor/sync.ts`
 
-1. **`AuditArtboards` mutates cached reports:** `AuditCache.Get` returns the shared map, then `rep["artboardId"] = …` and `explainAuditLocked(rep)` write layer and parent names into it. Later cache hits carry stale names from an older doc. **Fix:** deep-clone on `Get` (or store immutable JSON bytes) and annotate the clone.
+1. ~~**`AuditArtboards` mutates cached reports.**~~ *Not a bug:* `cache.NewAuditCache` deep-copies values (a JSON round trip) on both `Get` and `Set`, so annotating a returned report never touches the cache. Found while writing the regression test for this PR.
 2. **Audit key vs. content drift:** the content key is computed under `docMu`, but Chrome renders `/render/:id` later. If the doc changed in between, the cache stores a newer render under the older key. Fetch the render HTML along with the key (or re-check the key after the audit, and skip caching on a mismatch).
 3. **Missing `activeCtx` propagation:** `RenameProject`, `DuplicateProject`, `JumpHistory`, `UndoLastAgentRun`, `SaveCheckpoint` and the comment wrappers don't set `a.activeCtx`. Components or design-system mutations triggered from them lose MCP agent attribution. Better, **remove the `activeCtx` field entirely**: pass `ctx` explicitly through `Deps.Mutate(ctx, …)`. A context stored in a struct is fragile.
 4. **Duplicated `SwitchPage` / `switchPageLocked`:** make `SwitchPage` call the locked variant. It also calls `Presence.SetUISelection` and SSE sends while holding `docMu`; check for lock-order issues.

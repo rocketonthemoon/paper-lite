@@ -69,11 +69,9 @@ func run() error {
 		host = "127.0.0.1"
 	}
 
-	port := 3000
-	if rawPort := strings.TrimSpace(os.Getenv("PORT")); rawPort != "" {
-		if p, err := strconv.Atoi(rawPort); err == nil && p >= 0 {
-			port = p
-		}
+	port, err := parsePort(os.Getenv("PORT"))
+	if err != nil {
+		return err
 	}
 
 	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
@@ -213,4 +211,18 @@ func readPackageVersion(path string) string {
 		return pkg.Version
 	}
 	return "0.3.0"
+}
+
+// parsePort reads $PORT: empty means 3000, 0 means any free port. A typo used to fall back to 3000 silently,
+// so the server came up somewhere other than where the user (and their MCP config) expected.
+func parsePort(raw string) (int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 3000, nil
+	}
+	p, err := strconv.Atoi(raw)
+	if err != nil || p < 0 || p > 65535 {
+		return 0, fmt.Errorf("invalid PORT %q: use a number from 0 to 65535 (0 picks a free port)", raw)
+	}
+	return p, nil
 }
