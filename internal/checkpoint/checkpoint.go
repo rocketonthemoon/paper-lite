@@ -342,6 +342,7 @@ func NewRepo(gitdir, remoteFile string) *Repo {
 
 // WaitIdle waits until any in-flight git operation on this Repo has completed.
 func (r *Repo) WaitIdle() {
+	//lint:ignore SA2001 taking the lock is the wait; there is nothing to do while holding it
 	r.mu.Lock()
 	r.mu.Unlock()
 }

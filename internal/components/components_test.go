@@ -18,8 +18,7 @@ func newTestEngine() (*Engine, *types.Doc, *history.Tracker) {
 	doc := model.EmptyProject("proj0001", "CompTest")
 	tr := history.NewTracker(func() *types.Doc { return &doc })
 
-	var engine *Engine
-	engine = New(Deps{
+	engine := New(Deps{
 		GetState:  func() *types.Doc { return &doc },
 		PeekNodes: tr.PeekNodes,
 		TouchNode: tr.Touch,

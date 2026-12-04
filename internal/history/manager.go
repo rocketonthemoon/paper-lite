@@ -282,8 +282,6 @@ type Manager struct {
 	lastCheckpointHistoryKey string
 	pendingSessionTitles     map[string]string
 	batchDepth               int
-	batchTr                  *Tracking
-	batchStartCpID           *string
 
 	pcMu           sync.Mutex
 	pendingCommits map[string]*pendingCommit
