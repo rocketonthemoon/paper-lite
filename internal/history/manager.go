@@ -243,8 +243,14 @@ type Deps struct {
 	LayerCountOf         func(doc *types.Doc) int
 	Persist              func(touchUpdatedAt bool)
 	BroadcastPatch       func(source string, ids []string, baseVersion int)
-	SendEvent            func(event string, data any)
-	OpenProject          func(ctx context.Context, id, source string) (*types.Doc, error)
+	// Publish, when set, publishes the read-only snapshot after a step: with the step's patch (only the
+	// layers it names changed) or nil after undo/redo/jump (publish everything).
+	Publish func(patch *types.Patch)
+	// BroadcastPatchChanges, when set, replaces BroadcastPatch after a commit: the step already says whether
+	// rootCss / components changed, so the hub needn't re-encode them to find out.
+	BroadcastPatchChanges func(source string, ids []string, baseVersion int, rootCssChanged, componentsChanged bool)
+	SendEvent             func(event string, data any)
+	OpenProject           func(ctx context.Context, id, source string) (*types.Doc, error)
 }
 
 type closedHistory struct {
@@ -1731,6 +1737,10 @@ func (m *Manager) commit(ctx context.Context, source string, patch types.Patch, 
 	}
 	m.recordSessionActivity(ctx, meta, histSource, tool, artboard, startCpID, at)
 
+	// Publish before Persist: an unthrottled write serialises the published snapshot right away.
+	if m.deps.Publish != nil {
+		m.deps.Publish(&patch)
+	}
 	if m.deps.Persist != nil {
 		m.deps.Persist(true)
 	}
@@ -1738,7 +1748,11 @@ func (m *Manager) commit(ctx context.Context, source string, patch types.Patch, 
 	for id := range patch.After.Nodes {
 		afterIDs = append(afterIDs, id)
 	}
-	if m.deps.BroadcastPatch != nil {
+	if m.deps.BroadcastPatchChanges != nil {
+		cssChanged := (patch.Before.Meta != nil && patch.Before.Meta.RootCss != nil) || (patch.After.Meta != nil && patch.After.Meta.RootCss != nil)
+		compsChanged := (patch.Before.Meta != nil && patch.Before.Meta.Components != nil) || (patch.After.Meta != nil && patch.After.Meta.Components != nil)
+		m.deps.BroadcastPatchChanges(source, afterIDs, state.Version-1, cssChanged, compsChanged)
+	} else if m.deps.BroadcastPatch != nil {
 		m.deps.BroadcastPatch(source, afterIDs, state.Version-1)
 	}
 	m.SendHistory()
@@ -1786,6 +1800,9 @@ func (m *Manager) afterHistoryMove(source string, touched []string) {
 		step = 1
 	}
 	commentsChanged := m.syncCommentsWithState(step)
+	if m.deps.Publish != nil {
+		m.deps.Publish(nil) // undo/redo/jump can span many steps: publish a full snapshot
+	}
 	if m.deps.Persist != nil {
 		m.deps.Persist(true)
 	}

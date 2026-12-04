@@ -19,6 +19,7 @@ import (
 func newTestApp(t *testing.T, opts ...func(*Config)) *App {
 	t.Helper()
 	cfg := Config{
+		VerifySnapshots:   true,
 		DataDir:           t.TempDir(),
 		PersistThrottleMs: -1, // immediate disk writes for deterministic tests
 		TabMeasureMs:      80,

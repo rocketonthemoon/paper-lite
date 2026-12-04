@@ -25,6 +25,7 @@ func setupTestServer(t *testing.T) (*app.App, *httptest.Server) {
 		"index.html": {Data: []byte("<!doctype html><html><body>weft-ui</body></html>")},
 	}
 	a, err := app.New(app.Config{
+		VerifySnapshots:   true,
 		DataDir:           t.TempDir(),
 		Host:              "127.0.0.1",
 		Port:              3000,
@@ -405,8 +406,9 @@ func TestRuntimeEndpoint(t *testing.T) {
 
 func TestCORSHeaderForAllowedOrigin(t *testing.T) {
 	a, err := app.New(app.Config{
-		DataDir:      t.TempDir(),
-		AllowedHosts: []string{"wails.localhost"},
+		VerifySnapshots: true,
+		DataDir:         t.TempDir(),
+		AllowedHosts:    []string{"wails.localhost"},
 	})
 	if err != nil {
 		t.Fatalf("app.New: %v", err)

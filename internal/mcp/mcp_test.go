@@ -32,6 +32,7 @@ var expectedTools = []string{
 func newTestApp(t *testing.T, opts ...func(*app.Config)) *app.App {
 	t.Helper()
 	cfg := app.Config{
+		VerifySnapshots:   true,
 		DataDir:           t.TempDir(),
 		PersistThrottleMs: -1,
 		TabMeasureMs:      -1,

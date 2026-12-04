@@ -18,6 +18,7 @@ import (
 
 func TestRelayEndToEnd(t *testing.T) {
 	a, err := app.New(app.Config{
+		VerifySnapshots:   true,
 		DataDir:           t.TempDir(),
 		PersistThrottleMs: -1,
 		TabMeasureMs:      -1,
@@ -124,6 +125,7 @@ func TestRelayEndToEnd(t *testing.T) {
 
 func TestRelaySSEModeAndOfflineError(t *testing.T) {
 	a, err := app.New(app.Config{
+		VerifySnapshots:   true,
 		DataDir:           t.TempDir(),
 		PersistThrottleMs: -1,
 		TabMeasureMs:      -1,
