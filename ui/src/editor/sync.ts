@@ -4,7 +4,7 @@ import { desktopAppBindings, folderDisplayName, isDesktop, publicOrigin } from "
 import { ed } from "./state.ts";
 import { answerMeasure } from "./measure.ts";
 import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, toast, viewKey, world } from "./core.ts";
-import { applyView, baseStylesOf, flushViewSave, kebabCss, layerRows, render, renderLayers, resolveVars, rootOf, rulesUsing, setViewportOverride, updateOverlay } from "./render.ts";
+import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, render, renderLayers, resolveVars, rootOf, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel } from "./inspector.ts";
 import { createNode, select, shareSelection, toggleSelected } from "./selection.ts";
 import { fitTo, worldBounds } from "./view.ts";
@@ -41,6 +41,8 @@ let desktopEventsRegistered = false;
 let desktopSnapshotPending = false;
 // Events that change S are applied one at a time, so a resync (below) can't interleave with a patch.
 let syncChain: Promise<unknown> = Promise.resolve();
+let lastResync = -Infinity;
+const RESYNC_SPACING_MS = 250;
 const serially = (fn: () => unknown) => { syncChain = syncChain.then(fn).catch((err) => console.error("[weft] sync", err)); };
 const historyEl = $("#history-panel");
 function renderHistory() {
@@ -53,7 +55,7 @@ function applyState(source: string, state: import("./state.ts").Doc) {
   ed.S = state;
   if (!dashEl.hidden) $("#dash-back-label").textContent = "Back to canvas";
   if (source === "mcp") toast("Updated by agent (MCP)");
-  if (viewKey() === prevKey) return render();
+  if (viewKey() === prevKey) return scheduleRender(); // same page: coalesce a burst of patches into one frame
   flushViewSave();
   if (prevProject && prevProject !== ed.S.id) expanded.clear();
   ed.sel = null; ed.hoverId = null; ed.pendingSel = ed.pendingSel && ed.S.nodes[ed.pendingSel] ? ed.pendingSel : null;
@@ -88,6 +90,13 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
         const p = data;
         if (!ed.S || ed.S.id !== p.id || ed.S.version !== p.baseVersion) {
           if (ed.S && ed.S.id === p.id && p.version <= ed.S.version) return; // already have this (e.g. after a resync)
+          // Behind: reload the whole document. Wait briefly first when the last reload was recent, so a burst
+          // of patches with gaps costs one fetch, not one per gap; patches queued meanwhile run after it and
+          // are dropped above if the reload already includes them.
+          const sinceResync = performance.now() - lastResync;
+          if (sinceResync < RESYNC_SPACING_MS) await new Promise((r) => setTimeout(r, RESYNC_SPACING_MS - sinceResync));
+          if (gen !== syncGen) return;
+          lastResync = performance.now();
           const full = await api("GET", "/api/state");
           if (gen !== syncGen) return;
           if (full) applyState(p.source, full);
@@ -134,7 +143,7 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
     }
     // After any patches already received, so the answer reflects the version the server asked about.
     case "measure":
-      serially(() => { if (gen === syncGen && data) answerMeasure(data); });
+      serially(() => { if (gen === syncGen && data) { flushRender(); answerMeasure(data); } });
       break;
     case "presence": {
       if (!data) break;

@@ -251,7 +251,8 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     while (Date.now() < end) {
       srv0 = await state();
       ui0 = await ui.evalJs("S ? { id: S.id, version: S.version } : null");
-      if (ui0 && ui0.id === srv0.id && ui0.version === srv0.version) return;
+      // Patches update S at once and paint on the next animation frame: let that frame run too.
+      if (ui0 && ui0.id === srv0.id && ui0.version === srv0.version) return ui.evalJs("new Promise((r) => requestAnimationFrame(() => setTimeout(() => r(true))))");
       await sleep(40);
     }
     assert.fail(`UI never caught up with the server (ui ${JSON.stringify(ui0)} vs server ${JSON.stringify({ id: srv0?.id, version: srv0?.version })})`);
@@ -542,7 +543,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const node = async () => (await state()).nodes[tile.id];
     const root = async () => (await state()).rootCss;
     const rule = async (selector: string, media?: string) => (await root()).rules.find((r) => r.selector === selector && (r.media || "") === (media || ""));
-    const cs = (id, prop) => ui.evalJs(`getComputedStyle(document.querySelector('#world [data-node-id="${id}"]')).${prop}`);
+    const cs = (id, prop) => ui.evalJs(`(() => { const el = document.querySelector('#world [data-node-id="${id}"]'); return el ? getComputedStyle(el).${prop} : null; })()`);
     const applyRoot = (css) => ui.evalJs(`(() => { const ta = document.getElementById("root-css"); ta.value = ${JSON.stringify(css)}; document.querySelector('[data-action="apply-root-css"]').click(); return true; })()`);
     const css1 = `:root {
   --brand: #0000ff;

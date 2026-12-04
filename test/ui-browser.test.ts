@@ -510,8 +510,10 @@ test("browser: edits arrive as patches and only changed canvas elements are rebu
   const items = (await rest("GET", "/api/state")).nodes[list].children;
 
   await cdp.send("Page.navigate", { url: srv.baseUrl });
+  // Patches update S at once and render on the next animation frame, so a wait also lets that frame paint.
+  const painted = () => cdp.evalJs("new Promise((r) => requestAnimationFrame(() => setTimeout(() => r(true))))");
   const waitFor = async (expr: string, label?: string) => {
-    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) return; await sleep(50); }
+    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) { await painted(); return; } await sleep(50); }
     assert.fail(`timed out waiting for ${label}`);
   };
   await waitFor(`document.querySelectorAll('#world [data-node-id]').length >= 42 && document.querySelector("#live.live")`, "canvas + live");
