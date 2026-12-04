@@ -1,6 +1,7 @@
 // Selection, inline text editing, creating / duplicating / deleting layers, and the current tool.
 import { ed } from "./state.ts";
-import { nodeOf, api, elOf, expanded, isTextNode, markSelected, patch, saveExpanded, selectedIds, stage, topmostSelected } from "./core.ts";
+import { nodeOf, api, elOf, expanded, isTextNode, markSelected, patch, saveExpanded, selectedIds, stage, toast, topmostSelected } from "./core.ts";
+import { confirmAction } from "./modals.ts";
 import { markStale, render, renderLayers, updateOverlay } from "./render.ts";
 import { renderInspector } from "./inspector.ts";
 
@@ -126,8 +127,20 @@ export function finishEdit(commit: boolean) {
   const text = el ? el.innerText.replace(/\n$/, "") : ed.editOriginal;
   if (el) { el.contentEditable = "false"; el.classList.remove("editing"); markStale(el); }
   getSelection()?.removeAllRanges();
-  if (commit && text !== ed.editOriginal) patch(id, { text });
-  else render();
+  if (!commit || text === ed.editOriginal) return render();
+  // Another tab or an agent can change (or delete) the layer while it is being typed into: the canvas holds
+  // their update back until the edit ends, so say so instead of silently overwriting it.
+  const now = ed.S?.nodes[id];
+  if (!now) { toast("That layer was deleted while you were editing it"); return render(); }
+  if ((now.text ?? "") !== ed.editOriginal) {
+    const theirs = now.text ?? "";
+    void confirmAction(`Someone else changed this text while you were typing. It now reads “${theirs.length > 80 ? `${theirs.slice(0, 80)}…` : theirs}”. Replace it with your text?`, { title: "Text changed meanwhile", okText: "Use mine" }).then((ok) => {
+      if (ok && ed.S?.nodes[id]) patch(id, { text });
+      else render();
+    });
+    return;
+  }
+  patch(id, { text });
 }
 
 // One delete / duplicate at a time: a second press while the first request runs would act on the same (or a

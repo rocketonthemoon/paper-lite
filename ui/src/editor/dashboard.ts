@@ -144,9 +144,20 @@ export function promptNewProject() {
   });
 }
 
+// One open at a time: a second click while the first project loads is ignored, instead of the dashboard
+// closing on the first project and then switching again under the user.
+let openingProject = false;
 export async function openProjectFromDash(id: string) {
-  if (id !== ed.S?.id) await api("POST", `/api/projects/${encodeURIComponent(id)}/open`);
-  openDashboard(false);
+  if (openingProject) return;
+  openingProject = true;
+  dashEl.setAttribute("aria-busy", "true");
+  try {
+    if (id !== ed.S?.id && !(await api("POST", `/api/projects/${encodeURIComponent(id)}/open`))) return;
+    openDashboard(false);
+  } finally {
+    openingProject = false;
+    dashEl.removeAttribute("aria-busy");
+  }
 }
 
 // A card's menu button (../components/dashboard/DashContent.svelte): open the menu (DashMenu.svelte) below it.
