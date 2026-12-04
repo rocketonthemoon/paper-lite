@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -225,7 +226,59 @@ func ValidateRemoteURL(raw string) (string, error) {
 	if u.User != nil && (u.User.Username() != "" || func() bool { _, has := u.User.Password(); return has }()) {
 		return "", NewGitError(400, "Put the token in the token field, not in the URL")
 	}
+	if !local {
+		if err := checkRemoteHost(host); err != nil {
+			return "", err
+		}
+	}
 	return u.String(), nil
+}
+
+// RemoteTimeout bounds one push or pull. Push and Pull hold the repo lock, which checkpoint commits also
+// need, so a remote that stops answering must not hold it forever.
+var RemoteTimeout = 60 * time.Second
+
+// AllowPrivateRemotesEnv, set to 1, lets a remote resolve to a private-network address (a Gitea or
+// GitLab on the LAN). Link-local addresses such as the cloud metadata service stay refused.
+const AllowPrivateRemotesEnv = "WEFT_ALLOW_PRIVATE_GIT_REMOTES"
+
+// lookupHost resolves a remote's host name; a variable so tests can stub DNS.
+var lookupHost = func(host string) ([]netip.Addr, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+// checkRemoteHost refuses remotes on link-local, multicast or unspecified addresses and, unless
+// WEFT_ALLOW_PRIVATE_GIT_REMOTES=1, on private networks: the saved token is sent to that host, so a remote
+// URL must not be a way to reach internal services. Loopback is handled by the caller (always allowed).
+// A name that doesn't resolve is allowed here; the push or pull then fails with the git host's error.
+func checkRemoteHost(host string) error {
+	var addrs []netip.Addr
+	if a, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+		addrs = []netip.Addr{a}
+	} else if resolved, lerr := lookupHost(host); lerr == nil {
+		addrs = resolved
+	}
+	allowPrivate := os.Getenv(AllowPrivateRemotesEnv) == "1"
+	for _, a := range addrs {
+		a = a.Unmap()
+		switch {
+		case a.IsLoopback():
+			continue
+		case a.IsLinkLocalUnicast(), a.IsLinkLocalMulticast(), a.IsMulticast(), a.IsUnspecified(), a.IsInterfaceLocalMulticast():
+			return NewGitError(400, fmt.Sprintf("Refusing a git remote on a link-local or reserved address (%s)", a))
+		case isPrivateNet(a) && !allowPrivate:
+			return NewGitError(400, fmt.Sprintf("Refusing a git remote on a private network address (%s). Set %s=1 to allow remotes on your LAN.", a, AllowPrivateRemotesEnv))
+		}
+	}
+	return nil
+}
+
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+func isPrivateNet(a netip.Addr) bool {
+	return a.IsPrivate() || cgnat.Contains(a)
 }
 
 func remoteError(err error, action string, hasToken bool) *GitError {
@@ -914,6 +967,9 @@ func (r *Repo) PublicRemote() (types.RemoteStatus, error) {
 
 // SetRemote updates and persists `.remote.json` with mode 0600, keeping the previous token if omitted for the same URL.
 func (r *Repo) SetRemote(p SetRemoteParams) (types.RemoteStatus, error) {
+	// Under the repo lock so it can't interleave with Push/Pull's read-modify-write of the same file.
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	prev, err := r.ReadRemote()
 	if err != nil {
 		return types.RemoteStatus{}, err
@@ -987,6 +1043,8 @@ func (r *Repo) SetRemote(p SetRemoteParams) (types.RemoteStatus, error) {
 
 // ClearRemote deletes `.remote.json` and returns a disconnected status.
 func (r *Repo) ClearRemote() (types.RemoteStatus, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if err := os.Remove(r.remoteFile); err != nil && !os.IsNotExist(err) {
 		return types.RemoteStatus{}, err
 	}
@@ -1040,6 +1098,8 @@ func (r *Repo) remoteOptsLocked() (*git.Repository, *RemoteConfig, transport.Aut
 
 // Push uploads local `main` commits to the configured origin remote.
 func (r *Repo) Push(ctx context.Context) (PushResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, RemoteTimeout)
+	defer cancel()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -1076,6 +1136,8 @@ func (r *Repo) Push(ctx context.Context) (PushResult, error) {
 
 // Pull fetches origin's `main` branch and fast-forwards or creates a merge commit preserving local content.
 func (r *Repo) Pull(ctx context.Context) (PullResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, RemoteTimeout)
+	defer cancel()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 

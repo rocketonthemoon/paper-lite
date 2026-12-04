@@ -2379,7 +2379,11 @@ func (m *Manager) refreshRemote(projectID string) {
 	if state == nil || state.ID != projectID || m.deps.RepoOf == nil {
 		return
 	}
-	rem, err := m.deps.RepoOf(projectID).PublicRemote()
+	repo := m.deps.RepoOf(projectID)
+	if repo == nil {
+		return
+	}
+	rem, err := repo.PublicRemote()
 	if err != nil {
 		return
 	}
@@ -2389,10 +2393,29 @@ func (m *Manager) refreshRemote(projectID string) {
 	m.SendHistory()
 }
 
+// activeRepo returns the open project's id and checkpoint repo, or a 409 when no project is open.
+func (m *Manager) activeRepo() (string, *checkpoint.Repo, error) {
+	state := m.stateSnapshot()
+	if state == nil || state.ID == "" {
+		return "", nil, model.NewHttpError(409, "No project is open")
+	}
+	if m.deps.RepoOf == nil {
+		return "", nil, model.NewHttpError(500, "Checkpoints are not available")
+	}
+	repo := m.deps.RepoOf(state.ID)
+	if repo == nil {
+		return "", nil, model.NewHttpError(500, fmt.Sprintf("No checkpoint repository for project %q", state.ID))
+	}
+	return state.ID, repo, nil
+}
+
 // GitStatus returns the remote status, branch, and checkpoint count for the active project.
 func (m *Manager) GitStatus() (GitStatusResponse, error) {
-	state := m.stateSnapshot()
-	rem, err := m.deps.RepoOf(state.ID).PublicRemote()
+	_, repo, err := m.activeRepo()
+	if err != nil {
+		return GitStatusResponse{}, err
+	}
+	rem, err := repo.PublicRemote()
 	if err != nil {
 		return GitStatusResponse{}, err
 	}
@@ -2408,8 +2431,11 @@ func (m *Manager) GitStatus() (GitStatusResponse, error) {
 
 // GitConnect saves the git remote configuration for the active project.
 func (m *Manager) GitConnect(p checkpoint.SetRemoteParams) (types.RemoteStatus, error) {
-	id := m.stateSnapshot().ID
-	out, err := m.deps.RepoOf(id).SetRemote(p)
+	id, repo, err := m.activeRepo()
+	if err != nil {
+		return types.RemoteStatus{}, err
+	}
+	out, err := repo.SetRemote(p)
 	if err != nil {
 		return types.RemoteStatus{}, err
 	}
@@ -2419,8 +2445,11 @@ func (m *Manager) GitConnect(p checkpoint.SetRemoteParams) (types.RemoteStatus, 
 
 // GitDisconnect removes the git remote configuration for the active project.
 func (m *Manager) GitDisconnect() (types.RemoteStatus, error) {
-	id := m.stateSnapshot().ID
-	out, err := m.deps.RepoOf(id).ClearRemote()
+	id, repo, err := m.activeRepo()
+	if err != nil {
+		return types.RemoteStatus{}, err
+	}
+	out, err := repo.ClearRemote()
 	if err != nil {
 		return types.RemoteStatus{}, err
 	}
@@ -2430,17 +2459,22 @@ func (m *Manager) GitDisconnect() (types.RemoteStatus, error) {
 
 // GitPush pushes checkpoints from the active project's repo to its remote.
 func (m *Manager) GitPush(ctx context.Context) (checkpoint.PushResult, error) {
-	id := m.stateSnapshot().ID
+	id, repo, err := m.activeRepo()
+	if err != nil {
+		return checkpoint.PushResult{}, err
+	}
 	defer m.refreshRemote(id)
-	return m.deps.RepoOf(id).Push(ctx)
+	return repo.Push(ctx)
 }
 
 // GitPull fetches and integrates remote checkpoints without altering the open document.
 func (m *Manager) GitPull(ctx context.Context) (GitPullResponse, error) {
-	id := m.stateSnapshot().ID
+	id, repo, err := m.activeRepo()
+	if err != nil {
+		return GitPullResponse{}, err
+	}
 	defer m.refreshRemote(id)
 
-	repo := m.deps.RepoOf(id)
 	res, err := repo.Pull(ctx)
 	if err != nil {
 		return GitPullResponse{}, err
@@ -2482,10 +2516,15 @@ func (m *Manager) autoPush(projectID string) {
 		return
 	}
 	repo := m.deps.RepoOf(projectID)
+	if repo == nil {
+		return
+	}
 	cfg, err := repo.ReadRemote()
 	if err != nil || cfg == nil || !cfg.AutoPush || cfg.Token == "" {
 		return
 	}
+	// Push bounds its own network time, so a hanging remote can't hold the repo lock (and with it every
+	// later checkpoint commit) indefinitely.
 	_, _ = repo.Push(context.Background())
 	m.refreshRemote(projectID)
 }
