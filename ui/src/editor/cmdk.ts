@@ -1,5 +1,6 @@
 // Command palette (Ctrl/Cmd+K): opening and closing it, and the entries it lists (layers, pages, projects,
 // comments, commands). Its UI is ../components/CommandPalette.svelte.
+import { isDesktop } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { $, api, app, setSmartGuides, setSnap, snapInput, toast } from "./core.ts";
 import { alignContextModel, runAlignAction, wrapSelectionInFlex } from "./guides.ts";
@@ -12,6 +13,7 @@ import { openDashboard } from "./dashboard.ts";
 import { openExportMenu, setUiHidden } from "./chrome.ts";
 import { openCommentThread, openNewComment } from "./comments.ts";
 import { pickAndAddImages, promptAndAddImageFromUrl } from "./imageAdd.ts";
+import { openDesktopSettings, openFolderInOS, openWorkspacePicker } from "./workspace.ts";
 
 export type CmdkEntry = {
   group: string, icon?: string, pinNum?: string | number, label: string, dim?: string, kbd: string,
@@ -37,6 +39,7 @@ const CMDK_ICONS = {
   select: `<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 1.5v12.2l3.3-3.1 2.2 4.9 2-.9-2.2-4.8 4.5-.3z"/></svg>`,
   hand: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 8.5V4a1 1 0 012 0v3.5M7 7V2.75a1 1 0 012 0V7M9 7V3.5a1 1 0 012 0V9c0 3-1.8 5-4.3 5C4.6 14 3.5 12.4 2.7 10.6L2 9.2a1 1 0 011.7-1L5 10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   rect: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4"/></svg>`,
+  folder: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 4.5A1.5 1.5 0 014 3h2.5l1.5 1.5H12A1.5 1.5 0 0113.5 6v6A1.5 1.5 0 0112 13.5H4A1.5 1.5 0 012.5 12V4.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`,
 };
 
 export function openCmdk(open = cmdkEl.hidden) {
@@ -87,6 +90,11 @@ export function buildCmdkEntries() {
   if (ed.sel && S.nodes[ed.sel]) entries.push({ group: "Quick actions", icon: CMDK_ICONS.zoom, label: "Zoom to selection", kbd: "Shift 2", isKbd: true, run: () => zoomCmd("selection") });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.panel, label: app.classList.contains("ui-hidden") ? "Show studio UI" : "Hide studio UI", kbd: "Ctrl \\", isKbd: true, run: () => setUiHidden() });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.dash, label: "All projects dashboard", kbd: "Ctrl Shift P", isKbd: true, run: () => openDashboard(true) });
+  if (isDesktop()) {
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.folder, label: "Choose workspace folder…", kbd: "", search: "workspace folder switch open directory".toLowerCase(), run: () => openWorkspacePicker(true) });
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.folder, label: "Open current workspace folder", kbd: "", search: "workspace reveal finder explorer folder".toLowerCase(), run: () => openFolderInOS() });
+    entries.push({ group: "Quick actions", icon: CMDK_ICONS.panel, label: "Desktop settings (default folder)…", kbd: "Ctrl ,", isKbd: true, search: "settings default workspace location preferences".toLowerCase(), run: () => openDesktopSettings(true) });
+  }
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.plus, label: "New artboard", kbd: "", run: () => $("#add-artboard").click() });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.plus, label: "New page", kbd: "", run: () => api("POST", "/api/pages", {}) });
   entries.push({ group: "Quick actions", icon: CMDK_ICONS.code, label: "Image: Add from URL", kbd: "", search: "image add url upload picture photo".toLowerCase(), run: () => promptAndAddImageFromUrl() });

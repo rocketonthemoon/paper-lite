@@ -17,6 +17,7 @@ import { setup as chromeSetup } from "./chrome.ts";
 import { setup as syncSetup } from "./sync.ts";
 import { setup as commentsSetup } from "./comments.ts";
 import { setup as imageAddSetup } from "./imageAdd.ts";
+import { setup as workspaceSetup } from "./workspace.ts";
 import { setup as startupSetup } from "./startup.ts";
 
 coreSetup();
@@ -32,4 +33,5 @@ chromeSetup();
 syncSetup();
 commentsSetup();
 imageAddSetup();
+workspaceSetup();
 startupSetup();

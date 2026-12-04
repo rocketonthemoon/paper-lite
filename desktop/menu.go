@@ -24,6 +24,15 @@ func buildDesktopMenu(d *DesktopApp) *menu.Menu {
 		d.emitEvent("desktop:open-dashboard")
 	})
 	fileMenu.AddSeparator()
+	fileMenu.AddText("Choose Workspace Folder…", keys.Combo("o", keys.CmdOrCtrlKey, keys.ShiftKey), func(_ *menu.CallbackData) {
+		d.emitEvent("desktop:open-workspace-picker")
+	})
+	fileMenu.AddText("Open Workspace Folder", nil, func(_ *menu.CallbackData) {
+		if err := d.OpenDataFolder(); err != nil {
+			d.emitToast(fmt.Sprintf("Could not open workspace folder: %v", err))
+		}
+	})
+	fileMenu.AddSeparator()
 	fileMenu.AddText("Export Project ZIP (HTML)…", nil, func(_ *menu.CallbackData) {
 		d.triggerZipExport("html")
 	})
@@ -31,10 +40,8 @@ func buildDesktopMenu(d *DesktopApp) *menu.Menu {
 		d.triggerZipExport("jsx")
 	})
 	fileMenu.AddSeparator()
-	fileMenu.AddText("Open Data Folder", nil, func(_ *menu.CallbackData) {
-		if err := d.OpenDataFolder(); err != nil {
-			d.emitToast(fmt.Sprintf("Could not open data folder: %v", err))
-		}
+	fileMenu.AddText("Settings…", keys.CmdOrCtrl(","), func(_ *menu.CallbackData) {
+		d.emitEvent("desktop:open-settings")
 	})
 	if goRuntime.GOOS != "darwin" {
 		fileMenu.AddSeparator()
