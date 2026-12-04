@@ -106,6 +106,8 @@ type Opts struct {
 	SendTimeout time.Duration
 	// LogWarn optionally logs non-fatal warnings such as browser fallback.
 	LogWarn func(msg string)
+	// Disabled turns headless rendering off (also WEFT_RENDERER=off): Available reports false and jobs fail.
+	Disabled bool
 }
 
 type shownPage struct {
@@ -216,7 +218,11 @@ type Renderer struct {
 	profile   string
 	idleTimer *time.Timer
 	exe       string
+	disabled  bool
 }
+
+// errDisabled is returned by every job while headless rendering is turned off.
+var errDisabled = errors.New("headless rendering is turned off (WEFT_RENDERER=off)")
 
 // New constructs a Renderer targeting baseURL (e.g. "http://127.0.0.1:4123").
 func New(baseURL string, opts Opts) *Renderer {
@@ -264,11 +270,15 @@ func New(baseURL string, opts Opts) *Renderer {
 		logWarn:      opts.LogWarn,
 		pending:      map[int64]chan cdpResponse{},
 		cleanups:     map[chan struct{}]struct{}{},
+		disabled:     opts.Disabled || strings.EqualFold(strings.TrimSpace(os.Getenv("WEFT_RENDERER")), "off"),
 	}
 }
 
 // Available reports whether at least one candidate browser executable exists on disk.
 func (r *Renderer) Available() bool {
+	if r.disabled {
+		return false
+	}
 	for _, p := range r.candidates {
 		if fileExists(p) {
 			return true
@@ -311,6 +321,9 @@ func fileExists(p string) bool {
 
 // Start ensures a Chrome browser is running and CDP-connected.
 func (r *Renderer) Start(ctx context.Context) error {
+	if r.disabled {
+		return errDisabled
+	}
 	if r.Connected() {
 		return nil
 	}

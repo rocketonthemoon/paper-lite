@@ -175,10 +175,20 @@ type DomAuditOptions struct {
 	Width           int
 	CheckContrast   bool
 	CheckTapTargets *bool
+	// LayerAttr is the attribute holding each layer's id: "data-layer" on the render page (the default),
+	// "data-node-id" on the editor canvas.
+	LayerAttr string
 }
 
 // BuildDomAuditScript generates the browser-side evaluation script for auditing a rendered artboard inside headless Chrome.
 func BuildDomAuditScript(opts DomAuditOptions) string {
+	return "(" + BuildDomAuditFunction(opts) + ")(1)"
+}
+
+// BuildDomAuditFunction returns the audit as a JavaScript function expression taking the page's CSS scale.
+// Headless Chrome calls it with 1. An editor tab calls it with its zoom, because the canvas is scaled by a
+// transform and getBoundingClientRect reports scaled boxes; dividing by the zoom gives design pixels.
+func BuildDomAuditFunction(opts DomAuditOptions) string {
 	tapEnabled := opts.Width <= 480
 	if opts.CheckTapTargets != nil {
 		tapEnabled = *opts.CheckTapTargets
@@ -190,9 +200,24 @@ func BuildDomAuditScript(opts DomAuditOptions) string {
 	sort.Strings(genericList)
 	genericJSON, _ := json.Marshal(genericList)
 	artboardJSON, _ := json.Marshal(opts.ArtboardID)
-	selJSON, _ := json.Marshal(fmt.Sprintf(`[data-layer="%s"], .layer-%s`, opts.ArtboardID, opts.ArtboardID))
+	attr := opts.LayerAttr
+	if attr == "" {
+		attr = "data-layer"
+	}
+	attrJSON, _ := json.Marshal(attr)
+	sel := fmt.Sprintf(`[%s="%s"], .layer-%s`, attr, opts.ArtboardID, opts.ArtboardID)
+	if attr != "data-layer" {
+		sel = fmt.Sprintf(`[%s="%s"]`, attr, opts.ArtboardID)
+	}
+	selJSON, _ := json.Marshal(sel)
 
-	return fmt.Sprintf(`(() => {
+	return fmt.Sprintf(`((S) => {
+    S = S > 0 ? S : 1;
+    const rectOf = (el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left / S, top: r.top / S, right: r.right / S, bottom: r.bottom / S, width: r.width / S, height: r.height / S };
+    };
+    const ATTR = %s;
     const GENERIC = new Set(%s);
     const parseRgba = (s) => {
       const m = /^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,\/]\s*([\d.]+))?\s*\)$/i.exec(String(s || "").trim());
@@ -218,9 +243,9 @@ func BuildDomAuditScript(opts DomAuditOptions) string {
     const AB_ID = %s;
     const root = document.querySelector(%s);
     if (!root) return { error: "Artboard not found in rendered DOM" };
-    const rootRect = root.getBoundingClientRect();
+    const rootRect = rectOf(root);
     const rootCs = getComputedStyle(root);
-    const layers = [root, ...root.querySelectorAll("[data-layer]")];
+    const layers = [root, ...root.querySelectorAll("[" + ATTR + "]")];
 
     const brokenImages = [];
     const overflows = [];
@@ -283,7 +308,7 @@ func BuildDomAuditScript(opts DomAuditOptions) string {
 
     for (const el of layers) {
       const order = domOrder++;
-      const nodeId = el.getAttribute("data-layer") || AB_ID;
+      const nodeId = el.getAttribute(ATTR) || AB_ID;
       const tag = el.tagName.toLowerCase();
       if (el.closest("svg") && tag !== "svg") continue;
 
@@ -293,7 +318,7 @@ func BuildDomAuditScript(opts DomAuditOptions) string {
         }
       }
 
-      const rect = el.getBoundingClientRect();
+      const rect = rectOf(el);
       const cs = getComputedStyle(el);
       if (rect.width >= 1 && rect.height >= 1 && cs.visibility !== "hidden" && Number(cs.opacity) > 0) {
         if (forOverlap.length >= MAX_OVERLAP_LAYERS) {
@@ -301,9 +326,9 @@ func BuildDomAuditScript(opts DomAuditOptions) string {
           stackingTruncated = true;
         } else {
         const pe = el.parentElement;
-        const parentId = pe?.getAttribute("data-layer") || null;
+        const parentId = pe?.getAttribute(ATTR) || null;
         if (parentId && pe && !parentMeta.has(parentId)) {
-          const pRect = pe.getBoundingClientRect();
+          const pRect = rectOf(pe);
           const pCs = getComputedStyle(pe);
           const isFlexOrGrid = pCs.display === "flex" || pCs.display === "inline-flex" || pCs.display === "grid" || pCs.display === "inline-grid";
           parentMeta.set(parentId, { width: pRect.width, height: pRect.height, isFlexOrGrid });
@@ -543,6 +568,6 @@ func BuildDomAuditScript(opts DomAuditOptions) string {
       ...(overlapsTruncated ? { overlapsTruncated: true } : {}),
       ...(stackingTruncated ? { stackingTruncated: true } : {}),
     };
-  })()`,
-		genericJSON, artboardJSON, selJSON, tapEnabled, opts.CheckContrast)
+  })`,
+		attrJSON, genericJSON, artboardJSON, selJSON, tapEnabled, opts.CheckContrast)
 }

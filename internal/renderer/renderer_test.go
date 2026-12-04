@@ -2,6 +2,7 @@ package renderer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -441,5 +442,19 @@ func TestRendererStopRemovesTempProfileDir(t *testing.T) {
 	r.Stop()
 	if _, err := os.Stat(profile); !os.IsNotExist(err) {
 		t.Fatalf("expected Stop() to remove profile dir %q immediately, stat err=%v", profile, err)
+	}
+}
+
+func TestDisabledRendererNeverStarts(t *testing.T) {
+	r := New("http://127.0.0.1:1", Opts{Disabled: true, Candidates: []string{os.Args[0]}})
+	if r.Available() {
+		t.Fatal("a disabled renderer must not report itself available")
+	}
+	if _, err := r.Audit(context.Background(), AuditOpts{ArtboardID: "x", Width: 10, Height: 10}); !errors.Is(err, errDisabled) {
+		t.Fatalf("Audit on a disabled renderer = %v, want errDisabled", err)
+	}
+	t.Setenv("WEFT_RENDERER", "off")
+	if New("http://127.0.0.1:1", Opts{Candidates: []string{os.Args[0]}}).Available() {
+		t.Fatal("WEFT_RENDERER=off must disable the renderer")
 	}
 }

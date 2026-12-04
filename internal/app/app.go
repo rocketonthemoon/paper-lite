@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/rocketonthemoon/weft/internal/assets"
+	"github.com/rocketonthemoon/weft/internal/audit"
 	"github.com/rocketonthemoon/weft/internal/cache"
 	"github.com/rocketonthemoon/weft/internal/checkpoint"
 	"github.com/rocketonthemoon/weft/internal/comments"
@@ -882,8 +883,32 @@ func (a *App) RemoveAsset(id string) (types.Asset, error) {
 // MeasureInTab asks any connected editor tab SSE clients to return computed styles for artboardID/nodeIDs.
 // Returns nil without error if disabled, no editor clients are connected, or the tab times out.
 func (a *App) MeasureInTab(ctx context.Context, artboardID string, nodeIDs, properties []string) map[string]any {
+	return a.askTab(ctx, "measure", artboardID, time.Duration(a.cfg.TabMeasureMs)*time.Millisecond, map[string]any{
+		"nodeIds":    nodeIDs,
+		"properties": properties,
+	})
+}
+
+// tabAuditTimeout bounds an editor-tab audit; it checks every layer, glyph and color, so it takes longer than a measure.
+const tabAuditTimeout = 5 * time.Second
+
+// AuditInTab runs the DOM audit (audit.BuildDomAuditFunction) in a connected editor tab, which answers only when
+// its canvas shows exactly the published document at the artboard's own width. Used when headless rendering is
+// unavailable. Returns nil if disabled, no editor tab is connected, none can answer, or they time out.
+func (a *App) AuditInTab(ctx context.Context, opts audit.DomAuditOptions) map[string]any {
+	if a.cfg.TabMeasureMs <= 0 {
+		return nil
+	}
+	opts.LayerAttr = "data-node-id"
+	return a.askTab(ctx, "audit", opts.ArtboardID, tabAuditTimeout, map[string]any{
+		"script": audit.BuildDomAuditFunction(opts),
+	})
+}
+
+// askTab sends an SSE event to every editor tab and waits for the first usable answer (see AnswerTabMeasure).
+func (a *App) askTab(ctx context.Context, event, artboardID string, timeout time.Duration, fields map[string]any) map[string]any {
 	waiting := a.SSE.EditorCount()
-	if a.cfg.TabMeasureMs <= 0 || waiting == 0 {
+	if timeout <= 0 || waiting == 0 {
 		return nil
 	}
 	doc := a.PublishedState()
@@ -897,8 +922,9 @@ func (a *App) MeasureInTab(ctx context.Context, artboardID string, nodeIDs, prop
 		"version":    doc.Version,
 		"fontsRev":   int(a.fontsRev.Load()),
 		"artboardId": artboardID,
-		"nodeIds":    nodeIDs,
-		"properties": properties,
+	}
+	for k, v := range fields {
+		req[k] = v
 	}
 
 	w := &tabMeasureWaiter{
@@ -906,13 +932,13 @@ func (a *App) MeasureInTab(ctx context.Context, artboardID string, nodeIDs, prop
 		waiting: waiting,
 	}
 	a.tabMu.Lock()
-	w.timer = time.AfterFunc(time.Duration(a.cfg.TabMeasureMs)*time.Millisecond, func() {
+	w.timer = time.AfterFunc(timeout, func() {
 		a.resolveTabMeasure(id, nil)
 	})
 	a.tabMeasures[id] = w
 	a.tabMu.Unlock()
 
-	a.SSE.SendEditorEvent("measure", req)
+	a.SSE.SendEditorEvent(event, req)
 
 	select {
 	case res := <-w.ch:

@@ -55,3 +55,19 @@ export function answerMeasure(req: MeasureReq) {
   try { if (canMeasure(req)) result = measure(req); } catch (err) { console.error("[weft] measure", err); }
   return api("POST", `/api/measure/${encodeURIComponent(req.id)}`, result ? { result, version: req.version } : { unavailable: true });
 }
+
+// audit_artboard without headless Chrome: the server sends its DOM audit as a function of the canvas zoom
+// (audit.BuildDomAuditFunction) and this tab runs it on the artboard, under the same conditions as a measure.
+export type AuditReq = Omit<MeasureReq, "nodeIds" | "properties"> & { script: string };
+
+export function runAudit(req: AuditReq): Record<string, unknown> | null {
+  if (!canMeasure({ ...req, nodeIds: [], properties: [] })) return null;
+  const fn = (0, eval)(req.script) as (zoom: number) => Record<string, unknown>; // the server's own audit code
+  return fn(ed.view.z);
+}
+
+export function answerAudit(req: AuditReq) {
+  let result = null;
+  try { result = runAudit(req); } catch (err) { console.error("[weft] audit", err); }
+  return api("POST", `/api/measure/${encodeURIComponent(req.id)}`, result ? { result, version: req.version } : { unavailable: true });
+}
