@@ -300,6 +300,32 @@ func TestProjectsAssetsSSEAndMCP(t *testing.T) {
 		t.Fatalf("DELETE /api/assets/{id} status=%d", code)
 	}
 
+	// A raw-body upload (what the editor sends): an SVG opened directly must not be able to run script.
+	svg := `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`
+	rawReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/assets?fileName=x.svg", strings.NewReader(svg))
+	rawReq.Header.Set("Content-Type", "image/svg+xml")
+	rawResp, err := http.DefaultClient.Do(rawReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var svgAsset struct{ File string }
+	_ = json.NewDecoder(rawResp.Body).Decode(&svgAsset)
+	rawResp.Body.Close()
+	if rawResp.StatusCode != http.StatusOK || svgAsset.File == "" {
+		t.Fatalf("raw SVG upload status=%d file=%q", rawResp.StatusCode, svgAsset.File)
+	}
+	svgResp, err := http.Get(ts.URL + "/api/assets/" + svgAsset.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svgResp.Body.Close()
+	if csp := svgResp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox") || !strings.Contains(csp, "default-src 'none'") {
+		t.Fatalf("SVG asset CSP = %q, want a sandboxing policy", csp)
+	}
+	if svgResp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("SVG asset served without nosniff")
+	}
+
 	// SSE /events initial frames
 	sseCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

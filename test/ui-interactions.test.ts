@@ -1622,6 +1622,58 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => (await nodeBy((n) => n.id === p)).text === "After", "the edit reached the server");
   });
 
+  await t.test("dropping and pasting files: raw uploads, cascades, non-images, stray drops, covered canvas, failed layers", async () => {
+    const ab = await mcp(B, "create_artboard", { name: "Drops", width: 800, height: 600 });
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${ab.id}"]'))`), "artboard on the canvas");
+    await pick(ab.id);
+    await ui.key("2", 8);
+    await settle();
+    const assets = async () => (await (await fetch(`${B}/api/assets`)).json()) as any[];
+    const images = async () => (await nodes()).filter((n) => n.tag === "img" && n.parentId === ab.id);
+    // Helpers in the page: a small PNG file, and a synthetic file drop at a point on a target.
+    await ui.evalJs(`(() => {
+      window.__png = (name) => new Promise((res) => { const c = document.createElement("canvas"); c.width = 40; c.height = 30; c.getContext("2d").fillRect(0, 0, 40, 30); c.toBlob((b) => res(new File([b], name, { type: "image/png" })), "image/png"); });
+      window.__drop = (target, files, x, y) => { const dt = new DataTransfer(); for (const f of files) dt.items.add(f); const ev = new DragEvent("drop", { dataTransfer: dt, clientX: x, clientY: y, bubbles: true, cancelable: true }); target.dispatchEvent(ev); return ev.defaultPrevented; };
+      window.__uploads = []; window.__realFetch2 = window.fetch;
+      window.fetch = (u, o) => { if (String(u).startsWith("/api/assets") && o?.method === "POST") window.__uploads.push(new Headers(o.headers).get("content-type")); return window.__realFetch2(u, o); };
+      return true; })()`);
+    const r = await nodeRect(ab.id);
+
+    // Three images dropped at once: uploaded as raw image bodies (not base64 JSON), placed in a cascade.
+    const before = (await images()).length;
+    await ui.evalJs(`(async () => { const fs = [await __png("a.png"), await __png("b.png"), await __png("c.png")]; return __drop(document.getElementById("stage"), fs, ${r.x + 100}, ${r.y + 100}); })()`);
+    await waitFor(async () => (await images()).length === before + 3, "three image layers");
+    assert.deepEqual(await ui.evalJs("__uploads"), ["image/png", "image/png", "image/png"], "raw uploads with the image type");
+    const lefts = new Set((await images()).slice(-3).map((n) => n.styles?.left));
+    assert.equal(lefts.size, 3, "dropped images don't stack on one spot");
+
+    // A text file dropped on the canvas adds nothing and says why.
+    await ui.evalJs(`__drop(document.getElementById("stage"), [new File(["hi"], "notes.txt", { type: "text/plain" })], ${r.cx}, ${r.cy})`);
+    await waitFor(() => ui.evalJs(`/Only images/.test(document.getElementById("toast").textContent)`), "non-image toast");
+
+    // A file dropped outside the canvas (the layers panel) is caught instead of making the browser open it.
+    const prevented = await ui.evalJs(`(async () => { const el = document.getElementById("layers") || document.body; const dt = new DataTransfer(); dt.items.add(await __png("stray.png")); const ov = new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true }); el.dispatchEvent(ov); return ov.defaultPrevented && __drop(el, [await __png("stray.png")], 10, 10); })()`);
+    assert.equal(prevented, true, "stray file drops are prevented");
+
+    // Pasting an image while the dashboard covers the canvas adds nothing to the hidden page.
+    const n0 = (await images()).length;
+    await ui.key("p", 10);
+    await waitFor(() => ui.evalJs(`!document.getElementById("dashboard").hidden`), "dashboard");
+    await ui.evalJs(`(async () => { const dt = new DataTransfer(); dt.items.add(await __png("pasted.png")); window.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true })); return true; })()`);
+    await sleep(600);
+    assert.equal((await images()).length, n0, "no layer added behind the dashboard");
+    await ui.key("Escape");
+    await waitFor(() => ui.evalJs(`document.getElementById("dashboard").hidden`), "back on the canvas");
+
+    // If the layer can't be created, the uploaded asset is removed rather than left orphaned.
+    const a0 = (await assets()).length;
+    await ui.evalJs(`(() => { const f = window.fetch; window.__realFetch3 = f; window.fetch = (u, o) => (String(u) === "/api/nodes" && o?.method === "POST" ? Promise.resolve(new Response(JSON.stringify({ error: "nope" }), { status: 500, headers: { "content-type": "application/json" } })) : f(u, o)); return true; })()`);
+    await ui.evalJs(`(async () => __drop(document.getElementById("stage"), [await __png("orphan.png")], ${r.cx}, ${r.cy}))()`);
+    await waitFor(() => ui.evalJs(`/nope/.test(document.getElementById("toast").textContent)`), "failure toast");
+    await waitFor(async () => (await assets()).length === a0, "asset removed again");
+    await ui.evalJs(`window.fetch = window.__realFetch2; true`);
+  });
+
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);

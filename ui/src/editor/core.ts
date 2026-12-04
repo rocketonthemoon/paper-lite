@@ -163,6 +163,23 @@ export async function api(method: string, url: string, body?: unknown, { onError
     return null;
   }
 }
+// Uploads a file to the asset library as the raw request body (not base64 in JSON, which made images over
+// ~18.75 MB fail the server's 25 MB JSON limit and cost a third more memory and bandwidth).
+export async function uploadAsset(blob: Blob, fileName: string): Promise<{ id: string, url: string } | null> {
+  try {
+    const res = await fetch(`/api/assets?${new URLSearchParams({ fileName })}`, {
+      method: "POST",
+      headers: { "content-type": blob.type || "application/octet-stream", "x-client-id": CLIENT },
+      body: blob,
+    });
+    const data = (res.headers.get("content-type") || "").includes("json") ? await res.json() : null;
+    if (!res.ok) throw new Error(data?.error || res.statusText);
+    return data;
+  } catch (err) {
+    toast(errMsg(err));
+    return null;
+  }
+}
 export const patch = (id: string, body: Record<string, unknown>) => api("PATCH", `/api/nodes/${encodeURIComponent(id)}`, body);
 export const patchStyles = (id: string, styles: Record<string, unknown>) => patch(id, { styles });
 
