@@ -1719,6 +1719,16 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(() => ui.evalJs(`eventSource !== window.__es && eventSource.readyState === EventSource.OPEN`), "a new connection", 8000);
     await waitFor(async () => /Live/.test(await ui.evalJs(`document.getElementById("live-text").textContent`)), "live again");
 
+    // weft itself stopped while the browser is online: the live connection drops, and edits made meanwhile get one
+    // notice between them, not an error each.
+    await ui.evalJs(`(() => { window.__toasts = []; window.__onToast = () => window.__toasts.push(document.getElementById("toast").textContent); weft.events.addEventListener("toast", window.__onToast); window.__f = window.fetch; window.fetch = (u, o) => (String(u).startsWith("/api/nodes") ? Promise.reject(new TypeError("Failed to fetch")) : window.__f(u, o)); eventSource.dispatchEvent(new Event("error")); return true; })()`);
+    await ui.evalJs(`(async () => { for (let i = 0; i < 4; i++) await api("PATCH", "/api/nodes/x" + i, {}); return true; })()`);
+    const downToasts = await ui.evalJs(`window.__toasts`);
+    assert.equal(downToasts.length, 1, `one notice while weft is unreachable, got ${JSON.stringify(downToasts)}`);
+    assert.match(downToasts[0], /Can't reach weft/);
+    await ui.evalJs(`window.fetch = window.__f; eventSource.dispatchEvent(new Event("open")); weft.events.removeEventListener("toast", window.__onToast); true`);
+    await waitFor(async () => /Connection is back/.test(await toastText()), "back once the live connection reopens");
+
     // Switching away mid-drag (alt-tab, a system dialog) ends the drag instead of leaving the editor busy.
     r = await nodeRect(id);
     await ui.move(r.cx, r.cy);
