@@ -183,6 +183,21 @@ function validStyleValue(key: string, value: unknown) {
 // Escape leaves a field without saving: blurring it would fire "change", so that one change is ignored.
 let cancellingField: Element | null = null;
 const STEP_KEYS = new Set(["left", "top", "width", "height", "fontSize", "borderRadius", "gap", "padding", "opacity"]);
+// Properties that can't be negative: arrow-stepping stops at 0, and a typed negative number is refused.
+const NON_NEGATIVE = new Set(["width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "fontSize", "borderRadius",
+  "borderTopLeftRadius", "borderTopRightRadius", "borderBottomLeftRadius", "borderBottomRightRadius", "gap", "rowGap", "columnGap",
+  "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderWidth", "lineHeight", "opacity"]);
+
+// Which layer (and page, and project) a field belongs to, recorded when it gets focus. A field is committed on
+// blur, which comes after the click that selected another layer (or the shortcut that switched page or
+// project), so reading ed.sel at that point would write the half-typed value into the wrong layer.
+type FieldOwner = { id: string | null, root: string | undefined, project: string | undefined, initial: string };
+const fieldOwner = new WeakMap<EventTarget, FieldOwner>();
+export function inspectorFocusin(e: FocusEvent) {
+  const t = e.target as HTMLInputElement | null;
+  if (!t) return;
+  fieldOwner.set(t, { id: ed.sel, root: ed.S?.rootId, project: ed.S?.id, initial: t.value ?? "" });
+}
 
 // Preview: the screen (artboard) a layer belongs to, opened as a live page in its own browser tab.
 export function screenOf(id: string) {
@@ -306,12 +321,22 @@ export function inspectorChange(e: Event) {
   if (t.id === "css-json") return;
   const S = ed.S;
   if (!S) return;
-  if (t.dataset.page) return patchStyles(S.rootId, { backgroundColor: t.value || null });
   if (t.dataset.ui === "smart-guides") { setSmartGuides(t.checked); toast(t.checked ? "Smart guides on" : "Smart guides off"); return; }
+  // Commit to the layer / page the field was showing when it got focus, never to whatever is selected now.
+  const owner = fieldOwner.get(t);
+  if (owner && owner.project !== S.id) return; // the project changed under the field: drop the edit
+  if (t.dataset.page) {
+    const root = owner?.root ?? S.rootId;
+    return S.nodes[root] ? patchStyles(root, { backgroundColor: t.value || null }) : undefined;
+  }
   if (t.id === "root-css") return;
-  if (!ed.sel) return;
+  const sel = owner ? owner.id : ed.sel;
+  if (!sel || !S.nodes[sel]) return;
   if (t.dataset.classAdd !== undefined) {
-    if (t.value) patch(ed.sel, { classes: [...(S.nodes[ed.sel].classes || []), t.value] });
+    const have = S.nodes[sel].classes || [];
+    const add = [...new Set(t.value.split(/\s+/).map((c) => c.replace(/^\./, "")).filter((c) => c && !have.includes(c)))];
+    t.value = "";
+    if (add.length) patch(sel, { classes: [...have, ...add] });
     return;
   }
   if (t.dataset.style) {
@@ -329,21 +354,34 @@ export function inspectorChange(e: Event) {
       const shown = t.closest(".fld")?.querySelector("span:not(.swatch)")?.textContent?.trim() || "";
       const label = shown.length > 2 ? shown : key.replace(/[A-Z]/g, (m) => ` ${m.toLowerCase()}`);
       toast(`“${t.value.trim()}” isn't a valid ${label.toLowerCase()} value`, { ms: 3000 });
-      t.value = px(S.nodes[ed.sel]?.styles[key]); // put the real value back in the field
+      t.value = px(S.nodes[sel]?.styles[key]); // put the real value back in the field
+      return;
+    }
+    if (NON_NEGATIVE.has(key) && typeof value === "number" && value < 0) {
+      toast(`${key.replace(/[A-Z]/g, (m) => ` ${m.toLowerCase()}`)} can't be negative`, { ms: 3000 });
+      t.value = px(S.nodes[sel]?.styles[key]);
       return;
     }
     const styles: Record<string, unknown> = { [key]: value };
-    if (key === "position" && value === "absolute") {
-      const el = elOf(ed.sel);
-      if (el) Object.assign(styles, { left: Math.round(el.offsetLeft), top: Math.round(el.offsetTop) });
-    }
+    if (key === "position" && value === "absolute") Object.assign(styles, positionInParent(sel));
     if (key === "position" && value !== "absolute") Object.assign(styles, { left: null, top: null });
-    patchStyles(ed.sel, styles);
+    patchStyles(sel, styles);
   } else if (t.dataset.field) {
-    patch(ed.sel, { [t.dataset.field]: t.value });
+    patch(sel, { [t.dataset.field]: t.value });
   } else if (t.dataset.attr) {
-    patch(ed.sel, { attrs: { [t.dataset.attr]: t.value || null } });
+    patch(sel, { attrs: { [t.dataset.attr]: t.value || null } });
   }
+}
+
+// Where a layer sits inside its parent layer's padding box, in canvas pixels: what left/top must be once it
+// becomes position: absolute. (offsetLeft/offsetTop are relative to the nearest *positioned* ancestor, which
+// isn't the parent when the parent is static, so the layer used to jump.)
+function positionInParent(id: string): { left?: number, top?: number } {
+  const pid = ed.S?.nodes[id]?.parentId;
+  const el = elOf(id), parentEl = pid ? elOf(pid) : null;
+  if (!el || !parentEl) return {};
+  const r = el.getBoundingClientRect(), pr = parentEl.getBoundingClientRect(), z = ed.view.z || 1;
+  return { left: Math.round((r.left - pr.left) / z - parentEl.clientLeft), top: Math.round((r.top - pr.top) / z - parentEl.clientTop) };
 }
 
 // Field keys: Ctrl/Cmd+Enter applies CSS, arrows step numbers (Shift = 10), Enter commits, Escape cancels.
@@ -365,7 +403,8 @@ export function inspectorKeydown(e: KeyboardEvent) {
       e.preventDefault();
       const step = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1);
       const next = Math.round((Number(raw) + step) * 100) / 100;
-      t.value = String(t.dataset.kind === "percent" ? Math.max(0, Math.min(100, next)) : next);
+      const floor = NON_NEGATIVE.has(t.dataset.style) || t.dataset.kind === "percent" ? 0 : -Infinity;
+      t.value = String(t.dataset.kind === "percent" ? Math.max(0, Math.min(100, next)) : Math.max(floor, next));
       t.dispatchEvent(new Event("change", { bubbles: true }));
     }
     return;
@@ -376,6 +415,19 @@ export function inspectorKeydown(e: KeyboardEvent) {
     return;
   }
   if (e.key === "Enter" && t.matches("input")) t.blur();
+  // Escape in a text area (CSS JSON, page CSS) with unsaved changes asks before throwing them away.
+  if (e.key === "Escape" && t.matches("textarea") && t.value !== (fieldOwner.get(t)?.initial ?? t.value)) {
+    e.preventDefault();
+    e.stopPropagation();
+    void confirmAction("Discard your changes to this CSS?", { title: "Discard changes?", okText: "Discard", danger: true }).then((ok) => {
+      if (!ok) return t.focus();
+      cancellingField = t;
+      t.blur();
+      cancellingField = null;
+      renderInspector(true);
+    });
+    return;
+  }
   if (e.key === "Escape" && t.matches("input, textarea")) {
     cancellingField = t;
     t.blur();
