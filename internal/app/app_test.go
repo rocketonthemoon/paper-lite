@@ -418,5 +418,38 @@ func TestAppConcurrencyRace(t *testing.T) {
 	<-doneDrain
 }
 
+func TestSSEHubCloseSendRace(t *testing.T) {
+	hub := NewSSEHub(nil)
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				hub.SendEvent("ping", map[string]any{"seq": j})
+			}
+		}()
+	}
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 50; j++ {
+				c := hub.AddClient(j%2 == 0)
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					for range c.Messages() {
+					}
+				}()
+				c.Close()
+				<-done
+			}
+		}()
+	}
+	wg.Wait()
+	hub.CloseAll()
+}
+
 func strPtr(s string) *string { return &s }
 func intPtr(i int) *int       { return &i }

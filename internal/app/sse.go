@@ -80,10 +80,11 @@ func (h *SSEHub) RemoveClient(c *SSEClient) {
 		return
 	}
 	c.once.Do(func() {
+		// Close c.ch under h.mu so non-blocking sends in dispatch cannot race with close(c.ch).
 		h.mu.Lock()
 		delete(h.clients, c)
-		h.mu.Unlock()
 		close(c.ch)
+		h.mu.Unlock()
 	})
 }
 
@@ -115,21 +116,17 @@ func (h *SSEHub) dispatch(event string, data any, editorsOnly bool) {
 	msg := SSEMessage{Event: event, Data: payload}
 
 	h.mu.Lock()
-	targets := make([]*SSEClient, 0, len(h.clients))
 	for c := range h.clients {
 		if !editorsOnly || c.Editor {
-			targets = append(targets, c)
+			select {
+			case c.ch <- msg:
+			default:
+				// Drop slow/disconnected subscriber rather than stalling document edits.
+			}
 		}
 	}
 	h.mu.Unlock()
 
-	for _, c := range targets {
-		select {
-		case c.ch <- msg:
-		default:
-			// Drop slow/disconnected subscriber rather than stalling document edits.
-		}
-	}
 	if !editorsOnly && h.onEvent != nil {
 		h.onEvent(event, data)
 	}

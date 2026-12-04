@@ -45,7 +45,7 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./cmd/... ./internal/...
 
   ui-and-e2e:
-    name: Lint, UI Typecheck & Go E2E Tests
+    name: Lint, Audit & Automated Tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
