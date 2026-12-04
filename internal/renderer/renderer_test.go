@@ -479,3 +479,42 @@ func TestEvaluateResult(t *testing.T) {
 		}
 	}
 }
+
+// Text over a gradient is checked against the gradient's colors, not the white page behind it; text over an
+// image can't be judged and isn't reported.
+func TestRendererAuditContrastOnGradientsAndImages(t *testing.T) {
+	requireChrome(t)
+	const png1x1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, `<!doctype html><html><body style="margin:0;background:#fff">
+			<div data-layer="ab" style="width:600px;height:600px;font-family:Arial,sans-serif;font-size:14px">
+				<div data-layer="dark" style="background:linear-gradient(135deg,#0f172a,#4c1d95)"><p data-layer="on-dark" style="color:#fff;margin:0">White on a dark gradient</p></div>
+				<div data-layer="mixed" style="background:linear-gradient(90deg,#000000,#ffffff)"><p data-layer="on-mixed" style="color:#fff;margin:0">White on black to white</p></div>
+				<div data-layer="photo" style="background-image:url(`+png1x1+`)"><p data-layer="on-photo" style="color:#fff;margin:0">White on a photo</p></div>
+				<div data-layer="covered" style="background:linear-gradient(#000,#111)"><div style="background:#f5f5f5"><p data-layer="on-light" style="color:#fff;margin:0">White on light gray over a gradient</p></div></div>
+				<div data-layer="fade" style="background:#0f172a"><div style="background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,0.5))"><p data-layer="on-fade" style="color:#fff;margin:0">White on a fade over navy</p></div></div>
+			</div></body></html>`)
+	}))
+	defer srv.Close()
+	r := New(srv.URL, Opts{})
+	defer r.Stop()
+	report, err := r.Audit(context.Background(), AuditOpts{ArtboardID: "ab", Width: 600, Height: 600, CheckContrast: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]map[string]any{}
+	for _, f := range report["lowContrast"].([]any) {
+		m := f.(map[string]any)
+		found[m["nodeId"].(string)] = m
+	}
+	if len(found) != 2 || found["on-mixed"] == nil || found["on-light"] == nil {
+		t.Fatalf("lowContrast = %v, want only on-mixed (worst stop) and on-light", report["lowContrast"])
+	}
+	if found["on-mixed"]["onGradient"] != true || found["on-mixed"]["ratio"].(float64) > 1.01 {
+		t.Fatalf("on-mixed = %v, want onGradient with the white stop's ratio 1", found["on-mixed"])
+	}
+	if _, ok := found["on-light"]["onGradient"]; ok {
+		t.Fatalf("on-light sits on an opaque color, not a gradient: %v", found["on-light"])
+	}
+}
