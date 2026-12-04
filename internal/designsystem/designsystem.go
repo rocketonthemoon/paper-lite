@@ -23,7 +23,7 @@ type Deps struct {
 	TouchNode       func(id string)
 	TouchIcons      func()
 	TouchComponents func()
-	Mutate          func(source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error)
+	Mutate          func(ctx context.Context, source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error)
 	FlushWrites     func(ctx context.Context) error
 	ReadProject     func(ctx context.Context, id string) (*types.Doc, error)
 }
@@ -608,7 +608,7 @@ func (sv *Service) UpdateRootCss(ctx context.Context, opts UpdateRootCssOptions,
 		targetDesc = fmt.Sprintf("Root CSS · %s%s", strings.Join(shown, ", "), ellipsis)
 	}
 
-	_, err = sv.deps.Mutate(source, func(s *types.Doc) (any, error) {
+	_, err = sv.deps.Mutate(ctx, source, func(s *types.Doc) (any, error) {
 		s.RootCss = next
 		if len(dropped) > 0 {
 			for _, nid := range sortedKeys(s.Nodes) {
@@ -1027,7 +1027,7 @@ type RegisterIconsOptions struct {
 }
 
 // RegisterIcons parses and registers SVG icons into doc.Icons.
-func (sv *Service) RegisterIcons(opts RegisterIconsOptions, source string) (map[string]any, error) {
+func (sv *Service) RegisterIcons(ctx context.Context, opts RegisterIconsOptions, source string) (map[string]any, error) {
 	entries := opts.Icons
 	if len(entries) == 0 && (opts.Name != "" || opts.SVG != "") {
 		entries = []IconInput{{Name: opts.Name, SVG: opts.SVG}}
@@ -1075,7 +1075,7 @@ func (sv *Service) RegisterIcons(opts RegisterIconsOptions, source string) (map[
 		target = parsed[0].Name
 	}
 
-	_, err := sv.deps.Mutate(source, func(s *types.Doc) (any, error) {
+	_, err := sv.deps.Mutate(ctx, source, func(s *types.Doc) (any, error) {
 		if sv.deps.TouchIcons != nil {
 			sv.deps.TouchIcons()
 		}
@@ -1093,7 +1093,7 @@ func (sv *Service) RegisterIcons(opts RegisterIconsOptions, source string) (map[
 }
 
 // DeleteIcon deletes a registered SVG icon by name.
-func (sv *Service) DeleteIcon(name, source string) (map[string]any, error) {
+func (sv *Service) DeleteIcon(ctx context.Context, name, source string) (map[string]any, error) {
 	key := strings.TrimSpace(name)
 	cur := sv.deps.GetState()
 	if key == "" {
@@ -1109,7 +1109,7 @@ func (sv *Service) DeleteIcon(name, source string) (map[string]any, error) {
 	if source == "mcp" {
 		tool = "delete_icon"
 	}
-	_, err := sv.deps.Mutate(source, func(s *types.Doc) (any, error) {
+	_, err := sv.deps.Mutate(ctx, source, func(s *types.Doc) (any, error) {
 		if sv.deps.TouchIcons != nil {
 			sv.deps.TouchIcons()
 		}

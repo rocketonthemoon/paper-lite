@@ -27,7 +27,19 @@ export const TAGS = ["div", "section", "header", "footer", "nav", "main", "artic
   "svg", "g", "path", "circle", "rect", "ellipse", "line", "polyline", "polygon"];
 export const GENERIC_FONTS = ["system-ui", "sans-serif", "serif", "monospace", "inherit"];
 export const viewKey = () => (ed.S ? `weft:view:${ed.S.id}:${ed.S.rootId}` : null);
-export const expanded: Set<string> = new Set(JSON.parse(migrateLSKey("weft:expanded", "paper-lite:expanded") || "[]"));
+// Parses a JSON value saved in localStorage, or returns null when it's missing, unreadable or fails `valid`.
+// Saved UI state is a convenience: a corrupt or hand-edited value must never stop the editor from starting.
+export function parseStored<T>(raw: string | null, valid: (v: unknown) => v is T): T | null {
+  if (!raw) return null;
+  try {
+    const v: unknown = JSON.parse(raw);
+    return valid(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+export const expanded: Set<string> = new Set(parseStored(migrateLSKey("weft:expanded", "paper-lite:expanded"), isStringArray) ?? []);
 export const saveExpanded = () => localStorage.setItem("weft:expanded", JSON.stringify([...expanded].slice(-400)));
 export { clock, stamp, fullStamp } from "./time.ts";
 

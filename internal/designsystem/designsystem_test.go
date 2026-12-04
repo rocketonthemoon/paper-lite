@@ -29,7 +29,7 @@ func newTestService() (*Service, *types.Doc, *types.Doc) {
 		TouchNode:       tr.Touch,
 		TouchIcons:      tr.TouchIcons,
 		TouchComponents: tr.TouchComponents,
-		Mutate: func(source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error) {
+		Mutate: func(_ context.Context, source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error) {
 			t := tr.BeginTracking()
 			res, err := fn(&doc)
 			if err != nil {
@@ -125,7 +125,7 @@ func TestDesignSystemRootCssUpdateImportTokensAndIcons(t *testing.T) {
 	}
 
 	// Icons register / list / delete
-	regRes, err := sv.RegisterIcons(RegisterIconsOptions{
+	regRes, err := sv.RegisterIcons(context.Background(), RegisterIconsOptions{
 		Name: "star",
 		SVG:  `<svg viewBox="0 0 24 24"><path d="M12 2L15 9H22L16 14L18 21L12 17L6 21L8 14L2 9H9Z"/></svg>`,
 	}, "mcp")
@@ -136,7 +136,7 @@ func TestDesignSystemRootCssUpdateImportTokensAndIcons(t *testing.T) {
 	if len(iconsList) != 1 || iconsList[0].Name != "star" || iconsList[0].Shapes != 1 {
 		t.Fatalf("ListIcons unexpected: %+v", iconsList)
 	}
-	delRes, err := sv.DeleteIcon("star", "mcp")
+	delRes, err := sv.DeleteIcon(context.Background(), "star", "mcp")
 	if err != nil || delRes["deleted"] != "star" || delRes["total"] != 0 {
 		t.Fatalf("DeleteIcon failed: %+v, err=%v", delRes, err)
 	}

@@ -200,6 +200,13 @@ function syncEmptyOnboarding(hasGhost: boolean) {
 export function render() {
   const S = ed.S;
   if (!S) return;
+  // Every page lookup below assumes rootId names a page in this document; a document that arrives without
+  // it (a bad patch, a hand-edited file) would otherwise throw on every render and leave a blank canvas.
+  if (!S.nodes[S.rootId]) {
+    const fallback = S.pages.find((id) => S.nodes[id]);
+    if (!fallback) return;
+    S.rootId = fallback;
+  }
   if (ed.editingId || ed.busy || ed.pointerHeld) { ed.pendingRender = true; return; }
   ed.pendingRender = false;
   if (ed.pendingSel && S.nodes[ed.pendingSel]) { ed.sel = ed.pendingSel; ed.pendingSel = null; ed.multi = []; shareSelection(); }

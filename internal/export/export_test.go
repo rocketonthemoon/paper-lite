@@ -96,7 +96,7 @@ func TestExportsShareRulesIconsComponentsAndAssets(t *testing.T) {
 	doc := model.EmptyProject("p1", "Export Parity")
 	tr := history.NewTracker(func() *types.Doc { return &doc })
 
-	mutate := func(source string, fn func(*types.Doc) (any, error), meta map[string]any) (any, error) {
+	mutate := func(_ context.Context, source string, fn func(*types.Doc) (any, error), meta map[string]any) (any, error) {
 		tk := tr.BeginTracking()
 		res, err := fn(&doc)
 		if err != nil {
@@ -248,13 +248,13 @@ func TestExportsShareRulesIconsComponentsAndAssets(t *testing.T) {
 	}
 
 	// 4. ZIP bundle + registered icons + declared PromoCard component + asset rewrite
-	if _, err := ds.RegisterIcons(designsystem.RegisterIconsOptions{
+	if _, err := ds.RegisterIcons(context.Background(), designsystem.RegisterIconsOptions{
 		Name: "bell",
 		SVG:  `<svg viewBox="0 0 16 16" fill="none"><path d="M8 2a4 4 0 00-4 4v3l-1 2h10l-1-2V6a4 4 0 00-4-4z" stroke="#444"/></svg>`,
 	}, "mcp"); err != nil {
 		t.Fatalf("RegisterIcons: %v", err)
 	}
-	if _, err := compEng.Create(components.CreateOptions{
+	if _, err := compEng.Create(context.Background(), components.CreateOptions{
 		Name: "promo-card",
 		HTML: `<div style="padding:12px;border:1px solid #ddd"><h3 data-slot="title" style="margin:0">Title</h3><p data-slot="body-copy">Body text</p></div>`,
 	}, "mcp"); err != nil {
@@ -277,7 +277,7 @@ func TestExportsShareRulesIconsComponentsAndAssets(t *testing.T) {
 		{"body-copy": `Say "hi" & bye`},
 		{"root": map[string]any{"styles": map[string]any{"padding": "20px"}}},
 	} {
-		if _, err := compEng.Instantiate(components.InstantiateOptions{
+		if _, err := compEng.Instantiate(context.Background(), components.InstantiateOptions{
 			Component: "promo-card",
 			ParentID:  promoAB,
 			Overrides: ov,

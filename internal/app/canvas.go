@@ -43,6 +43,15 @@ var artboardDefaultOrder = []string{
 	"position", "left", "top", "width", "height", "backgroundColor", "overflow",
 }
 
+// requireDocLocked returns a 409 when no project document is loaded (between a failed open and the next one,
+// or while a desktop workspace is switching), instead of letting callers dereference a nil a.state.
+func (a *App) requireDocLocked() error {
+	if a.state == nil {
+		return model.NewHttpError(409, "No project is open")
+	}
+	return nil
+}
+
 func (a *App) peekNodesLocked() map[string]*types.Layer {
 	if n := a.History.PeekNodes(); n != nil {
 		return n
@@ -464,9 +473,9 @@ func (a *App) CreatePage(ctx context.Context, name, source string) (types.Layer,
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
+	if err := a.requireDocLocked(); err != nil {
+		return types.Layer{}, err
+	}
 
 	nextName := model.CleanName(name, fmt.Sprintf("Page %d", len(a.state.Pages)+1))
 	tool := "New page"
@@ -493,22 +502,13 @@ func (a *App) SwitchPage(ctx context.Context, id, source string) (types.Layer, e
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-
-	if _, err := a.getPageLocked(id); err != nil {
-		return types.Layer{}, err
-	}
-	if a.state.RootID != id {
-		baseVer := a.state.Version
-		a.state.RootID = id
-		a.Presence.SetUISelection(nil)
-		a.publishSnapshotLocked()
-		a.Projects.Persist(false)
-		a.SSE.BroadcastPatch(source, a.state, []string{}, baseVer)
-	}
-	return *history.CloneLayer(a.state.Nodes[id]), nil
+	return a.switchPageLocked(id, source)
 }
 
 func (a *App) switchPageLocked(id, source string) (types.Layer, error) {
+	if err := a.requireDocLocked(); err != nil {
+		return types.Layer{}, err
+	}
 	if _, err := a.getPageLocked(id); err != nil {
 		return types.Layer{}, err
 	}
@@ -530,9 +530,6 @@ func (a *App) UpdatePage(ctx context.Context, id string, name *string, index *in
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 
 	page, err := a.getPageLocked(id)
 	if err != nil {
@@ -582,9 +579,6 @@ func (a *App) DeletePage(ctx context.Context, id, source string) (string, error)
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 
 	page, err := a.getPageLocked(id)
 	if err != nil {
@@ -689,9 +683,6 @@ func (a *App) CreateNode(ctx context.Context, input CreateNodeInput, source stri
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 	return a.createNodeLocked(ctx, input, source, meta)
 }
 
@@ -816,9 +807,6 @@ func (a *App) UpdateNode(ctx context.Context, id string, patch map[string]any, s
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 	return a.updateNodeLocked(ctx, id, patch, source, opts)
 }
 
@@ -1331,9 +1319,6 @@ func (a *App) UpdateNodesMatching(ctx context.Context, opts UpdateNodesMatchingO
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 
 	var filterArtboards map[string]bool
 	if len(opts.ArtboardIDs) > 0 {
@@ -1525,9 +1510,6 @@ func (a *App) DeleteNode(ctx context.Context, id, source string) ([]string, erro
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 	return a.deleteNodeLocked(ctx, id, source)
 }
 
@@ -1618,9 +1600,6 @@ func (a *App) DuplicateNode(ctx context.Context, id, source string) (*types.Laye
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 	return a.duplicateNodeLocked(ctx, id, source, nil)
 }
 
@@ -1756,9 +1735,6 @@ func (a *App) CreateArtboard(ctx context.Context, opts CreateArtboardOpts, sourc
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 
 	w := opts.Width
 	if w == nil {
@@ -2137,9 +2113,6 @@ func (a *App) WriteHTML(ctx context.Context, opts WriteHTMLOpts, source string) 
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 
 	rawSpecs, warnings := htmlimport.HTMLToSpecs(opts.HTML)
 	if len(rawSpecs) == 0 {
@@ -2418,14 +2391,19 @@ type AuditArtboardsOpts struct {
 // AuditArtboards runs cached/headless DOM diagnostics across selected or current-page artboards.
 func (a *App) AuditArtboards(ctx context.Context, opts AuditArtboardsOpts) (map[string]any, error) {
 	type abTask struct {
-		id     string
-		name   string
-		width  float64
-		height float64
-		key    string
+		id         string
+		name       string
+		width      float64
+		height     float64
+		key        string
+		contentKey string
 	}
 
 	a.docMu.Lock()
+	if err := a.requireDocLocked(); err != nil {
+		a.docMu.Unlock()
+		return nil, err
+	}
 	var rawIDs []string
 	if len(opts.NodeIDs) > 0 {
 		rawIDs = opts.NodeIDs
@@ -2512,7 +2490,7 @@ func (a *App) AuditArtboards(ctx context.Context, opts AuditArtboardsOpts) (map[
 		if n := a.state.Nodes[ab]; n != nil {
 			name = n.Name
 		}
-		tasks = append(tasks, abTask{id: ab, name: name, width: w, height: h, key: auditKey})
+		tasks = append(tasks, abTask{id: ab, name: name, width: w, height: h, key: auditKey, contentKey: cKey})
 	}
 	a.docMu.Unlock()
 
@@ -2524,6 +2502,7 @@ func (a *App) AuditArtboards(ctx context.Context, opts AuditArtboardsOpts) (map[
 
 	// Run Chrome audits without holding docMu (Chrome requests /render/:id concurrently).
 	reports := make([]map[string]any, len(tasks))
+	rendered := make([]map[string]any, len(tasks)) // raw reports from Chrome this call, to cache below
 	for i, t := range tasks {
 		report, ok := a.AuditCache.Get(t.key)
 		if !ok {
@@ -2539,13 +2518,23 @@ func (a *App) AuditArtboards(ctx context.Context, opts AuditArtboardsOpts) (map[
 			if err != nil {
 				return nil, err
 			}
-			a.AuditCache.Set(t.key, report)
+			rendered[i] = report
 		}
-		reports[i] = report
+		reports[i] = report // AuditCache copies on Get and Set, so annotating it below doesn't touch the cache
 	}
 
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
+	if err := a.requireDocLocked(); err != nil {
+		return nil, err
+	}
+	// Chrome rendered /render/:id after docMu was released. Cache a report only if the artboard's content is
+	// still what its key was computed from; otherwise the key would point at a render of newer content.
+	for i, t := range tasks {
+		if rendered[i] != nil && a.ContentHasher.KeyFor(a.state, t.id, int(a.fontsRev.Load()), int(a.assetsRev.Load())) == t.contentKey {
+			a.AuditCache.Set(t.key, rendered[i])
+		}
+	}
 
 	summary := map[string]int{
 		"brokenImages":  0,
@@ -2769,9 +2758,6 @@ func (a *App) UpdateStyles(ctx context.Context, updates []StyleUpdateItem, lint 
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 
 	var targetIDs []string
 	styleProps := map[string]struct{}{}
@@ -2837,9 +2823,6 @@ func (a *App) UpdateNodeBatch(ctx context.Context, updates []NodeBatchUpdateItem
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 
 	targetIDs := make([]string, len(updates))
 	styleProps := map[string]struct{}{}
@@ -2905,9 +2888,6 @@ func (a *App) SetTextContent(ctx context.Context, updates []TextUpdateItem, sour
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 
 	targetIDs := make([]string, len(updates))
 	for i, u := range updates {
@@ -2952,9 +2932,6 @@ func (a *App) RenameNodes(ctx context.Context, updates []RenameUpdateItem, sourc
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 
 	targetIDs := make([]string, len(updates))
 	for i, u := range updates {
@@ -2990,9 +2967,6 @@ func (a *App) DuplicateNodes(ctx context.Context, nodeIDs []string, source strin
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 
 	targetName := fmt.Sprintf("%d layers", len(nodeIDs))
 	if len(nodeIDs) == 1 {
@@ -3033,9 +3007,6 @@ func (a *App) DeleteArtboard(ctx context.Context, nodeID, source string) ([]stri
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 
 	var n *types.Layer
 	if a.state != nil {
@@ -3073,9 +3044,6 @@ func (a *App) DeleteNodes(ctx context.Context, nodeIDs []string, source string) 
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 
 	var missing []string
 	for _, id := range nodeIDs {
@@ -3135,9 +3103,6 @@ func (a *App) MoveNodes(ctx context.Context, given []string, parentID string, in
 
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 
 	targetName := fmt.Sprintf("%d layers", len(nodeIDs))
 	if len(nodeIDs) == 1 {
@@ -3191,9 +3156,6 @@ func (a *App) NodesBatch(ctx context.Context, ops []NodeBatchOp, source string) 
 	}
 	a.docMu.Lock()
 	defer a.docMu.Unlock()
-	prev := a.activeCtx
-	a.activeCtx = ctx
-	defer func() { a.activeCtx = prev }()
 
 	ids := make([]string, len(ops))
 	existingIDs := make([]string, 0, len(ops))

@@ -1,6 +1,7 @@
 package components
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -77,7 +78,7 @@ func newTestEngine() (*Engine, *types.Doc, *history.Tracker) {
 			}
 			return classes, nil
 		},
-		Mutate: func(source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error) {
+		Mutate: func(_ context.Context, source string, fn func(s *types.Doc) (any, error), meta map[string]any) (any, error) {
 			t := tr.BeginTracking()
 			res, err := fn(&doc)
 			if err != nil {
@@ -96,7 +97,7 @@ func TestComponentsLifecycleCreateInstantiateUpdatePropagateRemove(t *testing.T)
 	eng, doc, _ := newTestEngine()
 
 	// Create component from HTML with a slot
-	cr, err := eng.Create(CreateOptions{
+	cr, err := eng.Create(context.Background(), CreateOptions{
 		Name: "HeroCard",
 		HTML: `<div data-name="Hero Card" style="padding:12px; display:flex; flex-direction:column"><span data-slot="title">Default Title</span><p data-slot="body">Default Body</p></div>`,
 	}, "mcp")
@@ -108,12 +109,12 @@ func TestComponentsLifecycleCreateInstantiateUpdatePropagateRemove(t *testing.T)
 	}
 
 	// Duplicate without overwrite rejects 409
-	if _, err := eng.Create(CreateOptions{Name: "HeroCard", HTML: `<div>x</div>`}, "mcp"); err == nil || !strings.Contains(err.Error(), "already exists") {
+	if _, err := eng.Create(context.Background(), CreateOptions{Name: "HeroCard", HTML: `<div>x</div>`}, "mcp"); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("expected 409 conflict, got %v", err)
 	}
 
 	// Instantiate with slot override + unknown override warning
-	inst, err := eng.Instantiate(InstantiateOptions{
+	inst, err := eng.Instantiate(context.Background(), InstantiateOptions{
 		Component: "HeroCard",
 		Overrides: Overrides{
 			"title":   "Custom Heading",
@@ -147,7 +148,7 @@ func TestComponentsLifecycleCreateInstantiateUpdatePropagateRemove(t *testing.T)
 	}
 
 	// Update component: patch body text and append a new slot -> propagates while keeping title override!
-	up, err := eng.Update(UpdateOptions{
+	up, err := eng.Update(context.Background(), UpdateOptions{
 		Component: "HeroCard",
 		Patches: []UpdatePatchItem{
 			{Slot: "title", Patch: map[string]any{"text": "New Default Title"}},
@@ -175,7 +176,7 @@ func TestComponentsLifecycleCreateInstantiateUpdatePropagateRemove(t *testing.T)
 	}
 
 	// Remove body slot -> prunes instance node
-	up2, err := eng.Update(UpdateOptions{
+	up2, err := eng.Update(context.Background(), UpdateOptions{
 		Component:  "HeroCard",
 		RemoveSlot: "body",
 	}, "mcp")
@@ -194,7 +195,7 @@ func TestComponentsLifecycleCreateInstantiateUpdatePropagateRemove(t *testing.T)
 	}
 
 	// Delete component detaches instance
-	rem, err := eng.Remove(RemoveOptions{Component: "HeroCard"}, "mcp")
+	rem, err := eng.Remove(context.Background(), RemoveOptions{Component: "HeroCard"}, "mcp")
 	if err != nil || rem.DetachedInstances != 1 || rem.Deleted != "HeroCard" {
 		t.Fatalf("Remove failed: %+v, err=%v", rem, err)
 	}
