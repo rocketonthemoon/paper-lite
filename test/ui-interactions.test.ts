@@ -1574,6 +1574,54 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(async () => (await nodeBy((n) => n.id === p)).name === "Shared text", "agent rename undone");
   });
 
+  await t.test("double submits, failed dialogs, IME Enter and leaving mid-edit don't lose or repeat input", async () => {
+    const ab = await mcp(B, "create_artboard", { name: "Input safety", width: 600, height: 300 });
+    await mcp(B, "write_html", { parentId: ab.id, html: `<p data-name="Leave text" style="position:absolute;left:40px;top:40px;font-size:24px">Before</p>` });
+    const p = (await nodeBy((n) => n.name === "Leave text")).id;
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${p}"]'))`), "text on the canvas");
+
+    // Ctrl+Enter twice (or a double-click on Comment) posts one comment.
+    const commentList = async () => (await (await fetch(`${B}/api/comments`)).json()) as any[];
+    const before = (await commentList()).length;
+    await ui.evalJs(`openNewComment(${JSON.stringify(p)}); true`);
+    await waitFor(() => ui.evalJs(`Boolean(document.getElementById("ct-input"))`), "comment box");
+    await ui.evalJs(`(() => { const ta = document.getElementById("ct-input"); ta.value = "Only once"; ta.dispatchEvent(new Event("input", { bubbles: true })); const b = document.querySelector('[data-ct="send"]'); b.click(); b.click(); return true; })()`);
+    await waitFor(async () => (await commentList()).length > before, "comment posted");
+    await sleep(500);
+    const after = (await commentList()).filter((c) => c.messages?.[0]?.text === "Only once");
+    assert.equal(after.length, 1, "a double-click posts one comment");
+    await ui.key("Escape");
+
+    // A New project dialog whose request fails stays open with the typed name.
+    await ui.key("p", 10);
+    await waitFor(() => ui.evalJs(`!document.getElementById("dashboard").hidden`), "dashboard");
+    await ui.evalJs(`document.getElementById("dash-new").click(); true`);
+    await waitFor(() => ui.evalJs(`Boolean(document.getElementById("dash-modal-input"))`), "new project dialog");
+    await ui.evalJs(`(() => { window.__realFetch = window.fetch; window.fetch = (u, o) => (String(u) === "/api/projects" && o?.method === "POST" ? Promise.resolve(new Response(JSON.stringify({ error: "disk full" }), { status: 500, headers: { "content-type": "application/json" } })) : window.__realFetch(u, o)); const i = document.getElementById("dash-modal-input"); i.value = "Keep this name"; document.getElementById("dash-modal-ok").click(); return true; })()`);
+    await sleep(400);
+    assert.equal(await ui.evalJs(`document.getElementById("dash-modal").hidden`), false, "the dialog stays open after a failure");
+    assert.equal(await ui.evalJs(`document.getElementById("dash-modal-input")?.value`), "Keep this name", "with the typed name");
+    await ui.evalJs(`window.fetch = window.__realFetch; document.getElementById("dash-modal-cancel").click(); true`);
+    await ui.key("Escape");
+    await waitFor(() => ui.evalJs(`document.getElementById("dashboard").hidden`), "back on the canvas");
+
+    // Enter while an IME is composing doesn't end a text edit.
+    await pick(ab.id);
+    await ui.key("2", 8);
+    await settle();
+    const r = await nodeRect(p);
+    await ui.click(r.cx, r.cy);
+    await ui.click(r.cx, r.cy, 2);
+    await waitFor(() => ui.evalJs("editingId"), "editing");
+    await ui.evalJs(`document.querySelector('#world [data-node-id="${p}"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, isComposing: true, bubbles: true })); true`);
+    assert.ok(await ui.evalJs("editingId"), "still editing after a composing Enter");
+
+    // Leaving the page mid-edit commits what was typed.
+    await ui.type("After");
+    await ui.evalJs(`window.dispatchEvent(new PageTransitionEvent("pagehide")); window.dispatchEvent(new PageTransitionEvent("pageshow")); true`);
+    await waitFor(async () => (await nodeBy((n) => n.id === p)).text === "After", "the edit reached the server");
+  });
+
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);

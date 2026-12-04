@@ -4,7 +4,7 @@
 import { WeftRootCss } from "../lib/root-css.ts";
 import { isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
-import { $, errMsg, api, elOf, inspector, inspectorFoot, num, patch, patchStyles, px, setSmartGuides, toast } from "./core.ts";
+import { $, errMsg, api, once, elOf, inspector, inspectorFoot, num, patch, patchStyles, px, setSmartGuides, toast } from "./core.ts";
 import { alignContextModel, alignScopeEffective, runAlignAction, wrapSelectionInFlex } from "./guides.ts";
 import type { AlignAction } from "./align.ts";
 import { classUsage, definedClassList, effectiveClassStyles, rootOf, setViewportOverride } from "./render.ts";
@@ -261,7 +261,8 @@ export async function copyExport(format: string, nodeId: string | null) {
   if (typeof code === "string") copyText(code, format === "jsx" ? "Copied JSX" : "Copied HTML + CSS");
 }
 
-export async function downloadZip(projectId = ed.S?.id, format = "html") {
+export const downloadZip = once(downloadZipNow);
+async function downloadZipNow(projectId = ed.S?.id, format = "html") {
   if (!projectId) return;
   if (isDesktop() && window.go?.main?.DesktopApp?.SaveZipExport) {
     try {
@@ -414,6 +415,7 @@ export function inspectorKeydown(e: KeyboardEvent) {
     ($("#right").querySelector('[data-action="add-google"]') as HTMLElement | null)?.click();
     return;
   }
+  if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) return; // Enter confirms an IME candidate, not the field
   if (e.key === "Enter" && t.matches("input")) t.blur();
   // Escape in a text area (CSS JSON, page CSS) with unsaved changes asks before throwing them away.
   if (e.key === "Escape" && t.matches("textarea") && t.value !== (fieldOwner.get(t)?.initial ?? t.value)) {

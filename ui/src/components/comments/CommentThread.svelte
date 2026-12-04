@@ -25,10 +25,18 @@
   let input: HTMLTextAreaElement | undefined = $state();
   const id = () => encodeURIComponent(t?.id ?? "");
 
+  // One send at a time: a double-click or a second Ctrl+Enter while the first request runs would post it twice.
+  let sending = $state(false);
   async function send() {
+    if (sending) return;
     const body = (input?.value ?? text).trim();
     if (!body) return;
-    if (await weft.submitComment(body, agentsCanSee)) { text = ""; if (input) input.value = ""; }
+    sending = true;
+    try {
+      if (await weft.submitComment(body, agentsCanSee)) { text = ""; if (input) input.value = ""; }
+    } finally {
+      sending = false;
+    }
   }
   async function act(name: string, extra?: string) {
     moreOpen = false;
@@ -42,7 +50,7 @@
   function keys(e: KeyboardEvent) {
     e.stopPropagation();
     if (e.key === "Escape") { e.preventDefault(); weft.closeCommentThread(); }
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); }
   }
   function outside(e: MouseEvent) {
     if (moreOpen && !(e.target as HTMLElement).closest(".ct-more-wrap")) moreOpen = false;

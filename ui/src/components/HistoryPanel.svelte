@@ -29,9 +29,16 @@
     const cp = await api("POST", "/api/checkpoints", { name });
     if (cp) toast(`Saved checkpoint “${cp.name}”`);
   }
+  let restoring = false; // a double-click must not restore (and add an undo step) twice
   async function restore(c: Checkpoint) {
-    const res = await api("POST", `/api/checkpoints/${encodeURIComponent(c.id)}/restore`);
-    if (res) toast(`Restored “${c.name || "checkpoint"}”`, { action: "Undo", onAction: () => api("POST", "/api/undo") });
+    if (restoring) return;
+    restoring = true;
+    try {
+      const res = await api("POST", `/api/checkpoints/${encodeURIComponent(c.id)}/restore`);
+      if (res) toast(`Restored “${c.name || "checkpoint"}”`, { action: "Undo", onAction: () => api("POST", "/api/undo") });
+    } finally {
+      restoring = false;
+    }
   }
   function nameKeys(e: KeyboardEvent) {
     if (e.key === "Enter") { e.preventDefault(); saveCheckpoint(); }
