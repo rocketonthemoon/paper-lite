@@ -14,16 +14,25 @@ func TestSSEHubDisconnectsLaggingClient(t *testing.T) {
 
 	received := 0
 	done := make(chan struct{})
+	ack := make(chan struct{})
 	go func() {
 		defer close(done)
 		for range fast.Messages() {
 			received++
+			ack <- struct{}{}
 		}
 	}()
 
+	// Wait for the reading client to take each event, so only the client that never reads can fall behind
+	// (under -race on a busy machine a free-running reader can lag 256 events too).
 	const n = 1000
 	for i := 0; i < n; i++ {
 		h.SendEvent("comments", map[string]any{"i": i})
+		select {
+		case <-ack:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("reading client stopped receiving at event %d", i)
+		}
 	}
 
 	// The slow client's channel holds what was queued before it overflowed, then is closed.
