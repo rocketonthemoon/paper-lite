@@ -63,7 +63,7 @@ async function startGitHost(root) {
 
 test("checkpoints sync between two weft servers through a git host", { skip: !hasGit && "git not installed", timeout: 120_000 }, async (t) => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "weft-remote-"));
-  t.after(() => fs.rm(tmp, { recursive: true, force: true }));
+  t.after(() => fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const hostRoot = path.join(tmp, "host");
   await fs.mkdir(hostRoot);
   execFileSync("git", ["init", "--bare", "-q", "-b", "main", path.join(hostRoot, "design.git")]);

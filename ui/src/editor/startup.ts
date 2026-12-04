@@ -7,7 +7,7 @@ import { applyView, flushViewSave, render, updateOverlay } from "./render.ts";
 import { select, setTool } from "./selection.ts";
 import interact from "interactjs";
 import { setupInteract } from "./drag.ts";
-import { dashEl, openDashboard, renderDashboard } from "./dashboard.ts";
+import { dashEl, openDashboard, promptNewProject, renderDashboard } from "./dashboard.ts";
 import { connect, setRightTab } from "./sync.ts";
 import { openNewComment, renderCommentPins } from "./comments.ts";
 
@@ -17,6 +17,11 @@ export function setup() {
   applyView();
   setRightTab(ed.rightTab);
   if (isDesktop()) {
+    window.runtime?.EventsOn?.("desktop:toast", (msg) => {
+      if (typeof msg === "string" && msg) toast(msg, { ms: 5000 });
+    });
+    window.runtime?.EventsOn?.("desktop:open-dashboard", () => openDashboard(true));
+    window.runtime?.EventsOn?.("desktop:new-project", () => promptNewProject());
     void initRuntime().then((info) => {
       connect();
       if (!info) return;

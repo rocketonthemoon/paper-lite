@@ -62,9 +62,10 @@ type DesktopApp struct {
 	httpSrv   *http.Server
 	ln        net.Listener
 	errCh     chan error
-	dataDir   string
-	publicURL string
-	port      int
+	dataDir       string
+	publicURL     string
+	port          int
+	preferredPort int
 }
 
 // NewDesktopApp creates a DesktopApp serving staticFS inside both Wails and the loopback server.
@@ -194,6 +195,7 @@ func (d *DesktopApp) InitWithOptions(opts BackendOptions) error {
 	d.dataDir = dataDir
 	d.publicURL = publicURL
 	d.port = actualPort
+	d.preferredPort = preferredPort
 	return nil
 }
 
@@ -204,6 +206,56 @@ func (d *DesktopApp) Startup(ctx context.Context) {
 	d.mu.Unlock()
 	if err := d.Init(); err != nil {
 		log.Printf("[weft-desktop] startup failed: %v", err)
+	}
+}
+
+// DomReady is called by Wails once the WebView DOM has finished loading.
+func (d *DesktopApp) DomReady(ctx context.Context) {
+	d.mu.Lock()
+	if d.ctx == nil {
+		d.ctx = ctx
+	}
+	preferred := d.preferredPort
+	actual := d.port
+	publicURL := d.publicURL
+	d.mu.Unlock()
+
+	if preferred != 0 && actual != 0 && actual != preferred {
+		d.emitToast(fmt.Sprintf("Port %d was busy — Weft MCP is listening on %s", preferred, publicURL))
+	}
+	go func() {
+		if !d.DetectChromeStatus().Available {
+			d.emitToast("Chrome/Chromium not found — MCP screenshots & audits need Chrome or CHROME_PATH")
+		}
+	}()
+}
+
+// CurrentProjectID returns the active project id, or "" if none is loaded.
+func (d *DesktopApp) CurrentProjectID() string {
+	d.mu.Lock()
+	a := d.app
+	d.mu.Unlock()
+	if a == nil {
+		return ""
+	}
+	if doc := a.PublishedState(); doc != nil {
+		return doc.ID
+	}
+	return ""
+}
+
+func (d *DesktopApp) emitEvent(name string, args ...any) {
+	d.mu.Lock()
+	ctx := d.ctx
+	d.mu.Unlock()
+	if ctx != nil {
+		runtime.EventsEmit(ctx, name, args...)
+	}
+}
+
+func (d *DesktopApp) emitToast(msg string) {
+	if msg != "" {
+		d.emitEvent("desktop:toast", msg)
 	}
 }
 

@@ -5,8 +5,11 @@
 - **Backend (`cmd/`, `internal/`)**: Pure-Go backend packages wired together by [`internal/app`](internal/app/) and served via [`internal/httpapi`](internal/httpapi/) + [`internal/mcp`](internal/mcp/).
   - Keep `internal/` packages free of global mutable singletons (`app.App` owns all state and lifecycle) so the same core serves CLI/Docker ([`cmd/weft`](cmd/weft/)) and desktop targets.
   - Serve static frontend assets through `io/fs.FS` rather than hardcoded disk paths.
+- **Desktop (`desktop/`)**: Separate Go module (`github.com/rocketonthemoon/weft/desktop`) wrapping `internal/app` + `internal/httpapi` inside a Wails v2 WebView (`npm run build:desktop`).
 - **Editor UI (`ui/`)**: Svelte 5 + Vite TypeScript frontend built into `public/` (`npm run build`).
-- **Tests (`internal/*/*_test.go`, `cmd/*/*_test.go`, `test/*.test.ts`)**: Go unit/race/fuzz tests (`go test -race ./cmd/... ./internal/...`) plus black-box HTTP, MCP, and Chromium UI tests (`npm test`).
+- **Tests (`internal/*/*_test.go`, `cmd/*/*_test.go`, `test/*.test.ts`)**: Go unit/race/fuzz tests (`go test -race ./cmd/... ./internal/...
+go vet -C desktop ./...
+go test -C desktop -race ./...`) plus black-box HTTP, MCP, and Chromium UI tests (`npm test`).
 
 ## Go conventions
 
