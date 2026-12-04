@@ -64,6 +64,10 @@ func hostGuardMiddleware(a *app.App, next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Add("Vary", "Origin")
 		}
+		if status, msg := CrossSiteStatus(r); status != 0 {
+			writeJSON(w, status, map[string]any{"error": msg})
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }
