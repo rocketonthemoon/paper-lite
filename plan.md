@@ -1,208 +1,276 @@
-# TypeScript-to-Go Backend Migration Plan (`weft`)
+# weft — Bug, Edge-Case & Performance Fix Plan
 
-## Objective
+Audit of `main` @ `5b76766` (2026-12-04).
 
-Convert **every backend TypeScript file** in `weft` (`server/`, `server/routes/`, `shared/` backend usage, and backend scripts in `scripts/`) to **Go**, while preserving 100% behavioral, HTTP/SSE, MCP, and on-disk persistence compatibility (`data/workspace.json`, `data/projects/*.json`, `.history.jsonl`, `.sessions.json`, `.git` checkpoints, `.remote.json`, `fonts/`, `assets/`).
+**Baseline:** `go vet ./...` is clean and `go test -race ./...` passes for every package. The test suite doesn't cover any of the problems below. They come from reading the code, so **every PR must start with a failing test that reproduces its bug**, and only then fix it.
 
-The Svelte/Vite frontend (`ui/`) remains TypeScript/Svelte and continues to build into `public/`.
+Severity: **P0** = security or data loss · **P1** = wrong behaviour users will hit · **P2** = performance · **P3** = hardening / cleanup.
 
-### Strategic End-Goal: Wails Desktop App
-
-After this backend migration is complete, the next milestone is wrapping `weft` as a native **Wails desktop application**. Every Go package in this migration MUST therefore be designed for Wails readiness from Day 1:
-
-1. **Zero global mutable singletons** in `internal/app` — encapsulate server/document state in an explicit `app.App` struct initialized with `app.Config` (`DataDir`, `PublicFS io/fs.FS`, `Host`, `Port`, `ChromePath`, `AllowedHosts`, etc.) and clean `Start(ctx)` / `Shutdown(ctx)` lifecycle methods.
-2. **Embeddable frontend (`io/fs.FS`)** — serve `public/` via `fs.FS` rather than hardcoded OS filesystem paths so `cmd/weft` can use `os.DirFS` (or embedded `public/`) and the future Wails binary can pass `embed.FS` directly.
-3. **Pure-Go, CGO-free dependencies wherever possible** (especially `go-git/v5` instead of `libgit2`, stdlib `archive/zip`, stdlib `compress/zlib` + pure-Go `brotli`, pure-Go `golang.org/x/net/html`, `coder/websocket`) so cross-compilation for macOS (arm64/amd64), Windows, and Linux in Wails requires no C toolchain headaches.
-4. **Separate `internal/` packages from `cmd/` entrypoints**:
-   - `cmd/weft/main.go` — standalone HTTP/SSE/MCP server (CLI / Docker)
-   - `cmd/weft-stdio/main.go` — MCP stdio ⇄ Streamable HTTP relay (`server/mcp-stdio.ts` replacement)
-   - `cmd/gen-css-properties/main.go` — CSS property generator (`scripts/gen-css-properties.ts` replacement)
-   - Future `cmd/weft-desktop/` (or root `main.go` + `wails.json`) — Wails desktop app importing `internal/app` and `internal/httpapi` directly in-process.
+PRs are independent unless a dependency is noted. Land them in the order listed.
 
 ---
 
-## Complete Backend File Inventory (34 Backend Files + 3 Scripts)
+## PR 1 — P0 · Close the cross-site request hole (`Origin: null` / missing CSRF guard)
 
-| Source TypeScript File | LOC | Target Go Package / File | Notes |
-| --- | ---: | --- | --- |
-| `server/types.ts` | 241 | `internal/types/types.go` | Exact JSON tags matching `ui/src/` contract (`ui/` keeps frontend type copy/symlink in Phase 9) |
-| `shared/css-properties.ts` | 143 | `internal/model/css_properties.go` | Generated set of Chromium camelCase CSS properties |
-| `shared/root-css.ts` | 440 | `internal/rootcss/rootcss.go` | Parser/canonicalizer/nested-CSS expander; `shared/root-css.ts` kept for `ui/`, verified via shared golden vectors |
-| `server/model.ts` | 700 | `internal/model/` | IDs, tag/attr/style sanitization, CSS var/class lint, project normalization |
-| `server/render-cache.ts` | 110 | `internal/cache/` | Bounded LRU string cache, artboard content hasher, audit cache |
-| `server/tracking.ts` | 202 | `internal/history/tracking.go` | Copy-on-write patch tracker (`Patch`, `PatchSide`, `PatchMeta`) |
-| `server/selective-revert.ts` | 264 | `internal/history/revert.go` | Selective per-agent undo/redo & conflict detection |
-| `server/linked.ts` | 47 | `internal/linked/` | Linked responsive artboard group index |
-| `server/html-import.ts` | 160 | `internal/htmlimport/` | HTML fragment parser (`golang.org/x/net/html`), inline style & `<icon />` support |
-| `server/icons.ts` | 102 | `internal/icons/` | SVG icon sanitization & `LayerSpec` expansion |
-| `server/components.ts` | 690 | `internal/components/` | Component creation, instantiation, override tracking, propagation |
-| `server/design-tokens.ts` | 430 | `internal/designtokens/` | W3C Design Tokens (`tokens.json`) export/import & design lint |
-| `server/design-system.ts` | 417 | `internal/designsystem/` | Root CSS CRUD, cross-project import, icon registry |
-| `server/audit.ts` | 472 | `internal/audit/` | Contrast/WCAG math, font family extraction, DOM audit JS builder |
-| `server/fonts.ts` | 362 | `internal/fonts/` | TTF/OTF/WOFF (`compress/zlib`)/WOFF2 (`andybalholm/brotli`) metadata parser & library |
-| `server/assets.ts` | 428 | `internal/assets/` | Asset library, multipart upload, SSRF-safe `http.Client` (`net.Dialer.Control` IP check) |
-| `server/comments.ts` | 181 | `internal/comments/` | Pin comments, threads, agent visibility, resolution |
-| `server/export.ts` | 816 | `internal/export/` | HTML+CSS export, JSX component extraction, ZIP archive (`archive/zip`) |
-| `server/preview.ts` | 134 | `internal/preview/` | Render frame HTML, preview shell HTML, full page HTML |
-| `server/checkpoint-store.ts` | 396 | `internal/checkpoint/` | Bare git repos (`go-git/v5` + loose-object zlib fast path), `Weft-*` trailers, HTTPS push/pull |
-| `server/history.ts` | 966 | `internal/history/` | Undo/redo stack, batching, activity sessions, checkpoints, git API |
-| `server/projects.ts` | 544 | `internal/projects/` | Workspace persistence, atomic writes, write queue, project CRUD |
-| `server/presence.ts` | 320 | `internal/presence/` | Multi-agent presence, cursors, UI selection, activity tracking |
-| `server/renderer.ts` | 357 | `internal/renderer/` | Headless Chrome CDP over WebSocket (`coder/websocket`), process-tree kill, idle timer |
-| `server/mcp-tools.ts` | 1475 | `internal/mcp/` | All 68 MCP tools via `github.com/modelcontextprotocol/go-sdk/mcp` |
-| `server/mcp-stdio.ts` | 27 | `cmd/weft-stdio/main.go` | stdio ⇄ Streamable HTTP MCP relay |
-| `server/routes/common.ts` | 19 | `internal/httpapi/common.go` | Request helpers, client ID, JSON error responses |
-| `server/routes/canvas.ts` | 119 | `internal/httpapi/canvas.go` | Canvas node/page/comment/style/root-css HTTP routes |
-| `server/routes/history.ts` | 74 | `internal/httpapi/history.go` | History, undo/redo, checkpoints, git remote HTTP routes |
-| `server/routes/projects.ts` | 131 | `internal/httpapi/projects.go` | Workspace, projects, fonts, assets, export HTTP routes |
-| `server/routes/system.ts` | 122 | `internal/httpapi/system.go` | `/events` SSE stream & `/mcp` Streamable HTTP transport |
-| `server/routes/index.ts` | 14 | `internal/httpapi/router.go` | HTTP route wiring, host-header/CORS guard, static `fs.FS` |
-| `server/index.ts` | 1411 | `internal/app/` + `cmd/weft/main.go` | Embeddable `App` core, page/canvas ops, graceful shutdown |
-| `scripts/gen-css-properties.ts` | 61 | `cmd/gen-css-properties/main.go` | Chrome CSS property list generator |
-| `scripts/fuzz-undo.ts` | 131 | `cmd/fuzz-undo/main.go` (+ keep black-box harness) | Interleaved multi-agent/user undo/redo invariant fuzzer |
-| `scripts/ensure-ui-build.ts` | 31 | `Makefile` / build script | Ensures `public/` is built before embedding/running Go binary |
+**Files:** `internal/httpapi/router.go`, `internal/app/app.go` (`OriginAllowed`), `desktop/app.go` (its own `hostAllowed`/origin check)
+
+**Problem**
+- `hostGuardMiddleware` lets through any request whose `Origin` is `"null"`, and `OriginAllowed` returns `allowed=true` for `"null"`. A sandboxed iframe (or a `data:` URL / some redirects) on **any website** sends `Origin: null`. Its Host header (`127.0.0.1:3000`) passes the host check, so a malicious page can POST to the local server.
+- JSON bodies are decoded without checking `Content-Type` (`decodeOptionalJSONWithRaw`). That means "simple" `text/plain` cross-site POSTs need no CORS preflight.
+- Impact, chained: delete or replace projects (`ReplaceState`), call `/mcp` tools, and the worst case, `GitConnect` to an attacker-controlled HTTPS remote with `autoPush: true`, which exfiltrates every design (see PR 4).
+
+**Fix**
+1. For non-safe methods (POST/PUT/PATCH/DELETE): reject `Origin: null`. Require `Origin` to match an allowed host, or, when `Origin` is absent, require `Sec-Fetch-Site` to be `same-origin`/`none` (or absent, for CLI clients).
+2. Require `Content-Type: application/json` on JSON endpoints, plus `multipart/form-data` or a raw binary type on `/api/assets` uploads. Return 415 otherwise.
+3. Apply the same rule in the desktop app's origin check, and keep the `wails://` allowance.
+4. Tests: `Origin: null` POST → 403; `text/plain` POST → 415; same-origin POST and header-less curl still succeed; GET `/events` from the Wails origin still works.
 
 ---
 
-## PR Execution, CI Watch & Auto-Merge Protocol
+## PR 2 — P0 · Stored XSS through uploaded assets
 
-**Every single phase is delivered as its own dedicated Pull Request to `main`.**  
-For each Phase $N \in \{1..9\}$:
+**Files:** `internal/httpapi/projects.go` (`GET /api/assets/{file}`), `internal/assets/assets.go` (`AddUpload`, `AssetMime`)
 
-1. **Sync `main` & Branch**:
-   ```bash
-   git checkout main && git pull --ff-only origin main
-   git checkout -b feat/go-phase-<N>-<slug>
-   ```
-2. **Implement & Verify Locally**:
-   - Write Go packages and comprehensive Go unit/integration tests (`go test -race ./...`, `go vet ./...`).
-   - Ensure existing CI checks remain green (`npm run lint`, `npm run typecheck`, `npm test`, `npm run fuzz:undo` where Node server is still active; and Go + UI + E2E checks after cutover).
-3. **Commit, Push & Open PR**:
-   ```bash
-   git status
-   git add -A
-   git commit -m "feat(go): phase <N> - <short summary>"
-   git push -u origin HEAD
-   gh pr create --base main --title "Phase <N>: <title>" --body "<summary, files converted, verification>"
-   ```
-4. **Watch Every PR CI Run to Completion**:
-   - Monitor all GitHub Actions checks on the PR until completion:
-     ```bash
-     gh pr checks --watch --fail-fast
-     ```
-     (If a workflow has not registered yet, wait briefly and re-run `gh pr checks --watch`; inspect logs on any failure with `gh run view <run-id> --log-failed`.)
-   - **If any CI job fails**: diagnose from logs, fix on the same branch, commit, push, and re-run `gh pr checks --watch` until **every required check passes**.
-5. **Merge to `main` & Continue**:
-   - Once all CI checks pass and the PR is mergeable:
-     ```bash
-     gh pr merge --squash --delete-branch
-     git checkout main && git pull --ff-only origin main
-     ```
-   - Immediately proceed to Phase $N+1$ from the updated `main`.
+**Problem**
+- `AddUpload` accepts any bytes and any extension, and stores the caller's `Mime` for non-image extensions. Uploading `x.html` with `mime: text/html` (or an SVG containing `<script>`) creates a file served **from the editor's own origin** with that content type.
+- The handler sets no `X-Content-Type-Options: nosniff`, no `Content-Disposition`, and no CSP, but does set `Access-Control-Allow-Origin: *`.
+- Opening the asset URL runs script with full API access (and also bypasses PR 1).
+
+**Fix**
+1. Serve every asset with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'`.
+2. For anything that is not an allow-listed inert image/font/PDF type, send `Content-Disposition: attachment`. Never echo a caller-supplied `text/html`, `application/xhtml+xml` or `text/javascript` type.
+3. Use the same headers for `/fonts/files/{file}`.
+4. Tests: an uploaded `.html` comes back as attachment with nosniff; an SVG comes back with the sandbox CSP.
 
 ---
 
-## Phases
+## PR 3 — P0 · Lost edits: flush/switch race and a corrupt `workspace.json` reset
 
-### Phase 1 (PR 1): Go Toolchain, CI Pipeline, Core Types & Root CSS Engine
-- **Scope**:
-  - Initialize `go.mod` at `weft/go.mod` (Go 1.24+) and directory layout (`cmd/`, `internal/`).
-  - Convert `server/types.ts` $\to$ `internal/types/types.go` with exact JSON struct tags and `omitempty`/pointer semantics matching TypeScript (`null` vs omitted fields, `Layer`, `Doc`, `Patch`, `HistoryEntry`, `Checkpoint`, `RemoteStatus`, `Font`, `Asset`, `ActivitySession`).
-  - Convert `shared/css-properties.ts` $\to$ `internal/model/css_properties.go`.
-  - Convert `shared/root-css.ts` $\to$ `internal/rootcss/` (`Parse`, `Serialize`, `Merge`, `RulesFor`, canonical selector parser, `@media` + `&` nesting, pseudo-classes/pseudo-elements, `400` validation errors).
-  - Add cross-runtime golden test vectors verifying `internal/rootcss` matches `shared/root-css.ts` on valid inputs, edge cases, and error messages.
-  - Update `.github/workflows/ci.yml` to add a `go-checks` job (`actions/setup-go`, `go vet ./...`, `go test -race ./...`). Keep existing `lint-and-test` and `docker-and-trivy` unchanged.
-- **Exit Criteria**: `go test -race ./...`, `go vet ./...`, and all existing Node/Docker CI checks pass on PR 1 $\to$ watch CI $\to$ merge to `main`.
+**Files:** `internal/projects/projects.go`
 
-### Phase 2 (PR 2): Core Document Model, Cache, Linked Index, Tracking & Selective Revert
-- **Scope**:
-  - Convert `server/model.ts` $\to$ `internal/model/` (`HttpError`, `NewID`, `CleanName`, `CleanText`, `CleanTag`, `MergeStyles`, `MergeAttrs`, `LenientMerge`, `EmptyProject`, `EmptyPage`, `NormalizeProject`, `DidYouMean`, CSS var/class lint).
-  - Convert `server/render-cache.ts` $\to$ `internal/cache/`.
-  - Convert `server/linked.ts` $\to$ `internal/linked/`.
-  - Convert `server/tracking.ts` $\to$ `internal/history/tracking.go`.
-  - Convert `server/selective-revert.ts` $\to$ `internal/history/revert.go`.
-- **Verification**: Port all corresponding unit tests from `test/unit.test.ts` and `test/selective-revert.test.ts` into Go `*_test.go` suites with `-race`.
-- **Exit Criteria**: All CI checks pass on PR 2 $\to$ watch CI $\to$ merge to `main`.
+**3a. A pending project write can be dropped when switching projects.**
+- `Persist` schedules a `getText` closure that serialises `stateForBg()` (the *currently published* doc), and it skips the write when `cur.ID != id`.
+- The throttle timer's `FlushWrites` takes `pendingWrites` and then waits for `diskMu`. If `OpenProject` runs at that moment, its own `FlushWrites` finds nothing pending, returns immediately without waiting on `diskMu`, and then calls `SetState(newDoc)`.
+- When the timer's closure finally runs, it sees the new project and returns `false`. The last ≤300 ms of edits to the previous project are never written.
+- **Fix:** have `FlushWrites` always go through `QueueDisk` (so it acts as a barrier for in-flight flushes). Have `Persist` capture the doc **by project id**: serialise the snapshot at schedule time or keep a per-project last snapshot, not "whatever is active now". Test: interleave a timer flush and `OpenProject` with a blocking disk hook, then assert the old project's file holds the final edit.
 
-### Phase 3 (PR 3): HTML Import, Icons, Components, Design Tokens, Design System & DOM Audit
-- **Scope**:
-  - Convert `server/html-import.ts` $\to$ `internal/htmlimport/` using `golang.org/x/net/html` (tag aliases, lossy warnings, inline style parser, `<icon />` normalization, event handler stripping).
-  - Convert `server/icons.ts` $\to$ `internal/icons/`.
-  - Convert `server/components.ts` $\to$ `internal/components/` (create/instantiate/update/override tracking).
-  - Convert `server/design-tokens.ts` $\to$ `internal/designtokens/` (W3C Design Tokens import/export & design lint).
-  - Convert `server/design-system.ts` $\to$ `internal/designsystem/`.
-  - Convert `server/audit.ts` $\to$ `internal/audit/` (contrast math, font family extraction, DOM audit script).
-- **Verification**: Port unit tests for HTML import, icons, components, design tokens, design system, and audit.
-- **Exit Criteria**: All CI checks pass on PR 3 $\to$ watch CI $\to$ merge to `main`.
+**3b. `wg.Add(1)` runs inside the `time.AfterFunc` callback** (`armFlushTimerLocked`). That can race with `Close()`'s `wg.Wait()`, which is misuse of `sync.WaitGroup`, and a flush can run after `Close` returns. **Fix:** `wg.Add` when arming the timer, and `wg.Done` in the callback, or when `Stop()` returns true.
 
-### Phase 4 (PR 4): Fonts, Assets, Comments, Export (HTML/JSX/ZIP) & Preview
-- **Scope**:
-  - Convert `server/fonts.ts` $\to$ `internal/fonts/` (TTF/OTF/WOFF/WOFF2 binary header/name-table parsing using `compress/zlib` and `github.com/andybalholm/brotli`, Google Fonts integration, built-in Geist fonts).
-  - Convert `server/assets.ts` $\to$ `internal/assets/` (multipart parser, base64 cap, local file import, SSRF-safe `http.Client` using `net.Dialer.Control` to block private/link-local/loopback IPs including after redirects/DNS resolution).
-  - Convert `server/comments.ts` $\to$ `internal/comments/`.
-  - Convert `server/export.ts` $\to$ `internal/export/` (HTML+CSS, JSX component extraction, ZIP archive using `archive/zip`).
-  - Convert `server/preview.ts` $\to$ `internal/preview/`.
-- **Verification**: Port `test/export.test.ts` and fonts/assets/preview sections of `test/unit.test.ts` to Go tests.
-- **Exit Criteria**: All CI checks pass on PR 4 $\to$ watch CI $\to$ merge to `main`.
+**3c. A corrupt `workspace.json` wipes the project list.**
+- `LoadWorkspace` silently replaces an unparsable workspace with an empty one, creates "Untitled", and **overwrites** the corrupt file.
+- Every project file stays orphaned on disk, and no code path rediscovers it.
+- **Fix:** rename the bad file to `workspace.json.corrupt-<ts>`, rebuild the list by scanning `projects/*.json` (with `NormalizeProject` for the summaries), and log a warning. Also adopt orphan project files on normal load.
 
-### Phase 5 (PR 5): Git-Backed Checkpoints, History, Sessions & Project Persistence
-- **Scope**:
-  - Convert `server/checkpoint-store.ts` $\to$ `internal/checkpoint/` using pure-Go `github.com/go-git/go-git/v5` + direct loose-object zlib reader/writer fast path, preserving exact tree layout (`weft.json` + `nodes/<id>.json`), `Weft-*` commit trailers, and `.remote.json` HTTPS push/pull semantics (`GitError` HTTP status mapping).
-  - Convert `server/history.ts` $\to$ `internal/history/` (coalesced patches, undo/redo, batching, activity sessions, checkpoint creation/restoration).
-  - Convert `server/projects.ts` $\to$ `internal/projects/` (workspace JSON, atomic temp-file + rename persistence, write queue, `.history.jsonl`, `.sessions.json`, project CRUD).
-- **Verification**:
-  - Port `test/checkpoints.test.ts`, `test/git-remote.test.ts`, `test/history.test.ts`, and `unit.test.ts` persistence tests into Go.
-  - Add compatibility test reading/writing real sample project fixtures (`weft/data/projects/*` schema).
-- **Exit Criteria**: All CI checks pass on PR 5 $\to$ watch CI $\to$ merge to `main`.
-
-### Phase 6 (PR 6): Presence, Headless Chrome CDP Renderer & Embeddable `internal/app`
-- **Scope**:
-  - Convert `server/presence.ts` $\to$ `internal/presence/`.
-  - Convert `server/renderer.ts` $\to$ `internal/renderer/` (CDP over WebSocket via `github.com/coder/websocket`, Chrome/Edge/`chrome-headless-shell` discovery, temp profile dir cleanup, process-tree termination, idle timer, retryable disconnect).
-  - Extract the core document/canvas/page/SSE-event engine from `server/index.ts` into `internal/app/` (`App` struct, `Config`, `SSEHub`, `DocumentMutations`, `Shutdown`, `io/fs.FS` static UI serving) with **no global singletons**, ready for both CLI server and Wails desktop embedding.
-- **Verification**: Port `test/renderer.test.ts` (including graceful fallback when Chrome is absent) + concurrency/race tests under `go test -race`.
-- **Exit Criteria**: All CI checks pass on PR 6 $\to$ watch CI $\to$ merge to `main`.
-
-### Phase 7 (PR 7): MCP Server (68 Tools) & Stdio Relay
-- **Scope**:
-  - Convert `server/mcp-tools.ts` $\to$ `internal/mcp/` using `github.com/modelcontextprotocol/go-sdk/mcp`:
-    - Register all 68 tools with strict JSON Schema validation (rejecting unknown properties just like Zod `.strict()`), annotations, `SERVER_INSTRUCTIONS`, `GUIDE` (including `topic` filter), and structured error messages.
-  - Convert `server/mcp-stdio.ts` $\to$ `cmd/weft-stdio/main.go` (stdio ⇄ Streamable HTTP JSON-RPC relay with `WEFT_URL` and `x-weft-client`).
-- **Verification**:
-  - Port `test/tools-coverage.test.ts`, `test/mcp-edge-cases.test.ts`, `test/mcp-pool.test.ts`, and `test/server-mcp.test.ts` scenarios into Go MCP integration tests.
-  - Verify `cmd/weft-stdio` binary builds cleanly and relays JSON-RPC messages end-to-end.
-- **Exit Criteria**: All CI checks pass on PR 7 $\to$ watch CI $\to$ merge to `main`.
-
-### Phase 8 (PR 8): HTTP/SSE Router, `cmd/weft` Binary & Full Black-Box Parity Gate
-- **Scope**:
-  - Convert `server/routes/{common,canvas,history,projects,system,index}.ts` $\to$ `internal/httpapi/` (Go 1.22+ `net/http.ServeMux`, `/events` SSE, `/mcp` Streamable HTTP `POST`/`GET`/`DELETE`, `/api/*`, `/render/*`, `/preview/*`, host-header check, static `public/` handler).
-  - Implement `cmd/weft/main.go` (env config `HOST`, `PORT`, `PUBLIC_URL`, `DATA_DIR`, `ALLOWED_HOSTS`, `PERSIST_THROTTLE_MS`, `TAB_MEASURE_MS`, `CHROME_PATH`, `RENDER_IDLE_MS`, signal handling `SIGINT`/`SIGTERM` + graceful flush).
-  - Add black-box parity support in `test/helpers.ts` / CI (`WEFT_SERVER_BIN` pointing to built `weft` Go binary and `WEFT_STDIO_BIN` pointing to `weft-stdio`) so the **entire existing E2E & browser test suite** (`tools-coverage.test.ts`, `server-mcp.test.ts`, `mcp-edge-cases.test.ts`, `mcp-pool.test.ts`, `ui-browser.test.ts`, `ui-interactions.test.ts`, `checkpoints.test.ts`, `git-remote.test.ts`, `history.test.ts`, `export.test.ts`, `fuzz-undo`) runs against the Go server in CI and passes 100%!
-- **Exit Criteria**: Both Node baseline tests and full Go-backed E2E + `fuzz:undo` pass in CI on PR 8 $\to$ watch CI $\to$ merge to `main`.
-
-### Phase 9 (PR 9): Production Cutover, Hardened Go Dockerfile, Script Ports & TS Backend Removal
-- **Scope**:
-  - Convert remaining backend scripts:
-    - `scripts/gen-css-properties.ts` $\to$ `cmd/gen-css-properties/main.go`
-    - `scripts/fuzz-undo.ts` $\to$ `cmd/fuzz-undo/main.go` (keep black-box HTTP/MCP fuzzing in CI)
-  - Decouple `ui/` from `server/types.ts`: move shared frontend TS types into `ui/src/lib/types.ts` (and keep `shared/root-css.ts` for the Svelte canvas, verified by the Phase 1 cross-runtime golden test).
-  - Remove `server/` (`server/*.ts`, `server/routes/*.ts`), `scripts/*.ts`, `eslint.config.mjs` server rules, and Node backend-only dependencies (`express`, `@modelcontextprotocol/sdk`, `isomorphic-git`, `parse5`, `zod`, `cross-spawn`, `@types/express`) from `package.json`, keeping `ui/` build/typecheck (`vite`, `svelte`, `svelte-check`, `typescript`) + optional E2E test harness.
-  - Update `Dockerfile`:
-    - Stage 1 (`node:22-slim`): build Svelte UI (`ui/` $\to$ `public/`).
-    - Stage 2 (`golang:1.24-bookworm` with `CGO_ENABLED=0`): build static `weft` binary (embedding `public/` or copying `public/`).
-    - Stage 3 (`debian:bookworm-slim`): install `chrome-headless-shell` + runtime libs **without Node.js or npm**, run as non-root user, `HEALTHCHECK` using `/weft --healthcheck` or `curl`/built-in subcommand.
-  - Update `.github/workflows/ci.yml`:
-    - `go-test`: `go vet ./...`, `go test -race ./...`, `govulncheck ./...`, `go run ./cmd/fuzz-undo`
-    - `ui-and-e2e`: UI `svelte-check` + `vite build` + headless Chromium browser E2E tests running against the compiled `weft` Go binary
-    - `docker-and-trivy`: builds the new Go-based Docker image, runs the `/api/projects` + `/mcp` screenshot smoke test, and passes Trivy fs/config/image scans cleanly.
-- **Exit Criteria**: All CI jobs pass (`go-test`, `ui-and-e2e`, `docker-and-trivy`) on PR 9 $\to$ watch CI $\to$ merge to `main`.
+**3d. `WriteAtomic`/`writePrivate` never fsync** the temp file or the directory before rename, so a power loss can leave empty or old files. Add `f.Sync()` plus a parent-dir sync (best-effort on Windows). The temp suffix is only 2 random bytes in `WriteAtomic`, so widen it to 4+ like `writePrivate`.
 
 ---
 
-## Next Milestone (After Phase 9): Wails Desktop App (`cmd/weft-desktop`)
+## PR 4 — P0/P1 · Git remote safety and nil-state panics
 
-Once Phase 9 is merged into `main`:
-1. Add `wails.json` + desktop entrypoint importing `internal/app` and `internal/httpapi`.
-2. Embed `public/` with `//go:embed all:public` so the desktop app is a single self-contained binary with zero runtime dependencies.
-3. Resolve `DATA_DIR` to the OS standard user data directory (`os.UserConfigDir()` / `~/Library/Application Support/weft`) when `DATA_DIR` is not explicitly set.
-4. Expose an optional native desktop bridge (file dialogs, local MCP endpoint URL copy, system Chrome detection, clean window-close flush via `app.Shutdown`).
+**Files:** `internal/checkpoint/checkpoint.go`, `internal/history/manager.go`, `internal/app/app.go`
+
+1. **Token exfiltration / SSRF via remote URL:** `ValidateRemoteURL` accepts any `https://` host, including private, link-local or metadata IPs, and the stored token is sent there. Reuse `assets.IsPrivateIP`-style checks (env opt-out for self-hosted Gitea on a LAN). After PR 1 this mostly matters for MCP-driven connects, but it stays a defence-in-depth item.
+2. **`autoPush` has no timeout:** it uses `context.Background()`, and `Push`/`Pull` hold `r.mu` for the whole network call. A hanging remote blocks every later `Commit` (checkpoint), forever. Use `context.WithTimeout` (e.g. 60 s) everywhere, and do the network I/O without holding `r.mu` for the whole call (fetch into a temp ref, then lock only to update refs).
+3. **Nil derefs:** `GitStatus`, `GitConnect`, `GitDisconnect`, `GitPush` and `GitPull` call `m.stateSnapshot().ID` without a nil check. App wiring `RepoOf` drops the error (`repo, _ := a.Projects.RepoOf(id)`), so a `nil *Repo` reaches method calls. Return 409 "no project open" or 500 instead of panicking.
+4. **Unsynchronised remote file:** `SetRemote`/`ClearRemote` don't take `r.mu`, so they race with `noteRemote`'s read-modify-write during a push. A disconnect can be undone, or an old URL rewritten. Take the lock.
+5. **Git ops run outside `docMu`:** `App.GitStatus`/`GitPush`/`GitPull` read state with no lock. Confirm `stateSnapshot` uses the published snapshot; if it doesn't, route them through it.
+
+---
+
+## PR 5 — P1 · SSE consistency
+
+**Files:** `internal/httpapi/system.go` (`GET /events`), `internal/app/sse.go`, `ui/src/editor/sync.ts`
+
+1. **Missed events at connect:** the handler takes the initial `state`/`history`/`comments`/`presence`/... snapshot and writes it **before** `a.SSE.AddClient`. Events fired in between are lost. Patches self-heal through the version check, but `comments`, `history`, `projects`, `fonts`, `presence` and `activity` are absolute pushes that never resync. **Fix:** `AddClient` first, then snapshot, then drain the queue.
+2. **Silent drops for slow clients:** `dispatch` drops messages when the 256-slot buffer is full. A dropped non-patch event leaves the tab permanently stale, and a dropped *final* patch leaves it stale until the next edit. **Fix:** on overflow, mark the client "lagged". Close the stream (the browser `EventSource` reconnects and re-receives a full snapshot) or queue a single `resync` event.
+3. **Shared diff baseline:** `lastSentRootCssJSON`/`lastSentComponentsJSON` are hub-global. They're correct only while every client receives every patch, which item 2 breaks. Once lagged clients are force-resynced, this is fine. Document the invariant.
+4. Add a write deadline per frame (`rc.SetWriteDeadline(now+30s)` before each write) so a half-dead TCP peer can't pin the handler goroutine.
+
+---
+
+## PR 6 — P1 · Audit cache corruption and other correctness edge cases
+
+**Files:** `internal/app/canvas.go`, `internal/app/app.go`, `ui/src/editor/sync.ts`
+
+1. **`AuditArtboards` mutates cached reports:** `AuditCache.Get` returns the shared map, then `rep["artboardId"] = …` and `explainAuditLocked(rep)` write layer and parent names into it. Later cache hits carry stale names from an older doc. **Fix:** deep-clone on `Get` (or store immutable JSON bytes) and annotate the clone.
+2. **Audit key vs. content drift:** the content key is computed under `docMu`, but Chrome renders `/render/:id` later. If the doc changed in between, the cache stores a newer render under the older key. Fetch the render HTML along with the key (or re-check the key after the audit, and skip caching on a mismatch).
+3. **Missing `activeCtx` propagation:** `RenameProject`, `DuplicateProject`, `JumpHistory`, `UndoLastAgentRun`, `SaveCheckpoint` and the comment wrappers don't set `a.activeCtx`. Components or design-system mutations triggered from them lose MCP agent attribution. Better, **remove the `activeCtx` field entirely**: pass `ctx` explicitly through `Deps.Mutate(ctx, …)`. A context stored in a struct is fragile.
+4. **Duplicated `SwitchPage` / `switchPageLocked`:** make `SwitchPage` call the locked variant. It also calls `Presence.SetUISelection` and SSE sends while holding `docMu`; check for lock-order issues.
+5. **`FocusNodes` / `CreatePage` / `AuditArtboards` dereference `a.state` without a nil guard.** Add a shared `requireDocLocked()` helper that returns 409.
+6. **Renderer base URL is hard-coded to `127.0.0.1`** (`app.New`). With `HOST=::1` or a specific LAN IP, headless Chrome can't reach the server, and audits and screenshots fail. Derive it from the actual listener address.
+7. **`cmd/weft` `PORT` parsing:** an invalid or out-of-range value silently falls back to 3000. Fail fast with a clear error.
+8. **UI startup:** `JSON.parse(localStorage.getItem(viewKey()))` in `sync.ts` has no `try/catch`, so corrupt saved view state breaks editor boot. Wrap it and discard bad values. `S.nodes[S.rootId].children` assumes `rootId` exists; guard it in `render()`.
+
+---
+
+## PR 7 — P2 · Server-side hot path: stop deep-cloning the whole doc on every edit
+
+**Files:** `internal/app/app.go` (`publishSnapshotLocked`, `cloneDoc`), `internal/history/manager.go` (`commit`), `internal/app/sse.go` (`BroadcastPatch`)
+
+**Problem (per single edit):**
+- `commit()` → `Persist` → `publishSnapshotLocked()` makes a **full deep clone** of every node, RootCss, icons and components, plus a JSON marshal/unmarshal round-trip of all comments.
+- `commit()` → `BroadcastPatch` → `publishSnapshotLocked()` makes **a second full clone**.
+- `BroadcastPatch` then JSON-marshals all of `RootCss` and `Components` just to diff them against the last send.
+- So every keystroke-level edit costs O(document) about 3× while `docMu` is held.
+
+**Fix**
+1. Publish once per commit: drop the clone from `persistFn` and publish only in `BroadcastPatch`/`Broadcast`.
+2. Make the snapshot structural-sharing: the tracker already knows the touched node IDs (`patch.After.Nodes`). Build the new snapshot by copying the previous snapshot's map (shallow) and cloning only the touched layers. Do the same for RootCss/Icons/Components, which the tracker records as touched.
+3. Replace the comments JSON round-trip with a typed deep copy.
+4. Send `rootCss`/`components` in patches based on the tracker's touched flags, not by re-marshalling and `bytes.Equal`.
+5. Add a benchmark (`BenchmarkUpdateNode_5kLayers`) and record before/after numbers in the PR.
+
+---
+
+## PR 8 — P2 · Other server performance
+
+1. **`ExportProjectZIP` holds `docMu` for the whole archive build** (reads other projects, fonts and assets, then zips). It blocks all edits and MCP calls during export. Snapshot under the lock and build the ZIP outside it.
+2. **`AuditArtboards` audits artboards sequentially.** Run them through a small worker pool (e.g. 3), bounded by the renderer's tab pool.
+3. **`DeletePage`'s `drop()` is O(nodes × comments)** (it scans all comments for each deleted node) and recursive, so deep trees risk deep stacks. Build `nodeID → []commentIdx` once, and walk iteratively.
+4. **History trimming:** at `HistoryLimit`, every commit runs `slices.Clone(timeline[1:])`, an O(limit) copy per edit. Use a ring buffer or trim in chunks.
+5. **`Persist` re-marshals `workspace.json` (indented) on every edit** even when only `UpdatedAt` changed. That's fine with the throttle, but skip the write when bytes are unchanged.
+6. `ProjectPreview`, `HistoryPayload` and similar read-only getters take the exclusive `docMu`. Serve them from `PublishedState()` where possible so reads don't contend with writes.
+
+---
+
+## PR 9 — P2 · Editor (UI) rendering performance
+
+**Files:** `ui/src/editor/sync.ts`, `ui/src/editor/render.ts`
+
+1. Each `patch` SSE event calls `applyState` → `render()` synchronously. `render()` reconciles the whole page tree, re-renders layers, the inspector and the comments panel, and calls `updateOverlay()`. A burst of agent patches (tens per second) gives one full render per patch. **Fix:** coalesce with `requestAnimationFrame` (apply patches to `ed.S` immediately, render at most once per frame).
+2. A tab that falls behind fetches the full `/api/state` and then discards every queued patch with `version <= S.version`. That's correct, but if patches keep arriving with gaps, each gap triggers another full fetch. Debounce the resync and ignore patches until it completes.
+3. `renderCanvasCss` runs `document.querySelectorAll("style[data-artboard-css]")` on every render. Track the elements in a `Map` instead.
+4. Measure with the existing Playwright UI tests plus a 2k-layer fixture before and after the change.
+
+---
+
+## PR 10 — P3 · Hardening and cleanup
+
+1. **SSRF gaps in `IsPrivateIP`:** IPv6 forms that embed IPv4 aren't covered: NAT64 `64:ff9b::/96`, 6to4 `2002::/16`, IPv4-compatible `::a.b.c.d`, Teredo `2001::/32`. Neither are `192.0.0.0/24`, `192.0.2.0/24`, `198.51.100.0/24` and `203.0.113.0/24`. Extract the embedded v4 and re-check. Prefer `netip.Prefix` tables.
+2. **`filePath` imports (fonts and assets via MCP) can read any file the server user can read** and copy it into the served asset library. Restrict to an allow-listed root (`WEFT_IMPORT_ROOT`, default the CWD and home, excluding dotfiles), or require the file to sniff as an image or font before storing.
+3. `http.Server` in `cmd/weft` and `desktop` sets only `ReadHeaderTimeout`. Add `ReadTimeout` (non-SSE routes), `IdleTimeout` and `MaxHeaderBytes`.
+4. `DeleteProject` doesn't cancel or wait for in-flight `CommitCheckpoint` goroutines for that id beyond `repo.WaitIdle()`. A commit queued after the wait can recreate `projects/<id>.git`. Mark the id as deleted in `Store` and have `RepoOf` refuse it.
+5. Remove dead code: `var _ = maps.Clone[...]` in `app.go`.
+6. CI: add `staticcheck` and run the `desktop` module's vet in the main job. Run the Node UI tests (`npm test`) on PRs if they aren't already gated.
+
+---
+
+## UI and user-mishap cases (PRs 11–16)
+
+Second pass over `ui/src/editor/*` and `desktop/` for what happens when someone uses the app "wrong": holding keys, double-clicking, acting mid-gesture, bad input, two tabs, no network, and odd folders. Same rule as above: reproduce each one first (Playwright in `test/ui-*.test.ts`, or a Go test for desktop).
+
+---
+
+## PR 11 — P0 · Holding or repeating destructive keys
+
+**Files:** `ui/src/editor/keyboard.ts`, `ui/src/editor/selection.ts`
+
+1. **Holding Delete/Backspace can wipe a whole branch.** Key auto-repeat fires `removeSelected()` about every 30 ms. Each call sends `DELETE` for the *still-selected* id (the first request hasn't returned yet), so the repeats get 404 toasts. Once the first one resolves, the selection moves to the parent (`select(parent)`), and the next repeat deletes the **parent**, then the grandparent, up to the artboard. **Fix:** ignore `e.repeat` for Delete, Backspace, Ctrl/Cmd+D and Enter. Add an in-flight lock (`ed.deleting`) so a second delete waits until the first resolves. After deleting, don't select the parent while the key is still held.
+2. **Holding Ctrl/Cmd+D** creates one duplicate per repeat (dozens). Ignore `e.repeat`, or allow at most one in flight.
+3. **Holding Ctrl/Cmd+Z / Y** fires many parallel `/api/undo` POSTs that race. That's fine server-side but it overshoots what the user meant. Serialise them: queue, max one in flight.
+4. **Arrow-key nudges are lost while held.** Each repeat computes `left = num(n.styles.left) + 1` from `ed.S`, which hasn't been updated by the SSE patch yet. Ten presses send `left: 101` ten times instead of reaching 110. The multi-select path (`batchEdit`) has the same problem. **Fix:** keep a local pending offset per node (or apply the nudge optimistically to `ed.S` and the DOM), send the accumulated value debounced to about 100 ms, then clear it when the patch arrives.
+5. **Keys during an active gesture:** Ctrl+Z, Delete, Ctrl+D and the arrows aren't blocked while `ed.busy`/`ed.pointerHeld` (dragging, resizing or drawing). Undoing in the middle of a drag, then releasing, writes the dragged position on top of the undone state. **Fix:** ignore those keys while a gesture is active, or make Escape **cancel** the gesture (restore `x0/y0` and send nothing). Escape currently does nothing during a drag.
+6. **Stale selection crashes:** `S.nodes[ed.sel]` is dereferenced (`n.parentId`, `n.styles`, and `S.nodes[id].styles` in the multi-nudge path) without a guard. If an agent deletes the selected layer and the deferred render hasn't run yet (for example while `pendingRender` is set), pressing Enter, Escape or an arrow throws. Guard with `nodeOf()` and drop missing ids.
+7. Delete/Backspace with a comment thread open (focus not in its textarea) deletes the layer behind it. Treat an open thread like a modal for destructive keys.
+
+---
+
+## PR 12 — P1 · Inspector writes to the wrong layer, and focus edge cases
+
+**Files:** `ui/src/editor/inspector.ts`, `ui/src/components/inspector/*.svelte`
+
+1. **A half-typed field is applied to the newly selected layer.** `inspectorChange` reads `ed.sel` *when `change` fires*. Type `240` in W, then click another layer on the canvas: the canvas `pointerdown` handler runs `select(newId)` before the input blurs, so the blur's `change` patches the **new** layer. Same with the Tab key into the layers panel, and with Ctrl/Cmd+K → selecting a node. **Fix:** stamp each field with `data-node-id` at render time and patch that id, ignoring the change if the node no longer exists. Add a Playwright test.
+2. **Switching project or page while a field is focused:** the same mechanism sends the value to a node id that doesn't exist (404 toast) or, worse, to a matching id after a checkpoint restore. Covered by the fix in item 1, plus a project-id check (see PR 13).
+3. **The position → absolute switch** uses `el.offsetLeft/offsetTop`, which are relative to the `offsetParent`, not the layer's parent node. The layer jumps when the parent isn't positioned. Compute the position relative to the parent's rect.
+4. Arrow-stepping clamps only `percent` fields. W, H, font-size and border-radius can go negative. The CSS validity check rejects some values but not all (negative `fontSize` → toast, but negative `borderRadius` is silently invalid). Clamp at 0 for size properties.
+5. **The class-add field** accepts an empty, duplicate or whitespace-containing class name (`"a b"` becomes one class token). Trim, split on whitespace, and drop duplicates.
+6. Escape on a *textarea* (CSS JSON, root CSS) discards a long edit with no confirmation. Ask first when the content differs from the saved value.
+
+---
+
+## PR 13 — P1 · Two tabs, two windows, and "who am I editing?"
+
+**Files:** `internal/httpapi/*`, `internal/app/app.go`, `ui/src/editor/core.ts` (`api`), `ui/src/editor/sync.ts`
+
+The server has **one global open project**. Every tab, every agent and the desktop window share it.
+1. **Opening project B in tab 2 drags tab 1 (and all agents) to B.** In-flight requests from tab 1 (a PATCH, a drag end, **Ctrl+Z**) then land on B: undo is not project-scoped, so tab 1's Ctrl+Z undoes B's last edit. **Fix:** the client sends `X-Project-Id` (and the page id where relevant) on every mutating request. The server returns `409 project changed` on a mismatch, and the client toasts "This project was switched in another window" and resyncs. Undo/redo/jump must carry the project id.
+2. **Undo is shared** between you and agents (`/api/undo` steps the global timeline). Pressing Ctrl+Z right after an agent edit undoes the *agent's* step, not your own. Decide the product rule and make it explicit: per-author undo via the existing selective-revert path, or a toast naming whose edit was undone ("Undid Claude's 'Add header'").
+3. **Rapid project switching** (click A, then B before A loads) sends two `open` requests. That's fine server-side, but the dashboard and menus close after the first. Disable project rows while an open is in flight.
+4. Inline text edits and focused fields in tab 1 are deferred (`pendingRender`) while tab 2 edits the same layer. On commit, tab 1 overwrites tab 2's text with no conflict signal. Send `baseVersion` with text and field patches, and return 409 or warn when the node changed since the edit started.
+
+---
+
+## PR 14 — P1 · Double-submits, lost input and closing the tab
+
+**Files:** `ui/src/components/comments/CommentThread.svelte`, `ui/src/components/dashboard/DashDialog.svelte`, `ui/src/components/ProjectMenu.svelte`, `ui/src/editor/startup.ts`, `ui/src/editor/selection.ts`
+
+1. **Duplicate comments:** `send()` clears the text only *after* `await submitComment`. Double-clicking Send or pressing Ctrl+Enter twice posts the same comment twice. Add a `sending` flag and disable the button while the request runs.
+2. **Dialogs close before the request:** `DashDialog.submit` and `ProjectMenu.submit` close the dialog, then `await` the request. If rename or create fails (duplicate name, server down), the toast shows but the typed name is gone. Keep the dialog open with a spinner, and close it only on success.
+3. **Duplicate / Export ZIP / Restore / Revert session** have no in-flight guard. Double-clicking duplicates the project twice or starts two exports. Disable the control while the promise is pending (a small `once()` helper in `core.ts`).
+4. **Closing or reloading mid-edit loses text.** There's no `beforeunload`, and `pagehide` only flushes the view. An open inline text edit or a focused inspector field is never committed (no blur fires on unload). **Fix:** on `pagehide`/`visibilitychange → hidden`, call `finishEdit(true)` and blur the active field, sending the patch with `fetch(..., { keepalive: true })`. Show `beforeunload` only while a request or edit is actually pending.
+5. **IME composition:** in inline text edits, `Enter` commits even during composition. Japanese, Chinese and Korean users lose the word they're composing. Check `k.isComposing || k.keyCode === 229` in `startEdit`'s keydown, the inspector's `Enter → blur`, the comment Ctrl+Enter and the dialogs' Enter.
+6. An inline edit of a layer an agent deleted meanwhile ends silently (`el` missing, so the text is dropped). Toast "This layer was deleted while you were editing" and offer to copy the text.
+
+---
+
+## PR 15 — P1 · Paste, drop and upload mishaps
+
+**Files:** `ui/src/editor/imageAdd.ts`, `internal/httpapi/projects.go`
+
+1. **Images between ~18.75 MB and 25 MB always fail.** The client allows up to 25 MB, then base64-encodes into JSON (≈ +33%), which exceeds the server's 25 MB `maxJSONBodyBytes` → 413. Upload the raw `File` as `multipart/form-data` (the server already supports it at `POST /api/assets`). This also saves the base64 CPU and memory cost.
+2. **Dropping a file outside `#stage`** (layers panel, inspector, dashboard, top bar) falls through to the browser default: it **navigates away** to the image or downloads it, and loses any open edit. Add window-level `dragover`/`drop` `preventDefault()` for file drags.
+3. **Non-image drops are silently ignored** (PDF, ZIP, a folder, a font). Toast "Only images can be dropped on the canvas". Route `.woff2/.ttf/.otf` to the font upload instead.
+4. **Pasting an image while the dashboard is open** (or a modal or menu) adds it to the hidden canvas. Ignore paste unless the canvas is visible.
+5. **Paste or drop on a page with no artboard visible:** `createImageLayer` falls back to `S.nodes[S.rootId].children[0]`, the *first* artboard, which may be off-screen. Place the image in the artboard under the viewport centre, or create one; tell the user where it went.
+6. **Multiple images** are pasted in parallel at the same point (stacked exactly on top of each other) and dropped serially with no progress. Cascade them (offset 16 px each) and show "Uploading 3 of 7…".
+7. **Upload succeeds but layer creation fails** (parent deleted meanwhile, server error): the asset is orphaned in the library. Retry with the page as parent, or delete the asset.
+8. **"Fetch image from URL"** uses `credentials: "include"`, which sends the user's cookies to arbitrary third-party hosts for no benefit. Use `credentials: "omit"`. A CORS failure gives a cryptic error; suggest the server-side `url` import (it already exists for MCP) as the fallback.
+9. A dragged SVG is accepted as `image/svg+xml`. It's safe in `<img>`, but fix the serving side as in PR 2.
+
+---
+
+## PR 16 — P1 · Connection loss and desktop workspace mishaps
+
+**Files:** `ui/src/editor/sync.ts`, `ui/src/editor/drag.ts`, `ui/src/editor/core.ts`, `desktop/app.go`, `desktop/settings.go`
+
+**Connection**
+1. **Edits look saved when they weren't.** After a drag or resize, the element keeps its inline `left/top` (`markStale`) even when the `PATCH` fails (server down, 4xx). The user sees the layer moved, but it isn't saved. On failure, `render()` from `ed.S` to snap it back, and say so in the toast.
+2. **A permanent "Reconnecting…".** If `/events` returns a non-200 (e.g. 403 after a host change, or a server upgrade with a different origin), `EventSource` stops for good, but the badge says "Reconnecting…" forever. Check `es.readyState === CLOSED`, show "Disconnected — Reload", and retry with backoff by creating a new `EventSource`.
+3. **`api()` has no timeout.** A hung request (server paused in a debugger, sleeping laptop, proxy) leaves buttons and promises pending forever, and the in-flight guards from PRs 11/14 would then lock the UI. Add an `AbortController` timeout (e.g. 30 s, longer for export and audit).
+4. **While offline** (`navigator.onLine === false` or the SSE is down), every edit produces its own error toast. Show one banner, and disable or queue edits.
+5. **A gesture interrupted by alt-tab or a system dialog** can leave `ed.busy = true` if interact.js never fires `end`. `pointer.ts` resets `pointerHeld` on blur but not `busy`, and `render()` keeps deferring (`pendingRender`), so the canvas freezes until the next click. On `window.blur`, end any active drag or resize op (cancel it and clear `busy`), then render.
+6. `JSON.parse(ev.data)` in the SSE listeners isn't wrapped in try/catch. One malformed frame throws inside the listener. Wrap it and log.
+7. Every `localStorage.setItem` (snap, smart guides, view, expanded layers) can throw: quota exceeded, Safari private mode, or storage disabled by policy. Today that breaks the toggle that called it. Wrap reads and writes in a safe helper (this also covers the `JSON.parse(localStorage…)` boot crash from PR 6).
+
+**Desktop workspace picker**
+
+8. **Switching to a bad folder leaves no workspace open.** `selectWorkspaceLocked` shuts down the old app *before* starting the new one. If the new folder is read-only (a mounted DMG, `/`, a network drive) or `Start` fails, `d.app` stays nil and the user is left with nothing open. **Fix:** start the new app first (or test writability by creating and removing a temp file). Only then swap and shut down the old one. If that fails, remount the previous folder.
+9. **Any folder is accepted** — home, `/`, Desktop, a repo checkout, or a weft subfolder like `.../projects` — and the app scatters `projects/`, `fonts/`, `assets/` and `workspace.json` into it. **Fix:** accept an empty folder or one with `workspace.json`. Otherwise offer "Create a `weft` folder inside it?" Reject the system root, the home folder itself, and folders nested inside another workspace.
+10. **The same workspace open twice** (two desktop windows, or desktop plus `npm start` with the same `DATA_DIR`): both processes write `workspace.json` and project files, and the last writer wins, which corrupts data. Take an exclusive lock file (`.weft.lock` with PID, via flock or `LockFileEx`) at `App.Start`. On conflict, fail with "This workspace is open in another weft window".
+11. **A recent workspace on an unplugged drive** (or a deleted one) fails only after the click. Mark missing entries in the picker (stat on open) and offer "Remove from list".
+12. The picker's Escape is blocked while `needsWorkspace` is set, which is correct. But if the default folder is not creatable on first run, the user is stuck with no escape. Show the error inline and keep "Choose another folder" enabled.
+
+---
+
+## Order and dependencies
+
+| PR | Priority | Depends on | Size |
+| --- | --- | --- | --- |
+| 1 CSRF / Origin null | P0 | — | S |
+| 2 Asset XSS | P0 | — | S |
+| 3 Lost edits / workspace recovery | P0 | — | M |
+| 4 Git remote safety + nil panics | P0/P1 | (1) for full value | M |
+| 5 SSE consistency | P1 | — | S–M |
+| 6 Correctness edge cases | P1 | — | M |
+| 7 Snapshot hot path | P2 | land after 3 (`Persist` changes) | L |
+| 8 Other server perf | P2 | 7 for the `PublishedState` reads | M |
+| 9 UI render perf | P2 | 5 (resync semantics) | M |
+| 10 Hardening / cleanup | P3 | — | S each, can split |
+| 11 Key repeat / mid-gesture keys | P0 | — | S |
+| 12 Inspector wrong-layer writes | P1 | — | S–M |
+| 13 Multi-tab project scoping | P1 | 1 (header checks live in the same middleware) | M |
+| 14 Double-submits / lost input / IME | P1 | — | M |
+| 15 Paste / drop / upload | P1 | 2 | M |
+| 16 Connection loss + desktop workspace | P1 | 3c (workspace recovery) | M–L |
+
+Each PR needs: a regression test that fails on `main`; `go vet ./... && go test -race ./...`; `npm run typecheck && npm test` for UI-touching PRs; and the undo fuzzer (`SEEDS=1,2,3,4,5 N=300 go run ./cmd/fuzz-undo`) for PRs 3, 6 and 7. UI PRs (9, 11–16) add Playwright cases under `test/ui-*.test.ts` that act out the mishap: holding a key, double-clicking, a mid-drag shortcut, dropping a file outside the stage, two tabs, or a killed server.
