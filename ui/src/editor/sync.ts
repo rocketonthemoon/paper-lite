@@ -3,7 +3,7 @@
 import { store } from "../lib/storage.ts";
 import { desktopAppBindings, folderDisplayName, isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
-import { answerMeasure } from "./measure.ts";
+import { answerAudit, answerMeasure } from "./measure.ts";
 import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, setStreamDown, toast, viewKey, world } from "./core.ts";
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, render, renderLayers, resolveVars, rootOf, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel } from "./inspector.ts";
@@ -146,6 +146,9 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
     // After any patches already received, so the answer reflects the version the server asked about.
     case "measure":
       serially(() => { if (gen === syncGen && data) { flushRender(); answerMeasure(data); } });
+      break;
+    case "audit":
+      serially(() => { if (gen === syncGen && data) { flushRender(); answerAudit(data); } });
       break;
     case "presence": {
       if (!data) break;
@@ -372,7 +375,7 @@ export function connect() {
     $("#live-text").textContent = `Disconnected · retrying in ${Math.round(wait / 1000)}s`;
     reconnectTimer = setTimeout(() => { if (myGen === syncGen) connect(); }, wait);
   });
-  for (const name of ["state", "patch", "history", "projects", "activity", "fonts", "measure", "presence", "comments", "focus"]) {
+  for (const name of ["state", "patch", "history", "projects", "activity", "fonts", "measure", "audit", "presence", "comments", "focus"]) {
     es.addEventListener(name, (ev) => {
       let data: unknown;
       try { data = JSON.parse(ev.data); } catch (err) {

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rocketonthemoon/weft/internal/audit"
 	"github.com/rocketonthemoon/weft/internal/components"
 	"github.com/rocketonthemoon/weft/internal/designtokens"
 	"github.com/rocketonthemoon/weft/internal/history"
@@ -2512,18 +2514,30 @@ func (a *App) AuditArtboards(ctx context.Context, opts AuditArtboardsOpts) (map[
 		report, ok := a.AuditCache.Get(t.key)
 		if !ok {
 			var err error
-			report, err = a.Renderer.Audit(ctx, renderer.AuditOpts{
-				ArtboardID:      t.id,
-				Width:           t.width,
-				Height:          t.height,
-				WidthOverride:   opts.Width,
-				CheckContrast:   opts.CheckContrast,
-				CheckTapTargets: opts.CheckTapTargets,
-			})
+			if a.Renderer.Available() {
+				report, err = a.Renderer.Audit(ctx, renderer.AuditOpts{
+					ArtboardID:      t.id,
+					Width:           t.width,
+					Height:          t.height,
+					WidthOverride:   opts.Width,
+					CheckContrast:   opts.CheckContrast,
+					CheckTapTargets: opts.CheckTapTargets,
+				})
+			} else {
+				err = errNoRenderer
+			}
+			if err == nil {
+				rendered[i] = report
+			} else if ctx.Err() == nil {
+				// No headless browser (or it failed): an open editor tab showing this artboard can run the same
+				// audit on its canvas. Not cached, so a later headless render replaces it.
+				if tabReport := a.auditArtboardInTab(ctx, t.id, t.width, opts); tabReport != nil {
+					report, err = tabReport, nil
+				}
+			}
 			if err != nil {
 				return nil, err
 			}
-			rendered[i] = report
 		}
 		reports[i] = report // AuditCache copies on Get and Set, so annotating it below doesn't touch the cache
 	}
@@ -3245,4 +3259,30 @@ func (a *App) NodesBatch(ctx context.Context, ops []NodeBatchOp, source string) 
 		return nil, err
 	}
 	return results, nil
+}
+
+// errNoRenderer is returned when an audit needs a headless render and none is available.
+var errNoRenderer = errors.New("no Chrome/Chromium/Edge found for rendering, and no open editor tab could audit this artboard — set CHROME_PATH or open the project in weft")
+
+// auditArtboardInTab audits artboard id in an open editor tab. A tab lays the artboard out at its own width only,
+// so an audit at another width (opts.Width) can't be answered there.
+func (a *App) auditArtboardInTab(ctx context.Context, id string, width float64, opts AuditArtboardsOpts) map[string]any {
+	own := int(math.Round(width))
+	if opts.Width > 0 && opts.Width != own {
+		return nil
+	}
+	rep := a.AuditInTab(ctx, audit.DomAuditOptions{
+		ArtboardID:      id,
+		Width:           own,
+		CheckContrast:   opts.CheckContrast,
+		CheckTapTargets: opts.CheckTapTargets,
+	})
+	if rep == nil {
+		return nil
+	}
+	if _, failed := rep["error"]; failed {
+		return nil
+	}
+	rep["renderedIn"] = "editor"
+	return rep
 }

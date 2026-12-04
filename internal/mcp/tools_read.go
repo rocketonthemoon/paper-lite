@@ -1046,7 +1046,7 @@ func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 
 	// 10. audit_artboard
 	registerTool(srv, "audit_artboard",
-		"Run automated DOM & rendering diagnostics on one or more artboards (headless Chrome): broken images (naturalWidth === 0), horizontal overflow or clipped containers, unloaded custom webfonts, missing/unrendered glyphs (.notdef tofu boxes), mobile (<44px) tap targets, sibling overlap (rects sharing >100px²), z-index stacking (overlapping siblings with non-auto z-index), and optional WCAG contrast checks. Defaults to the selection or all artboards on the current page.",
+		"Run automated DOM & rendering diagnostics on one or more artboards (headless Chrome): broken images (naturalWidth === 0), horizontal overflow or clipped containers, unloaded custom webfonts, missing/unrendered glyphs (.notdef tofu boxes), mobile (<44px) tap targets, sibling overlap (rects sharing >100px²), z-index stacking (overlapping siblings with non-auto z-index), and optional WCAG contrast checks. Defaults to the selection or all artboards on the current page. Without headless Chrome, an open weft editor showing the artboard runs the same audit on its canvas (reports then carry renderedIn: \"editor\"); that path cannot audit at a different width.",
 		objSchema(map[string]any{
 			"nodeIds":         arrProp(strProp(""), intPtr(1), nil, "Artboard or layer IDs to audit (resolved to unique artboards)"),
 			"width":           intProp(intPtr(200), intPtr(4096), "Optional viewport width override (e.g. 390, 834, 1440)"),

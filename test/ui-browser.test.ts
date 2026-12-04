@@ -57,13 +57,13 @@ async function freePort() {
   });
 }
 
-async function startTestServer() {
+async function startTestServer(env: Record<string, string> = {}) {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "pl-ui-srv-"));
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const child = spawn(resolveServerBin(), [], {
     cwd: PAPER_ROOT,
-    env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: baseUrl, DATA_DIR: dataDir, CHROME_PATH: "" },
+    env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: baseUrl, DATA_DIR: dataDir, CHROME_PATH: "", ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let logs = "";
@@ -206,6 +206,20 @@ async function startBrowser(bin) {
   };
 
   return { send, evalJs, runtimeErrors, stop };
+}
+
+// The tool's error text, or null when the call succeeded.
+async function mcpCallError(baseUrl: string, name: string, args: Record<string, any> = {}): Promise<string | null> {
+  const res = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "accept": "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  });
+  const raw = await res.text();
+  const dataLine = raw.split(/\r?\n/).find((l) => l.startsWith("data: "));
+  const body = dataLine ? JSON.parse(dataLine.slice(6)) : JSON.parse(raw);
+  if (body.error) return body.error.message;
+  return body.result?.isError ? body.result.content.map((c: any) => c.text).join("\n") : null;
 }
 
 async function mcpCall(baseUrl, name, args = {}) {
@@ -1503,4 +1517,65 @@ test("browser: UI polish regressions (ellipsis, dark stage contrast, #sel-size c
   const settledPerf = await cdp.evalJs(`(() => { const r = window.__overlayPerfCheck.getStats(); window.__overlayPerfCheck.restore(); return r; })()`);
   assert.equal(settledPerf.overlayCount, 2, "wheel burst flushes exactly 1 trailing rAF overlay update (leading + trailing = 2 total)");
   assert.equal(settledPerf.viewSaves, 1, "debounced localStorage view save flushes once after burst settles");
+});
+
+test("browser: without headless Chrome, audit_artboard runs in the open editor tab and matches Chrome", { timeout: 180_000 }, async (t) => {
+  const browserBin = findBrowser();
+  if (!browserBin) {
+    t.skip("No headless Chromium/Chrome binary found");
+    return;
+  }
+  // A small mobile artboard with one of each finding: a tiny button (tap target), low-contrast text, clipped text.
+  const build = async (call: (name: string, args?: Record<string, any>) => Promise<any>) => {
+    const ab = await call("create_artboard", { name: "Audit", width: 390, height: 600 });
+    await call("write_html", { parentId: ab.id, html: `<section data-name="Wrap" style="display:flex;flex-direction:column;gap:12px;padding:24px;background:#ffffff">
+      <button data-name="Tiny" style="width:30px;height:30px;padding:0">x</button>
+      <p data-name="Faint" style="color:#cccccc;font-size:14px">Hard to read</p>
+      <div data-name="Clip" style="width:80px;overflow:hidden;white-space:nowrap">This line is much too long to fit</div>
+    </section>` });
+    return ab;
+  };
+  // Drop ids (each server makes its own) so the two reports can be compared.
+  const strip = (v: any): any => Array.isArray(v) ? v.map(strip)
+    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => !/^(nodeId|id|artboardId|renderedIn|cached)$/.test(k)).map(([k, x]) => [k, strip(x)]))
+    : v;
+
+  // The reference: headless Chrome.
+  const chromeSrv = await startTestServer({ CHROME_PATH: browserBin });
+  t.after(() => chromeSrv.stop());
+  const chromeCall = (name: string, args?: Record<string, any>) => mcpCall(chromeSrv.baseUrl, name, args);
+  const chromeAb = await build(chromeCall);
+  const fromChrome = await chromeCall("audit_artboard", { nodeIds: [chromeAb.id], checkContrast: true });
+  assert.equal(fromChrome.summary.tapTargets, 1, JSON.stringify(fromChrome));
+  assert.equal(fromChrome.summary.lowContrast, 1, JSON.stringify(fromChrome));
+  assert.ok(fromChrome.summary.overflows >= 1, JSON.stringify(fromChrome));
+
+  // Same design on a server that never starts Chrome.
+  const srv = await startTestServer({ WEFT_RENDERER: "off" });
+  t.after(() => srv.stop());
+  const call = (name: string, args?: Record<string, any>) => mcpCall(srv.baseUrl, name, args);
+  const ab = await build(call);
+  assert.match(await mcpCallError(srv.baseUrl, "audit_artboard", { nodeIds: [ab.id], checkContrast: true }) ?? "", /no open editor tab could audit/, "no tab: the audit can't run");
+
+  const cdp = await startBrowser(browserBin);
+  t.after(() => cdp.stop());
+  const waitFor = async (expr: string, label?: string) => {
+    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) { await cdp.evalJs(PAINTED); return; } await sleep(50); }
+    assert.fail(`timed out waiting for ${label}`);
+  };
+  await cdp.send("Page.navigate", { url: srv.baseUrl });
+  await waitFor(`document.readyState === "complete" && document.querySelector("#live.live") && document.fonts.status === "loaded" && document.querySelector('#world [data-node-id="${ab.id}"]')`, "artboard on the canvas");
+
+  const fromTab = await call("audit_artboard", { nodeIds: [ab.id], checkContrast: true });
+  assert.equal(fromTab.audits[0].renderedIn, "editor", JSON.stringify(fromTab));
+  assert.deepEqual(strip(fromTab), strip(fromChrome), "same findings as headless Chrome");
+
+  // Zoomed out, sizes are still in design pixels.
+  await cdp.evalJs(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "-", ctrlKey: true, bubbles: true }))`);
+  await cdp.evalJs(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "-", ctrlKey: true, bubbles: true }))`);
+  assert.ok(await cdp.evalJs(`view.z < 1`));
+  assert.deepEqual(strip(await call("audit_artboard", { nodeIds: [ab.id], checkContrast: true })), strip(fromChrome), "zoom doesn't change the findings");
+
+  // The tab lays the artboard out at its own width only: an audit at another width can't run there.
+  assert.match(await mcpCallError(srv.baseUrl, "audit_artboard", { nodeIds: [ab.id], width: 1440 }) ?? "", /no open editor tab could audit/);
 });
