@@ -22,8 +22,6 @@ import (
 	"github.com/rocketonthemoon/weft/internal/model"
 )
 
-func strPtr(s string) *string { return &s }
-
 func buildMinimalSFNT(family, sub string, weight uint16) []byte {
 	encodeU16 := func(s string) []byte {
 		u := utf16.Encode([]rune(s))

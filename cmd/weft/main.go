@@ -158,10 +158,8 @@ func run() error {
 	}
 
 	handler := httpapi.NewHandler(a)
-	srv := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: 30 * time.Second,
-	}
+	srv := &http.Server{Handler: handler}
+	httpapi.ConfigureServer(srv) // read/idle timeouts and a header size limit
 
 	errCh := make(chan error, 1)
 	go func() {

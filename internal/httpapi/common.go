@@ -134,14 +134,6 @@ func decodeOptionalJSON(r *http.Request, dst any) error {
 	return err
 }
 
-func decodeOptionalJSONMap(r *http.Request) (map[string]any, error) {
-	m := map[string]any{}
-	if err := decodeOptionalJSON(r, &m); err != nil {
-		return nil, err
-	}
-	return m, nil
-}
-
 func decodeOptionalJSONMapWithRaw(r *http.Request) (map[string]any, []byte, error) {
 	m := map[string]any{}
 	raw, err := decodeOptionalJSONWithRaw(r, &m)

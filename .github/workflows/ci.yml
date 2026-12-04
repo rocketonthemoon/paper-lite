@@ -44,6 +44,9 @@ jobs:
       - name: Run govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./cmd/... ./internal/...
 
+      - name: Run staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./cmd/... ./internal/...
+
   desktop-test:
     name: Desktop (Wails) Vet, Tests & Build
     runs-on: ubuntu-latest

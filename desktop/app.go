@@ -274,10 +274,8 @@ func (d *DesktopApp) InitWithOptions(opts BackendOptions) error {
 		chromePath = os.Getenv("CHROME_PATH")
 	}
 
-	srv := &http.Server{
-		Handler:           d.Handler(),
-		ReadHeaderTimeout: 30 * time.Second,
-	}
+	srv := &http.Server{Handler: d.Handler()}
+	httpapi.ConfigureServer(srv) // read/idle timeouts and a header size limit
 	errCh := make(chan error, 1)
 
 	d.mu.Lock()

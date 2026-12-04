@@ -835,7 +835,7 @@ func (a *App) AddAsset(ctx context.Context, input AddAssetInput) (types.Asset, e
 			Kind:       input.Kind,
 		})
 	default:
-		return types.Asset{}, model.NewHttpError(400, "Provide url (http/https), filePath (a local path the server can read), or dataBase64 (base64 of the file bytes)")
+		return types.Asset{}, model.NewHttpError(400, "Provide url (http/https), filePath (a local file under the working, home or temp folder, or WEFT_IMPORT_ROOT), or dataBase64 (base64 of the file bytes)")
 	}
 	if err != nil {
 		return types.Asset{}, err

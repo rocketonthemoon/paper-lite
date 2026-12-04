@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/rocketonthemoon/weft/internal/fonts"
+	"github.com/rocketonthemoon/weft/internal/localpath"
 	"github.com/rocketonthemoon/weft/internal/model"
 	"github.com/rocketonthemoon/weft/internal/types"
 )
@@ -68,32 +69,47 @@ var (
 	reBareFile     = regexp.MustCompile(`(?i)filename\s*=\s*([^;\s]+)`)
 )
 
-func isPrivateIPv4Octets(a, b byte) bool {
-	if a == 0 || a == 10 || a == 127 {
-		return true
+// Address ranges a server-side fetch must never reach: loopback, private, shared (CGNAT), link-local (cloud
+// metadata), documentation/benchmarking, multicast and reserved.
+var (
+	privateV4 = mustPrefixes(
+		"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+		"192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15",
+		"198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/3",
+	)
+	privateV6 = mustPrefixes(
+		"::/128", "::1/128", "64:ff9b:1::/48", "100::/64", "2001:db8::/32", "fc00::/7", "fe80::/10", "fec0::/10", "ff00::/8",
+	)
+	nat64Prefix  = netip.MustParsePrefix("64:ff9b::/96")
+	sixToFour    = netip.MustParsePrefix("2002::/16")
+	teredoPrefix = netip.MustParsePrefix("2001::/32")
+	v4Compatible = netip.MustParsePrefix("::/96")
+)
+
+func mustPrefixes(list ...string) []netip.Prefix {
+	out := make([]netip.Prefix, len(list))
+	for i, p := range list {
+		out[i] = netip.MustParsePrefix(p)
 	}
-	if a == 100 && b >= 64 && b <= 127 {
-		return true // CGNAT 100.64.0.0/10
-	}
-	if a == 169 && b == 254 {
-		return true // link-local / metadata 169.254.0.0/16
-	}
-	if a == 172 && b >= 16 && b <= 31 {
-		return true // RFC1918
-	}
-	if a == 192 && b == 168 {
-		return true // RFC1918
-	}
-	if a == 198 && (b == 18 || b == 19) {
-		return true // benchmarking
-	}
-	if a >= 224 {
-		return true // multicast + reserved
+	return out
+}
+
+func inAny(addr netip.Addr, list []netip.Prefix) bool {
+	for _, p := range list {
+		if p.Contains(addr) {
+			return true
+		}
 	}
 	return false
 }
 
-// IsPrivateIP reports whether rawIP is loopback, private, link-local, unique-local, multicast, or reserved.
+func v4At(b [16]byte, off int, xor byte) netip.Addr {
+	return netip.AddrFrom4([4]byte{b[off] ^ xor, b[off+1] ^ xor, b[off+2] ^ xor, b[off+3] ^ xor})
+}
+
+// IsPrivateIP reports whether rawIP is loopback, private, link-local, unique-local, multicast, documentation or
+// reserved, including an IPv4 address of that kind embedded in an IPv6 one (mapped, IPv4-compatible, NAT64,
+// 6to4 or Teredo), which a dual-stack host or a translator would route to the IPv4 address.
 func IsPrivateIP(rawIP string) bool {
 	ip := strings.TrimSpace(rawIP)
 	ip = strings.TrimPrefix(ip, "[")
@@ -105,28 +121,22 @@ func IsPrivateIP(rawIP string) bool {
 	if err != nil {
 		return false
 	}
-	if addr.Is4In6() {
-		addr = addr.Unmap()
-	}
+	addr = addr.Unmap()
 	if addr.Is4() {
-		v4 := addr.As4()
-		return isPrivateIPv4Octets(v4[0], v4[1])
+		return inAny(addr, privateV4)
 	}
-	if addr.IsUnspecified() || addr.IsLoopback() || addr.IsMulticast() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
+	if inAny(addr, privateV6) {
 		return true
 	}
-	v6 := addr.As16()
-	// fc00::/7 unique local
-	if (v6[0] & 0xfe) == 0xfc {
-		return true
-	}
-	// fe80::/10 link-local
-	if v6[0] == 0xfe && (v6[1]&0xc0) == 0x80 {
-		return true
-	}
-	// ff00::/8 multicast
-	if v6[0] == 0xff {
-		return true
+	b := addr.As16()
+	switch {
+	case nat64Prefix.Contains(addr), v4Compatible.Contains(addr):
+		return inAny(v4At(b, 12, 0), privateV4)
+	case sixToFour.Contains(addr):
+		return inAny(v4At(b, 2, 0), privateV4)
+	case teredoPrefix.Contains(addr):
+		// Teredo: the server's IPv4 address, then the client's, stored inverted.
+		return inAny(v4At(b, 4, 0), privateV4) || inAny(v4At(b, 12, 0xff), privateV4)
 	}
 	return false
 }
@@ -625,6 +635,10 @@ func (l *AssetLibrary) AddUpload(opts AddUploadOptions) (types.Asset, error) {
 
 // AddFromPath imports an asset from a local filesystem path.
 func (l *AssetLibrary) AddFromPath(filePath string, kind string) (types.Asset, error) {
+	filePath, err := localpath.Check(filePath)
+	if err != nil {
+		return types.Asset{}, err
+	}
 	info, err := os.Stat(filePath)
 	if err != nil || !info.Mode().IsRegular() {
 		return types.Asset{}, model.NewHttpError(404, fmt.Sprintf("Asset file not found: %s", filePath))

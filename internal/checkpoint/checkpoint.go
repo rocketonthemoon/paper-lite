@@ -326,6 +326,7 @@ type Repo struct {
 	remoteFile string
 
 	mu        sync.Mutex // serializes all git operations per repo (WaitIdle acquires and releases this)
+	closed    bool       // set by Close (project deleted); guarded by mu
 	cacheMu   sync.Mutex // protects blobCache
 	blobCache map[string]string
 }
@@ -341,7 +342,18 @@ func NewRepo(gitdir, remoteFile string) *Repo {
 
 // WaitIdle waits until any in-flight git operation on this Repo has completed.
 func (r *Repo) WaitIdle() {
+	r.mu.Lock() // taking the lock is the wait: an operation in flight holds it
+	defer r.mu.Unlock()
+}
+
+// ErrClosed is returned by every operation on a Repo after Close.
+var ErrClosed = NewGitError(410, "This project was deleted.")
+
+// Close waits for any in-flight operation and then refuses all further ones, so a checkpoint queued while
+// its project is being deleted can't recreate the repository (or its remote file) after it is removed.
+func (r *Repo) Close() {
 	r.mu.Lock()
+	r.closed = true
 	r.mu.Unlock()
 }
 
@@ -378,6 +390,9 @@ func (r *Repo) headLocked(repo *git.Repository) (plumbing.Hash, bool) {
 func (r *Repo) Head() (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return "", ErrClosed
+	}
 	if _, err := os.Stat(filepath.Join(r.gitdir, "HEAD")); os.IsNotExist(err) {
 		return "", nil
 	}
@@ -631,6 +646,9 @@ type weftJSONDoc struct {
 func (r *Repo) Commit(cp types.Checkpoint, snap Snapshot) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return "", ErrClosed
+	}
 
 	repo, err := r.openLocked()
 	if err != nil {
@@ -734,6 +752,9 @@ func (r *Repo) Commit(cp types.Checkpoint, snap Snapshot) (string, error) {
 func (r *Repo) List() ([]types.Checkpoint, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return nil, ErrClosed
+	}
 
 	if _, err := os.Stat(filepath.Join(r.gitdir, "HEAD")); os.IsNotExist(err) {
 		return []types.Checkpoint{}, nil
@@ -814,6 +835,9 @@ func (r *Repo) readBlobTextLocked(repo *git.Repository, oid string) ([]byte, err
 func (r *Repo) Read(commitOID string) (Snapshot, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return Snapshot{}, ErrClosed
+	}
 
 	repo, err := git.PlainOpen(r.gitdir)
 	if err != nil {
@@ -970,6 +994,9 @@ func (r *Repo) SetRemote(p SetRemoteParams) (types.RemoteStatus, error) {
 	// Under the repo lock so it can't interleave with Push/Pull's read-modify-write of the same file.
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return types.RemoteStatus{}, ErrClosed
+	}
 	prev, err := r.ReadRemote()
 	if err != nil {
 		return types.RemoteStatus{}, err
@@ -1045,6 +1072,9 @@ func (r *Repo) SetRemote(p SetRemoteParams) (types.RemoteStatus, error) {
 func (r *Repo) ClearRemote() (types.RemoteStatus, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return types.RemoteStatus{}, ErrClosed
+	}
 	if err := os.Remove(r.remoteFile); err != nil && !os.IsNotExist(err) {
 		return types.RemoteStatus{}, err
 	}
@@ -1102,6 +1132,9 @@ func (r *Repo) Push(ctx context.Context) (PushResult, error) {
 	defer cancel()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return PushResult{}, ErrClosed
+	}
 
 	repo, cfg, auth, err := r.remoteOptsLocked()
 	if err != nil {
@@ -1140,6 +1173,9 @@ func (r *Repo) Pull(ctx context.Context) (PullResult, error) {
 	defer cancel()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return PullResult{}, ErrClosed
+	}
 
 	repo, cfg, auth, err := r.remoteOptsLocked()
 	if err != nil {

@@ -81,7 +81,7 @@ func TestAppLifecycleHostGuardAndSSEHub(t *testing.T) {
 	if msg.Event != "state" {
 		t.Fatalf("expected state event, got %s", msg.Event)
 	}
-	_ = <-preview.Messages()
+	<-preview.Messages()
 
 	// Patch without changing RootCss or Components omits rootCss/components keys.
 	a.SSE.BroadcastPatch("api", doc, []string{doc.RootID}, doc.Version)
@@ -96,7 +96,7 @@ func TestAppLifecycleHostGuardAndSSEHub(t *testing.T) {
 	if _, hasComp := patchPayload["components"]; hasComp {
 		t.Fatalf("unchanged components should be omitted from patch")
 	}
-	_ = <-preview.Messages()
+	<-preview.Messages()
 
 	// Editor-only event does NOT go to preview listener.
 	a.SSE.SendEditorEvent("measure", map[string]any{"id": "m1"})
