@@ -239,6 +239,18 @@ func BuildDomAuditFunction(opts DomAuditOptions) string {
       const l1 = lum(c), l2 = lum(bg);
       return Number(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)).toFixed(2));
     };
+    // A computed background-image's colors when it is only gradients (rgb()/rgba() stops), else null.
+    const gradientStops = (img) => {
+      if (/url\(/i.test(img) || !/gradient\(/i.test(img)) return null;
+      const stops = [];
+      for (const m of img.matchAll(/rgba?\([^)]*\)/gi)) {
+        const c = parseRgba(m[0]);
+        if (c) stops.push(c);
+      }
+      // Other color syntaxes (oklch(), color()) aren't parsed: unknown rather than wrong.
+      const named = img.replace(/rgba?\([^)]*\)/gi, "").match(/\b(?:oklch|oklab|lab|lch|color|hsla?|hwb)\(/i);
+      return stops.length && !named ? stops : null;
+    };
 
     const AB_ID = %s;
     const root = document.querySelector(%s);
@@ -422,16 +434,40 @@ func BuildDomAuditFunction(opts DomAuditOptions) string {
 
       if (%t && hasDirectText && cs.visibility !== "hidden" && Number(cs.opacity) > 0) {
         const fg = parseRgba(cs.color);
+        // The backdrop behind the text, top layer first: each element's background-image above its
+        // background-color. A gradient's color stops are all possible backdrops; an image (url) is unknown.
+        const layers = [];
         if (fg) {
-          const stack = [];
           for (let p = el; p && p.nodeType === 1; p = p.parentElement) {
-            const bg = parseRgba(getComputedStyle(p).backgroundColor);
-            if (bg && bg.a > 0) stack.push(bg);
+            const pcs = getComputedStyle(p);
+            const img = pcs.backgroundImage;
+            if (img && img !== "none") layers.push(gradientStops(img));
+            const bg = parseRgba(pcs.backgroundColor);
+            if (bg && bg.a > 0) layers.push([bg]);
             if (p === root) break;
           }
-          let bg = { r: 255, g: 255, b: 255, a: 1 };
-          for (let i = stack.length - 1; i >= 0; i--) bg = blend(stack[i], bg);
-          const ratio = ratioOf(fg, bg);
+        }
+        // Compose from the bottom up; null while the backdrop is unknown (an image nothing opaque covers).
+        let backdrops = [{ r: 255, g: 255, b: 255, a: 1 }];
+        for (let i = layers.length - 1; i >= 0; i--) {
+          const layer = layers[i];
+          if (!layer) { backdrops = null; continue; }
+          if (!backdrops) {
+            if (layer.every((c) => c.a >= 0.999)) backdrops = [];
+            else continue;
+          }
+          const next = new Map();
+          for (const c of layer) {
+            for (const b of backdrops.length ? backdrops : [c]) {
+              const m = blend(c, b);
+              next.set([m.r, m.g, m.b].map(Math.round).join(","), m);
+            }
+          }
+          backdrops = [...next.values()].slice(0, 32);
+        }
+        if (fg && backdrops && backdrops.length) {
+          // A gradient behind text: report the stop it reads worst against.
+          const ratio = Math.min(...backdrops.map((b) => ratioOf(fg, b)));
           const fs = parseFloat(cs.fontSize) || 16;
           const fw = parseFloat(cs.fontWeight) || 400;
           const large = fs >= 24 || (fs >= 18.66 && fw >= 700);
@@ -443,6 +479,7 @@ func BuildDomAuditFunction(opts DomAuditOptions) string {
               required,
               fontSize: cs.fontSize,
               color: cs.color,
+              ...(backdrops.length > 1 ? { onGradient: true } : {}),
               text: el.textContent.trim().slice(0, 40),
             });
           }
