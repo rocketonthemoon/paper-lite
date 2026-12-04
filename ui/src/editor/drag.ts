@@ -97,6 +97,7 @@ function dragStart(e: InteractEvent, id: string | undefined, fromLabel: boolean 
     const measured = measureSnapContext(items.map((it) => it.id));
     op = { items, union0, dx: 0, dy: 0, measured, lock: {} };
     ed.busy = true;
+    ed.moveEpoch++;
     return;
   }
   if (!id || !n || ed.tool !== "select" || ed.spaceDown || ed.editingId || n.styles.position !== "absolute" || (!fromLabel && id !== ed.sel)) {
@@ -110,6 +111,7 @@ function dragStart(e: InteractEvent, id: string | undefined, fromLabel: boolean 
   op = { id, el, x0: num(n.styles.left, el.offsetLeft), y0: num(n.styles.top, el.offsetTop), w: sz.w, h: sz.h, dx: 0, dy: 0, measured, lock: {} };
   markStale(el); // the drag preview sets inline left/top
   ed.busy = true;
+  ed.moveEpoch++;
   if (ed.sel !== id) select(id);
 }
 
@@ -246,6 +248,7 @@ function beginResize(id: string | undefined, el: HTMLElement | null) {
     lock: {},
   };
   ed.busy = true;
+  ed.moveEpoch++;
   return true;
 }
 function resizeStart(e: InteractEvent) {

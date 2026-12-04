@@ -27,6 +27,11 @@ async function historyStep(kind: "undo" | "redo") {
   if (historyBusy) { historyQueued = kind; return; }
   historyBusy = true;
   try {
+    // A nudge still waiting to be sent goes first: otherwise the undo would undo the step before it, and the
+    // nudge would then land on top. The undo also ends the nudge session, so the next arrow press starts from
+    // where the undo put the layer, not from the nudge's old target.
+    await sendNudges();
+    endNudgeSession();
     // Undo is shared with agents: say so when the step being undone (or redone) is an agent's, not yours.
     const h = window.weft?.history;
     const entry = h ? h.entries[kind === "undo" ? h.cursor : h.cursor + 1] : undefined;
@@ -50,8 +55,14 @@ const nudgeTarget = new Map<string, { left: number, top: number }>();
 const nudgeDirty = new Set<string>();
 let nudgeTimer: ReturnType<typeof setTimeout> | undefined;
 let lastNudge = 0;
+let nudgeMoveEpoch = 0;
+function endNudgeSession() {
+  nudgeTarget.clear();
+  lastNudge = 0;
+}
 function nudge(ids: string[], dx: number, dy: number) {
   const now = performance.now();
+  if (nudgeMoveEpoch !== ed.moveEpoch) { nudgeMoveEpoch = ed.moveEpoch; endNudgeSession(); } // dragged or resized since
   if (now - lastNudge > NUDGE_SESSION_MS && !nudgeDirty.size) nudgeTarget.clear();
   lastNudge = now;
   for (const id of ids) {
@@ -61,17 +72,19 @@ function nudge(ids: string[], dx: number, dy: number) {
     nudgeTarget.set(id, { left: cur.left + dx, top: cur.top + dy });
     nudgeDirty.add(id);
   }
-  if (nudgeDirty.size && !nudgeTimer) nudgeTimer = setTimeout(sendNudges, NUDGE_SEND_MS);
+  if (nudgeDirty.size && !nudgeTimer) nudgeTimer = setTimeout(() => void sendNudges(), NUDGE_SEND_MS);
 }
-function sendNudges() {
+// Sends the pending nudges now (the timer calls it, and undo / redo before they run); resolves when sent.
+async function sendNudges() {
+  clearTimeout(nudgeTimer);
   nudgeTimer = undefined;
   const ids = [...nudgeDirty].filter((id) => nodeOf(id));
   nudgeDirty.clear();
   if (ids.length === 1) {
     const t = nudgeTarget.get(ids[0])!;
-    void patchStyles(ids[0], { left: t.left, top: t.top });
+    await patchStyles(ids[0], { left: t.left, top: t.top });
   } else if (ids.length) {
-    void batchEdit(ids.map((id) => { const t = nudgeTarget.get(id)!; return { op: "update", id, patch: { styles: { left: t.left, top: t.top } } }; }));
+    await batchEdit(ids.map((id) => { const t = nudgeTarget.get(id)!; return { op: "update", id, patch: { styles: { left: t.left, top: t.top } } }; }));
   }
 }
 

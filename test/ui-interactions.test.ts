@@ -1452,6 +1452,20 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await sleep(400);
     assert.equal(parseFloat((await nodeBy((n) => n.id === outer)).styles.left), left0 + 10);
 
+    // Ctrl+Z right after arrows (before the nudge was sent) undoes the nudge instead of the step before it, with
+    // the nudge landing afterwards; and the next arrow starts from where the undo left the layer.
+    await ui.key("ArrowRight");
+    await ui.key("ArrowRight");
+    await ui.key("z", 2);
+    await sleep(600);
+    await synced();
+    const afterUndo = parseFloat((await nodeBy((n) => n.id === outer)).styles.left);
+    assert.notEqual(afterUndo, left0 + 12, "the nudge didn't land after the undo");
+    await ui.key("ArrowRight");
+    await waitFor(async () => parseFloat((await nodeBy((n) => n.id === outer)).styles.left) === afterUndo + 1, "the next nudge starts from the undone position");
+    await sleep(400);
+    assert.equal(parseFloat((await nodeBy((n) => n.id === outer)).styles.left), afterUndo + 1);
+
     // Ctrl+Z and Delete while the mouse is down on a layer (a drag about to start) do nothing.
     await ui.key("2", 8); // Shift+2: zoom to the selection so the press lands on it
     await settle();
