@@ -153,6 +153,8 @@ function syncChildEls(nodes: Record<string, Layer>, childIds: string[], parent: 
 const NODE_CLASS = "wn-";
 const nodeCssSelector = (id: string) => `.${NODE_CLASS}${id}`;
 const canvasCssCache = createCanvasCssCache();
+// The per-artboard <style> elements by artboard id, so a render doesn't query the document for them.
+const artboardSheets = new Map<string, HTMLStyleElement>();
 function renderCanvasCss() {
   const S = ed.S;
   if (!S) return;
@@ -162,19 +164,19 @@ function renderCanvasCss() {
   const { el: tailEl, created: tailCreated } = scopedSheet("canvas-css-tail");
   if (headEl.nextElementSibling !== tailEl && !((headEl.nextElementSibling as HTMLElement | null))?.dataset.artboardCss) headEl.after(tailEl);
   const activeIds = S.nodes[S.rootId].children;
-  const keep = new Set();
   const activeAbIds = new Set<string>(activeIds);
   for (const ab of activeIds) {
-    const key = `canvas-css-ab-${ab}`;
-    let el = document.getElementById(key);
-    const created = !el;
-    if (!el) { el = document.createElement("style"); el.id = key; el.dataset.artboardCss = "1"; tailEl.before(el); }
+    let el = artboardSheets.get(ab);
+    const created = !el?.isConnected;
+    if (!el || created) {
+      el = document.createElement("style"); el.id = `canvas-css-ab-${ab}`; el.dataset.artboardCss = "1"; tailEl.before(el);
+      artboardSheets.set(ab, el);
+    }
     const { css, changed } = canvasCssCache.artboardCss(S.nodes, ab, "#world", nodeCssSelector);
     if ((created || changed) && el.textContent !== css) el.textContent = css;
-    keep.add(el);
   }
   canvasCssCache.prune(activeAbIds);
-  for (const el of document.querySelectorAll("style[data-artboard-css]")) if (!keep.has(el)) el.remove();
+  for (const [ab, el] of artboardSheets) if (!activeAbIds.has(ab)) { el.remove(); artboardSheets.delete(ab); }
   if ((tailCreated || rootChanged) && tailEl.textContent !== tail) tailEl.textContent = tail;
 }
 
@@ -197,7 +199,19 @@ function syncEmptyOnboarding(hasGhost: boolean) {
   }
 }
 
+// Server patches can arrive tens of times a second while an agent works. They're applied to ed.S at once, but
+// the canvas re-renders at most once per frame (scheduleRender); anything that reads the DOM right after an
+// event calls flushRender first. A direct render() also satisfies a pending frame.
+let renderFrame = 0;
+export function scheduleRender() {
+  if (!renderFrame) renderFrame = requestAnimationFrame(() => { renderFrame = 0; render(); });
+}
+export function flushRender() {
+  if (renderFrame) render();
+}
+
 export function render() {
+  if (renderFrame) { cancelAnimationFrame(renderFrame); renderFrame = 0; }
   const S = ed.S;
   if (!S) return;
   // Every page lookup below assumes rootId names a page in this document; a document that arrives without
