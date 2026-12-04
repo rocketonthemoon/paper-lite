@@ -1,12 +1,13 @@
 // Startup: the editor's initial state, the live connection, drag and resize (interact.js), and the read-only
 // handles the browser tests and the devtools console use.
+import { initRuntime, isDesktop } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { api, app, stage, toast } from "./core.ts";
 import { applyView, flushViewSave, render, updateOverlay } from "./render.ts";
 import { select, setTool } from "./selection.ts";
 import interact from "interactjs";
 import { setupInteract } from "./drag.ts";
-import { openDashboard } from "./dashboard.ts";
+import { dashEl, openDashboard, renderDashboard } from "./dashboard.ts";
 import { connect, setRightTab } from "./sync.ts";
 import { openNewComment, renderCommentPins } from "./comments.ts";
 
@@ -16,6 +17,11 @@ export function setup() {
   applyView();
   setRightTab(ed.rightTab);
   connect();
+  void initRuntime().then((info) => {
+    if (!info || !isDesktop()) return;
+    if (ed.S) render();
+    if (!dashEl.hidden) renderDashboard();
+  });
   // Opened at /#dashboard: show it once everything above (including window.weft) is set up.
   if (location.hash === "#dashboard") openDashboard(true);
   document.fonts?.ready.then(updateOverlay);

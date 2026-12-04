@@ -7,7 +7,8 @@ import { batchEdit, duplicateSelected, removeSelected, select, selectMany, setTo
 import { zoomCmd } from "./view.ts";
 import { openProjectMenu, projectMenu } from "./projects.ts";
 import { cmdkEl, openCmdk } from "./cmdk.ts";
-import { closeDashModal, dashEl, dashModal, openDashboard } from "./dashboard.ts";
+import { dashEl, openDashboard } from "./dashboard.ts";
+import { closeDashModal, dashModal } from "./modals.ts";
 import { exportMenu, openExportMenu, setUiHidden, setZoomMenuOpen } from "./chrome.ts";
 import { closeCommentThread } from "./comments.ts";
 

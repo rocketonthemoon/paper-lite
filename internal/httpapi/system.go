@@ -118,6 +118,16 @@ func writeSSE(w io.Writer, event string, data any) error {
 }
 
 func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
+	cfg := a.Config()
+	publicURL := strings.TrimRight(cfg.PublicURL, "/")
+	mux.HandleFunc("GET /api/runtime", wrapJSON(func(_ http.ResponseWriter, _ *http.Request) (any, error) {
+		return map[string]any{
+			"publicUrl": publicURL,
+			"mcpUrl":    publicURL + "/mcp",
+			"version":   cfg.Version,
+		}, nil
+	}))
+
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
 		flusher, ok := w.(http.Flusher)
 		if !ok {

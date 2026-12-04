@@ -48,14 +48,17 @@ func TestAppLifecycleHostGuardAndSSEHub(t *testing.T) {
 	if !a.HostAllowed("localhost:3000") || !a.HostAllowed("127.0.0.1:4123") || !a.HostAllowed("[::1]:8080") || !a.HostAllowed("custom.local") {
 		t.Fatalf("expected default & custom allowed hosts to pass")
 	}
-	if a.HostAllowed("evil.com") || a.HostAllowed("") {
-		t.Fatalf("expected untrusted/empty host rejected")
+	if a.HostAllowed("evil.com") || a.HostAllowed("") || a.HostAllowed("wails.localhost") {
+		t.Fatalf("expected untrusted/empty/unconfigured-wails host rejected")
 	}
 	if ok, bad := a.OriginAllowed("http://localhost:5173"); !ok || bad {
 		t.Fatalf("expected localhost origin allowed")
 	}
 	if ok, bad := a.OriginAllowed("http://evil.com"); ok || bad {
 		t.Fatalf("expected evil.com origin rejected cleanly")
+	}
+	if ok, bad := a.OriginAllowed("wails://wails.localhost"); ok || bad {
+		t.Fatalf("expected wails origin rejected unless explicitly configured")
 	}
 	if ok, bad := a.OriginAllowed("://not a url"); ok || !bad {
 		t.Fatalf("expected malformed origin flagged badOrigin=true")
@@ -111,6 +114,20 @@ func TestAppLifecycleHostGuardAndSSEHub(t *testing.T) {
 	}
 
 	_ = ctx
+}
+
+func TestWailsHostAndOriginAllowance(t *testing.T) {
+	a := newTestApp(t, func(c *Config) {
+		c.AllowedHosts = []string{"wails.localhost"}
+	})
+	if !a.HostAllowed("wails.localhost") || !a.HostAllowed("wails.localhost:34115") {
+		t.Fatalf("expected wails.localhost host allowed when configured")
+	}
+	for _, origin := range []string{"wails://wails.localhost", "http://wails.localhost", "https://wails.localhost:34115"} {
+		if ok, bad := a.OriginAllowed(origin); !ok || bad {
+			t.Fatalf("expected %q origin allowed (ok=%v bad=%v)", origin, ok, bad)
+		}
+	}
 }
 
 func TestAppPagesNodesArtboardsAndWriteHTML(t *testing.T) {

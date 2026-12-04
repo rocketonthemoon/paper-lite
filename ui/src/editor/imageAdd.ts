@@ -9,6 +9,7 @@
 // and no longer depends on the original URL.
 import { ed } from "./state.ts";
 import { $, api, elOf, errMsg, toast } from "./core.ts";
+import { promptText } from "./modals.ts";
 import { render } from "./render.ts";
 
 export type ImagePoint = { clientX: number, clientY: number } | null | undefined;
@@ -165,14 +166,14 @@ export async function pickAndAddImages(point?: ImagePoint) {
 
 // User pastes a URL, fetches it, creates a new <img> layer.
 export async function promptAndAddImageFromUrl(point?: ImagePoint) {
-  const url = window.prompt("Image URL");
+  const url = await promptText("Image URL", undefined, { okText: "Add image" });
   if (!url) return;
   await addImageFromUrl(url, point);
 }
 
 // Swap the selected <img>'s src for a fetched + uploaded asset.
 export async function promptAndFetchImageToAsset(nodeId: string) {
-  const url = window.prompt("Fetch URL and save to asset library");
+  const url = await promptText("Fetch URL and save to asset library", undefined, { okText: "Fetch & save" });
   if (!url) return;
   await fetchImageToAsset(nodeId, url);
 }

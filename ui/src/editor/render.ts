@@ -2,6 +2,7 @@
 // changed nodes are rebuilt), the view transform and grid, and the measurements the overlay components draw
 // (labels, context bar, agents; ../components/canvas) plus the layer rows for the Layers panel.
 import { WeftRootCss } from "../lib/root-css.ts";
+import { publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { $, nodeOf, GRID, SVG_NS, SVG_TAGS, VOID_TAGS, app, commentsPanelEl, elOf, expanded, isArtboard, isDarkColor, isTextNode, markSelected, num, px, selectedIds, stage, viewKey, world } from "./core.ts";
 import { renderInspector } from "./inspector.ts";
@@ -190,7 +191,7 @@ function syncEmptyOnboarding(hasGhost: boolean) {
     const desc = `Create a screen preset below, press F to draw a frame, or let Claude Code write HTML directly to ${pgName}.`;
     const descEl = $("#onb-desc");
     if (descEl.textContent !== desc) descEl.textContent = desc;
-    const cmd = `claude mcp add --transport http weft ${location.origin}/mcp`;
+    const cmd = `claude mcp add --transport http weft ${publicOrigin()}/mcp`;
     const cmdEl = $("#onb-mcp-cmd");
     if (cmdEl.textContent !== cmd) cmdEl.textContent = cmd;
   }

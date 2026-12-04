@@ -384,3 +384,21 @@ func TestProjectsAssetsSSEAndMCP(t *testing.T) {
 		t.Fatalf("expected 405 on GET /mcp, got %d", getMCP.StatusCode)
 	}
 }
+
+func TestRuntimeEndpoint(t *testing.T) {
+	a, ts := setupTestServer(t)
+	code, info, _ := doJSONReq(t, http.MethodGet, ts.URL+"/api/runtime", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/runtime status=%d", code)
+	}
+	cfg := a.Config()
+	if info["publicUrl"] != cfg.PublicURL {
+		t.Fatalf("publicUrl=%v want %q", info["publicUrl"], cfg.PublicURL)
+	}
+	if info["mcpUrl"] != cfg.PublicURL+"/mcp" {
+		t.Fatalf("mcpUrl=%v want %q", info["mcpUrl"], cfg.PublicURL+"/mcp")
+	}
+	if info["version"] != cfg.Version {
+		t.Fatalf("version=%v want %q", info["version"], cfg.Version)
+	}
+}

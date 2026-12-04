@@ -303,3 +303,38 @@ test("ui indexes: memoizes root CSS lookups, class usage counts, and open commen
   assert.equal(badges.get("n2"), undefined);
   assert.deepEqual(badges.get("n3"), { count: 1, replied: false });
 });
+
+test("ui desktop bridge: detects Wails environment and resolves public origin cleanly", async () => {
+  const { isDesktop, publicOrigin, initRuntime, setRuntimePublicUrl } = await import("../ui/src/lib/desktop.ts");
+
+  const webWin = { location: { hostname: "127.0.0.1", origin: "http://127.0.0.1:41234" } };
+  const wailsHostWin = { location: { hostname: "wails.localhost", origin: "wails://wails.localhost" } };
+  const wailsRuntimeWin = { runtime: { BrowserOpenURL: () => {} }, location: { hostname: "localhost", origin: "wails://wails.localhost" } };
+
+  assert.equal(isDesktop(undefined), false);
+  assert.equal(isDesktop(webWin), false);
+  assert.equal(isDesktop(wailsHostWin), true);
+  assert.equal(isDesktop(wailsRuntimeWin), true);
+
+  assert.equal(publicOrigin(webWin), "http://127.0.0.1:41234");
+  assert.equal(publicOrigin(wailsHostWin), "http://127.0.0.1:3000");
+
+  const info = await initRuntime((async () => ({
+    ok: true,
+    json: async () => ({ publicUrl: "http://127.0.0.1:3456/", mcpUrl: "http://127.0.0.1:3456/mcp", version: "0.3.0" }),
+  })) as unknown as typeof fetch, wailsHostWin);
+  assert.deepEqual(info, { publicUrl: "http://127.0.0.1:3456", mcpUrl: "http://127.0.0.1:3456/mcp", version: "0.3.0" });
+  assert.equal(publicOrigin(wailsHostWin), "http://127.0.0.1:3456");
+  // Browser mode still uses its real location.origin rather than overwriting with runtime publicUrl.
+  assert.equal(publicOrigin(webWin), "http://127.0.0.1:41234");
+
+  // Reset and verify Wails Go binding fallback if /api/runtime fails.
+  setRuntimePublicUrl("");
+  const infoFallback = await initRuntime((async () => { throw new Error("offline"); }) as unknown as typeof fetch, {
+    location: { hostname: "wails.localhost", origin: "wails://wails.localhost" },
+    go: { main: { DesktopApp: { GetServerInfo: async () => ({ publicUrl: "http://127.0.0.1:4001/" }) } } },
+  });
+  assert.deepEqual(infoFallback, { publicUrl: "http://127.0.0.1:4001", mcpUrl: "http://127.0.0.1:4001/mcp" });
+  assert.equal(publicOrigin(wailsHostWin), "http://127.0.0.1:4001");
+  setRuntimePublicUrl("");
+});

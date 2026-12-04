@@ -2,7 +2,7 @@
   // Right panel → History: checkpoints, the project's git remote, and the labelled undo history.
   // Markup and class names match the panel's CSS in ui/index.html.
   import type { Checkpoint, HistorySummary, RemoteStatus } from "../lib/types.ts";
-  import { live, api, toast, clock, stamp, fullStamp } from "../lib/bridge.svelte.ts";
+  import { weft, live, api, toast, clock, stamp, fullStamp } from "../lib/bridge.svelte.ts";
   import Bookmark from "./Bookmark.svelte";
   import GitIcon from "./GitIcon.svelte";
 
@@ -71,7 +71,7 @@
     toast(wasConnected ? "Git remote updated" : "Git remote connected · Push to send your checkpoints");
   }
   async function disconnect() {
-    if (!confirm("Disconnect this git remote? The saved token is deleted. Checkpoints stay in this project.")) return;
+    if (!(await weft.confirm("Disconnect this git remote? The saved token is deleted. Checkpoints stay in this project.", { title: "Disconnect git remote?", okText: "Disconnect", danger: true }))) return;
     const res = await api("DELETE", "/api/git/remote");
     if (res) { gitEditing = false; live.history = { ...hist, remote: res }; toast("Git remote disconnected"); }
   }

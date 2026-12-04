@@ -9,7 +9,7 @@ export type AgentCursor = { id: string, name: string, color: string, nodeIds: st
 export type AgentActivity = { id: string, name: string, color: string, tool: string, detail: string, phase: string, mode: "plan" | "build" | "edit" | "look", at: number };
 export type ToastModel = { msg: string, agent: boolean, action: string | null, onAction: (() => unknown) | null };
 export type DashModalOpts = { title: string, message?: string, value?: string, okText?: string, danger?: boolean, input?: boolean,
-  onOk?: (value: string | true) => unknown };
+  onOk?: (value: string | true) => unknown, onCancel?: () => unknown };
 export type ActiveGuideState = {
   originEl: HTMLElement | null,
   isWorld: boolean,
