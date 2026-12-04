@@ -23,6 +23,7 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"github.com/rocketonthemoon/weft/desktop/nativerender"
 	"github.com/rocketonthemoon/weft/internal/app"
 	"github.com/rocketonthemoon/weft/internal/httpapi"
 	"github.com/rocketonthemoon/weft/internal/renderer"
@@ -351,6 +352,9 @@ func (d *DesktopApp) DomReady(ctx context.Context) {
 		d.emitToast(fmt.Sprintf("Port %d was busy — Weft MCP is listening on %s", preferred, publicURL))
 	}
 	go func() {
+		if useNativeRenderer() {
+			return
+		}
 		if !d.DetectChromeStatus().Available {
 			d.emitToast("Chrome/Chromium not found — MCP screenshots & audits need Chrome or CHROME_PATH")
 		}
@@ -670,14 +674,15 @@ func (d *DesktopApp) selectWorkspaceLocked(dir string) (ServerInfo, error) {
 	var mounted atomic.Bool
 	var createdApp *app.App
 	newApp, err := app.New(app.Config{
-		DataDir:      cleanDir,
-		PublicURL:    publicURL,
-		Host:         host,
-		Port:         port,
-		Version:      weftDesktopVersion,
-		AllowedHosts: allowedList,
-		ChromePath:   chromePath,
-		StaticFS:     d.staticFS,
+		DataDir:       cleanDir,
+		PublicURL:     publicURL,
+		Host:          host,
+		Port:          port,
+		Version:       weftDesktopVersion,
+		AllowedHosts:  allowedList,
+		ChromePath:    chromePath,
+		StaticFS:      d.staticFS,
+		NewRenderPage: nativeRenderPage(),
 		OnEvent: func(event string, data any) {
 			if !mounted.Load() {
 				return
@@ -825,6 +830,31 @@ func (d *DesktopApp) CopyMCPCommand() (string, error) {
 		}
 	}
 	return cmd, nil
+}
+
+// useNativeRenderer reports whether MCP screenshots, audits and computed styles render in the built-in web
+// engine (the default where there is one) rather than headless Chrome (WEFT_RENDERER=chrome).
+func useNativeRenderer() bool {
+	return nativerender.Available() && !strings.EqualFold(strings.TrimSpace(os.Getenv("WEFT_RENDERER")), "chrome")
+}
+
+// nativeRenderPage is app.Config.NewRenderPage: the built-in web engine, or nil for headless Chrome.
+func nativeRenderPage() func(context.Context) (renderer.Page, error) {
+	if !useNativeRenderer() {
+		return nil
+	}
+	return nativerender.NewPage
+}
+
+// RendererStatus describes what MCP screenshots render with, for the Tools menu.
+func (d *DesktopApp) RendererStatus() string {
+	if useNativeRenderer() {
+		return "Screenshots render in the built-in " + nativerender.Engine() + " engine (no Chrome needed)"
+	}
+	if status := d.DetectChromeStatus(); status.Available {
+		return "Screenshots render in headless Chrome: " + filepath.Base(status.Path)
+	}
+	return "Chrome/Chromium not found — install Chrome or set CHROME_PATH for screenshots"
 }
 
 // DetectChromeStatus checks whether a supported Chrome/Chromium binary is installed for MCP rendering.

@@ -108,6 +108,9 @@ type Opts struct {
 	LogWarn func(msg string)
 	// Disabled turns headless rendering off (also WEFT_RENDERER=off): Available reports false and jobs fail.
 	Disabled bool
+	// NewPage, when set, opens the page to render in instead of launching headless Chrome (the desktop app's
+	// built-in web engine). The page is opened on the first job and closed by Stop or after IdleDuration.
+	NewPage func(ctx context.Context) (Page, error)
 }
 
 type shownPage struct {
@@ -219,6 +222,8 @@ type Renderer struct {
 	idleTimer *time.Timer
 	exe       string
 	disabled  bool
+	newPage   func(context.Context) (Page, error)
+	page      Page // open page from newPage
 }
 
 // errDisabled is returned by every job while headless rendering is turned off.
@@ -271,6 +276,7 @@ func New(baseURL string, opts Opts) *Renderer {
 		pending:      map[int64]chan cdpResponse{},
 		cleanups:     map[chan struct{}]struct{}{},
 		disabled:     opts.Disabled || strings.EqualFold(strings.TrimSpace(os.Getenv("WEFT_RENDERER")), "off"),
+		newPage:      opts.NewPage,
 	}
 }
 
@@ -278,6 +284,9 @@ func New(baseURL string, opts Opts) *Renderer {
 func (r *Renderer) Available() bool {
 	if r.disabled {
 		return false
+	}
+	if r.newPage != nil {
+		return true
 	}
 	for _, p := range r.candidates {
 		if fileExists(p) {
@@ -298,7 +307,7 @@ func (r *Renderer) Executable() string {
 func (r *Renderer) Connected() bool {
 	r.stateMu.Lock()
 	defer r.stateMu.Unlock()
-	return r.conn != nil && r.proc != nil && r.procAlive
+	return r.page != nil || (r.conn != nil && r.proc != nil && r.procAlive)
 }
 
 // Pid returns the running Chrome process PID, or 0 if no process is live (used for diagnostics/tests).
@@ -325,6 +334,17 @@ func (r *Renderer) Start(ctx context.Context) error {
 		return errDisabled
 	}
 	if r.Connected() {
+		return nil
+	}
+	if r.newPage != nil {
+		pg, err := r.newPage(ctx)
+		if err != nil {
+			return err
+		}
+		r.stateMu.Lock()
+		r.page = pg
+		r.shown = nil
+		r.stateMu.Unlock()
 		return nil
 	}
 	r.stateMu.Lock()
@@ -706,6 +726,16 @@ func (r *Renderer) send(ctx context.Context, method string, params map[string]an
 }
 
 func (r *Renderer) evaluate(ctx context.Context, expression string, out any) error {
+	if pg := r.openPage(); pg != nil {
+		val, err := pg.Eval(ctx, expression)
+		if err != nil {
+			return err
+		}
+		if out == nil || len(val) == 0 || string(val) == "null" {
+			return nil
+		}
+		return json.Unmarshal(val, out)
+	}
 	raw, err := r.send(ctx, "Runtime.evaluate", map[string]any{
 		"expression":    expression,
 		"awaitPromise":  true,
@@ -780,6 +810,77 @@ func (r *Renderer) run(ctx context.Context, job func() error) error {
 	}
 }
 
+// openPage returns the page from Opts.NewPage while one is open, else nil (headless Chrome over CDP).
+func (r *Renderer) openPage() Page {
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	return r.page
+}
+
+func (r *Renderer) setViewport(ctx context.Context, w, h int) error {
+	if pg := r.openPage(); pg != nil {
+		return pg.SetViewport(ctx, w, h)
+	}
+	_, err := r.send(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{
+		"width":             w,
+		"height":            h,
+		"deviceScaleFactor": 1,
+		"mobile":            false,
+	})
+	return err
+}
+
+// navigate loads url and waits for its load event, or pageLoadTimeout, whichever comes first.
+func (r *Renderer) navigate(ctx context.Context, url string) error {
+	if pg := r.openPage(); pg != nil {
+		return pg.Navigate(ctx, url)
+	}
+	r.stateMu.Lock()
+	lw := make(chan struct{})
+	r.loadWait = lw
+	r.stateMu.Unlock()
+
+	if _, err := r.send(ctx, "Page.navigate", map[string]any{"url": url}); err != nil {
+		return err
+	}
+	loadTimer := time.NewTimer(pageLoadTimeout)
+	defer loadTimer.Stop()
+	select {
+	case <-lw:
+	case <-loadTimer.C:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return nil
+}
+
+func (r *Renderer) capture(ctx context.Context, clip Clip, scale float64) ([]byte, error) {
+	if pg := r.openPage(); pg != nil {
+		return pg.Capture(ctx, clip, scale)
+	}
+	rawShot, err := r.send(ctx, "Page.captureScreenshot", map[string]any{
+		"format":                "png",
+		"captureBeyondViewport": true,
+		"clip": map[string]any{
+			"x":      clip.X,
+			"y":      clip.Y,
+			"width":  clip.Width,
+			"height": clip.Height,
+			"scale":  scale,
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var shotData struct {
+		Data string `json:"data"`
+	}
+	if err := json.Unmarshal(rawShot, &shotData); err != nil {
+		return nil, err
+	}
+	return base64.StdEncoding.DecodeString(shotData.Data)
+}
+
 type loadOpts struct {
 	widthOverride int
 	useWidthQuery bool
@@ -820,12 +921,7 @@ func (r *Renderer) load(ctx context.Context, artboardID string, width, height fl
 		r.shown = nil
 		r.stateMu.Unlock()
 
-		if _, err := r.send(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{
-			"width":             w,
-			"height":            h,
-			"deviceScaleFactor": 1,
-			"mobile":            false,
-		}); err != nil {
+		if err := r.setViewport(ctx, w, h); err != nil {
 			return err
 		}
 
@@ -869,32 +965,14 @@ func (r *Renderer) load(ctx context.Context, artboardID string, width, height fl
 
 	r.stateMu.Lock()
 	r.shown = nil
-	lw := make(chan struct{})
-	r.loadWait = lw
 	r.stateMu.Unlock()
 
-	if _, err := r.send(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{
-		"width":             w,
-		"height":            h,
-		"deviceScaleFactor": 1,
-		"mobile":            false,
-	}); err != nil {
+	if err := r.setViewport(ctx, w, h); err != nil {
 		return err
 	}
-
-	if _, err := r.send(ctx, "Page.navigate", map[string]any{"url": renderURL}); err != nil {
+	if err := r.navigate(ctx, renderURL); err != nil {
 		return err
 	}
-
-	loadTimer := time.NewTimer(pageLoadTimeout)
-	select {
-	case <-lw:
-	case <-loadTimer.C:
-	case <-ctx.Done():
-		loadTimer.Stop()
-		return ctx.Err()
-	}
-	loadTimer.Stop()
 
 	if err := r.evaluate(ctx, `document.fonts.ready.then(() => true)`, nil); err != nil {
 		return err
@@ -988,27 +1066,7 @@ func (r *Renderer) Screenshot(ctx context.Context, opts ScreenshotOpts) (Screens
 			scale = math.Min(scale, maxSize/dimMax)
 		}
 
-		rawShot, err := r.send(ctx, "Page.captureScreenshot", map[string]any{
-			"format":                "png",
-			"captureBeyondViewport": true,
-			"clip": map[string]any{
-				"x":      clip.X,
-				"y":      clip.Y,
-				"width":  clip.W,
-				"height": clip.H,
-				"scale":  scale,
-			},
-		})
-		if err != nil {
-			return err
-		}
-		var shotData struct {
-			Data string `json:"data"`
-		}
-		if err := json.Unmarshal(rawShot, &shotData); err != nil {
-			return err
-		}
-		pngBytes, err := base64.StdEncoding.DecodeString(shotData.Data)
+		pngBytes, err := r.capture(ctx, Clip{X: clip.X, Y: clip.Y, Width: clip.W, Height: clip.H}, scale)
 		if err != nil {
 			return err
 		}
@@ -1103,6 +1161,17 @@ func (r *Renderer) Computed(ctx context.Context, opts ComputedOpts) (map[string]
 // Stop terminates Chrome immediately, closes the CDP socket, fails pending RPCs, and removes temp profiles before returning.
 func (r *Renderer) Stop() {
 	r.stateMu.Lock()
+	if pg := r.page; pg != nil {
+		r.page = nil
+		r.shown = nil
+		if r.idleTimer != nil {
+			r.idleTimer.Stop()
+			r.idleTimer = nil
+		}
+		r.stateMu.Unlock()
+		pg.Close()
+		return
+	}
 	conn := r.conn
 	proc := r.proc
 	procDone := r.procDone

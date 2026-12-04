@@ -75,13 +75,8 @@ func buildDesktopMenu(d *DesktopApp) *menu.Menu {
 		}
 	})
 	toolsMenu.AddSeparator()
-	toolsMenu.AddText("Check Headless Chrome", nil, func(_ *menu.CallbackData) {
-		status := d.DetectChromeStatus()
-		if status.Available {
-			d.emitToast("Chrome detected: " + filepath.Base(status.Path))
-		} else {
-			d.emitToast("Chrome/Chromium not found — install Chrome or set CHROME_PATH for screenshots")
-		}
+	toolsMenu.AddText("Check Screenshot Renderer", nil, func(_ *menu.CallbackData) {
+		d.emitToast(d.RendererStatus())
 	})
 
 	return appMenu
