@@ -3,6 +3,7 @@
 package projects
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -117,8 +118,9 @@ type Store struct {
 	flushTimer               *time.Timer
 	closed                   bool
 
-	diskMu sync.Mutex // serializes all disk writes & project directory removals
-	wg     sync.WaitGroup
+	diskMu            sync.Mutex // serializes all disk writes & project directory removals
+	lastWorkspaceJSON []byte     // what the last successful workspace.json write held; guarded by diskMu
+	wg                sync.WaitGroup
 }
 
 // NewStore creates a project Store bound to deps (zero global singletons).
@@ -518,7 +520,15 @@ func (s *Store) FlushWrites() error {
 				if !ok {
 					continue
 				}
-				if err := WriteAtomic(w.file, data); err != nil && errOut == nil {
+				isWorkspace := w.file == s.workspaceFile
+				if isWorkspace && s.lastWorkspaceJSON != nil && bytes.Equal(data, s.lastWorkspaceJSON) {
+					continue // nothing in the index changed (e.g. an edit that doesn't touch updatedAt)
+				}
+				err := WriteAtomic(w.file, data)
+				if isWorkspace {
+					s.noteWorkspaceWrite(data, err)
+				}
+				if err != nil && errOut == nil {
 					errOut = err
 				}
 			}
@@ -545,8 +555,20 @@ func (s *Store) SaveWorkspace() error {
 		return err
 	}
 	return s.QueueDisk(func() error {
-		return WriteAtomic(s.workspaceFile, data)
+		err := WriteAtomic(s.workspaceFile, data)
+		s.noteWorkspaceWrite(data, err)
+		return err
 	})
+}
+
+// noteWorkspaceWrite records what workspace.json now holds, so the next identical write can be skipped.
+// After a failed write the content on disk is unknown, so nothing is skipped. Callers hold diskMu.
+func (s *Store) noteWorkspaceWrite(data []byte, err error) {
+	if err != nil {
+		s.lastWorkspaceJSON = nil
+		return
+	}
+	s.lastWorkspaceJSON = data
 }
 
 // SaveSessions schedules persisting a project's activity sessions.
@@ -792,7 +814,7 @@ func (s *Store) ProjectPreview(id string) (PreviewData, error) {
 	}
 	s.mu.Unlock()
 
-	state := s.deps.GetState()
+	state := s.stateForBg() // the immutable snapshot: callers needn't hold docMu
 	var doc *types.Doc
 	if state != nil && state.ID == id {
 		doc = state
@@ -1116,7 +1138,8 @@ func (s *Store) ReadProject(id string) (*types.Doc, error) {
 	if err != nil {
 		return nil, err
 	}
-	if st := s.deps.GetState(); st != nil && st.ID == id {
+	// The published snapshot (not the live doc) so this is safe without docMu, e.g. from a ZIP export.
+	if st := s.stateForBg(); st != nil && st.ID == id {
 		doc := history.CloneSnapshot(st)
 		out := &types.Doc{
 			Version:    st.Version,

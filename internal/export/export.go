@@ -81,6 +81,9 @@ type Styled struct {
 // Deps injects state, fonts, project reader, and paths into Service (no global state).
 type Deps struct {
 	GetState    func() *types.Doc
+	// GetSnapshot, when set, returns the immutable published snapshot. ExportProjectZIP reads it so the
+	// archive can be built without holding the document lock.
+	GetSnapshot func() *types.Doc
 	GetFonts    func() *fonts.FontLibrary
 	GetFontsRev func() int
 	PublicURL   string
@@ -1767,7 +1770,11 @@ func (sv *Service) ExportProjectZIP(ctx context.Context, projectID, format strin
 	if format != "html" && format != "jsx" && format != "both" {
 		return ZipResult{}, model.NewHttpError(400, fmt.Sprintf(`Unknown format "%s" (use html, jsx, or both)`, format))
 	}
-	open := sv.deps.GetState()
+	getOpen := sv.deps.GetState
+	if sv.deps.GetSnapshot != nil {
+		getOpen = sv.deps.GetSnapshot
+	}
+	open := getOpen()
 	var doc *types.Doc
 	if open != nil && open.ID == projectID {
 		doc = open
