@@ -111,12 +111,16 @@ export function startEdit(id: string) {
   const signal = listeners.signal;
   el.addEventListener("keydown", (k) => {
     k.stopPropagation();
+    if (k.isComposing || k.keyCode === 229) return; // Enter / Escape belong to the IME while composing
     if (k.key === "Escape" || (k.key === "Enter" && !k.shiftKey)) { k.preventDefault(); finishEdit(true); }
   }, { signal });
-  el.addEventListener("input", updateOverlay, { signal });
+  editDraft = ed.editOriginal;
+  el.addEventListener("input", () => { editDraft = el.innerText.replace(/\n$/, ""); updateOverlay(); }, { signal });
   el.addEventListener("blur", () => finishEdit(true), { signal });
 }
 
+// What has been typed into the layer being edited, kept so it can be offered back if the element goes away.
+let editDraft = "";
 export function finishEdit(commit: boolean) {
   if (!ed.editingId) return;
   const id = ed.editingId;
@@ -124,14 +128,17 @@ export function finishEdit(commit: boolean) {
   ed.editingId = null;
   ed.editListeners?.abort();
   ed.editListeners = null;
-  const text = el ? el.innerText.replace(/\n$/, "") : ed.editOriginal;
+  const text = el ? el.innerText.replace(/\n$/, "") : editDraft;
   if (el) { el.contentEditable = "false"; el.classList.remove("editing"); markStale(el); }
   getSelection()?.removeAllRanges();
   if (!commit || text === ed.editOriginal) return render();
   // Another tab or an agent can change (or delete) the layer while it is being typed into: the canvas holds
   // their update back until the edit ends, so say so instead of silently overwriting it.
   const now = ed.S?.nodes[id];
-  if (!now) { toast("That layer was deleted while you were editing it"); return render(); }
+  if (!now) {
+    toast("This layer was deleted while you were editing", { action: "Copy text", onAction: () => void navigator.clipboard?.writeText(text), ms: 8000 });
+    return render();
+  }
   if ((now.text ?? "") !== ed.editOriginal) {
     const theirs = now.text ?? "";
     void confirmAction(`Someone else changed this text while you were typing. It now reads “${theirs.length > 80 ? `${theirs.slice(0, 80)}…` : theirs}”. Replace it with your text?`, { title: "Text changed meanwhile", okText: "Use mine" }).then((ok) => {

@@ -3,7 +3,7 @@
 import { WeftRootCss } from "../lib/root-css.ts";
 import { publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
-import { $, closestTo, $input, api, plural, toast, migrateLSKey } from "./core.ts";
+import { $, closestTo, $input, api, once, plural, toast, migrateLSKey } from "./core.ts";
 import { buildNodeEl, layerStyleList } from "./render.ts";
 import { copyText, downloadZip } from "./inspector.ts";
 import { dashModal, closeDashModal, openDashModal } from "./modals.ts";
@@ -139,7 +139,9 @@ export function promptNewProject() {
     okText: "Create project",
     onOk: async (name) => {
       const res = await api("POST", "/api/projects", { name });
-      if (res) { toast(`Created “${res.name}”`); openDashboard(false); }
+      if (!res) return false; // keep the dialog (and the typed name) open
+      toast(`Created “${res.name}”`);
+      openDashboard(false);
     },
   });
 }
@@ -159,6 +161,11 @@ export async function openProjectFromDash(id: string) {
     dashEl.removeAttribute("aria-busy");
   }
 }
+
+export const duplicateProject = once(async (pid: string) => {
+  const copy = await api("POST", `/api/projects/${encodeURIComponent(pid)}/duplicate`, {});
+  if (copy) toast(`Created “${copy.name}”`);
+});
 
 // A card's menu button (../components/dashboard/DashContent.svelte): open the menu (DashMenu.svelte) below it.
 export function openDashMenu(pid: string, btn: HTMLElement) {
@@ -185,11 +192,7 @@ export async function dashMenuAction(act: string) {
     okText: "Rename",
     onOk: (name) => api("PATCH", `/api/projects/${encodeURIComponent(pid)}`, { name }),
   });
-  if (act === "duplicate") {
-    const copy = await api("POST", `/api/projects/${encodeURIComponent(pid)}/duplicate`, {});
-    if (copy) toast(`Created “${copy.name}”`);
-    return;
-  }
+  if (act === "duplicate") return duplicateProject(pid);
   if (act === "export-zip") return downloadZip(pid);
   if (act === "delete") return openDashModal({
     title: `Delete ${p.name}?`,
@@ -202,7 +205,8 @@ export async function dashMenuAction(act: string) {
 }
 
 // "Revert session" in the activity feed (DashActivity.svelte).
-export async function revertSession(id: string) {
+export const revertSession = once(revertSessionNow);
+async function revertSessionNow(id: string) {
   const url = `/api/activity/${encodeURIComponent(id)}/revert`;
   // By default only this session's own changes are taken back; anything you or another agent changed since stays.
   const done = (res: { ok?: boolean, mode?: string, kept?: unknown[], keptShared?: unknown[] } | null) => {

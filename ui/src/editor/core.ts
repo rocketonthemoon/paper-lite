@@ -119,6 +119,23 @@ export function toast(msg: unknown, { agent = false, action = null, onAction = n
   toastTimer = setTimeout(() => t.classList.remove("show"), action ? Math.max(ms, 5000) : ms);
 }
 
+// Runs fn at most once at a time: calls made while the previous one is still pending are ignored, so a
+// double-click on Duplicate / Export / Restore doesn't do it twice.
+export function once<A extends unknown[], R>(fn: (...args: A) => Promise<R>): (...args: A) => Promise<R | undefined> {
+  let pending = false;
+  return async (...args: A) => {
+    if (pending) return undefined;
+    pending = true;
+    try { return await fn(...args); } finally { pending = false; }
+  };
+}
+
+// Changes still on their way to the server (beforeunload warns about them), and whether the page is being left:
+// requests sent then use keepalive so they aren't cancelled with the page.
+export let pendingWrites = 0;
+let leaving = false;
+export function setLeaving(on: boolean) { leaving = on; }
+
 // `onError(status, data)`: handle an error response yourself (return true) instead of the default toast.
 export async function api(method: string, url: string, body?: unknown, { onError }: { onError?: (status: number, data: { error?: string, needsRestore?: boolean, othersEdits?: number, othersWho?: string[] }) => boolean | undefined | void } = {}) {
   try {
@@ -126,7 +143,14 @@ export async function api(method: string, url: string, body?: unknown, { onError
     // window, and refuses (409, projectChanged) a change meant for a project another window has since left.
     const headers: Record<string, string> = { "content-type": "application/json", "x-client-id": CLIENT };
     if (method !== "GET" && ed.S?.id) headers["x-project-id"] = ed.S.id;
-    const res = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    const write = method !== "GET";
+    if (write) pendingWrites++;
+    let res: Response;
+    try {
+      res = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), keepalive: leaving && write });
+    } finally {
+      if (write) pendingWrites--;
+    }
     const ct = res.headers.get("content-type") || "";
     const data = ct.includes("json") ? await res.json() : await res.text();
     if (!res.ok && onError?.(res.status, data)) return null;

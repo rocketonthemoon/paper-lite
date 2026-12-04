@@ -27,17 +27,22 @@
   function ask(f: MenuForm) {
     form = { input: true, value: "", danger: false, ...f };
   }
+  // The form stays (disabled) until its request succeeds, so a failed create or rename keeps the typed name.
+  let busy = $state(false);
   async function submit() {
-    if (!form) return;
+    if (!form || busy) return;
     const v = form.input ? (form.value ?? "").trim() : "";
     if (form.input && !v) return;
-    const onOk = form.onOk;
-    close();
-    form = null;
-    await onOk(v);
+    const f = form, onOk = form.onOk;
+    busy = true;
+    let res: unknown;
+    try { res = await onOk(v); } finally { busy = false; }
+    if (res === null || res === false) return;
+    if (form === f) { close(); form = null; }
   }
   function formKeys(e: KeyboardEvent) {
     e.stopPropagation();
+    if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) return;
     if (e.key === "Enter") submit();
     if (e.key === "Escape") form = null;
   }

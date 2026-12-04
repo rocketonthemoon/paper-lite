@@ -2,9 +2,9 @@
 // handles the browser tests and the devtools console use.
 import { initRuntime, isDesktop, normalizeDesktopSettings, type DesktopServerInfo, type DesktopSettings } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
-import { api, app, stage, toast } from "./core.ts";
+import { api, app, pendingWrites, setLeaving, stage, toast } from "./core.ts";
 import { applyView, flushViewSave, render, updateOverlay } from "./render.ts";
-import { select, setTool } from "./selection.ts";
+import { finishEdit, select, setTool } from "./selection.ts";
 import interact from "interactjs";
 import { setupInteract } from "./drag.ts";
 import { dashEl, openDashboard, promptNewProject, renderDashboard } from "./dashboard.ts";
@@ -75,6 +75,19 @@ export function setup() {
   if (location.hash === "#dashboard" && !isDesktop()) openDashboard(true);
   document.fonts?.ready.then(updateOverlay);
   window.addEventListener("pagehide", flushViewSave);
+  // Closing or reloading the tab mid-edit: commit an open text edit or a focused inspector field (no blur fires
+  // on unload), sending with keepalive so the request outlives the page. Warn first only while a change is still
+  // on its way to the server.
+  window.addEventListener("pagehide", () => {
+    setLeaving(true);
+    if (ed.editingId) finishEdit(true);
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== document.body && active.matches?.("input, textarea, select")) active.blur();
+  });
+  window.addEventListener("pageshow", () => setLeaving(false)); // back from the back/forward cache
+  window.addEventListener("beforeunload", (e) => {
+    if (pendingWrites > 0) { e.preventDefault(); e.returnValue = ""; }
+  });
   setupInteract();
 
   // Read-only handles on the editor state for the browser tests and the devtools console (the editor's module-level
