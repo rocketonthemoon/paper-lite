@@ -60,7 +60,7 @@ npm ci
 npm run build:desktop    # outputs desktop/build/bin/weft.app (macOS) or desktop binary
 ```
 
-The desktop app needs no Chrome: MCP screenshots, audits and computed styles render in the operating system's built-in web engine, in a hidden window (WebKit on macOS 11+ and Linux, the same engine that draws your canvas). Set `WEFT_RENDERER=chrome` to render with headless Chrome instead.
+The desktop app needs no Chrome: MCP screenshots, audits and computed styles render in the operating system's built-in web engine, in a hidden window: WebKit on macOS 11+ and Linux, WebView2 (Chromium) on Windows, the same engine that draws your canvas. Set `WEFT_RENDERER=chrome` to render with headless Chrome instead.
 
 Installers come with every release: push a `v*` tag (or publish a GitHub release) and the [Release workflow](.github/workflows/release.yml) attaches a macOS `.dmg` (universal), a Windows `.msi` (x64) and a Linux `.deb` (amd64). Packaging sources are in [`desktop/packaging/`](desktop/packaging/). The installers are unsigned, so macOS Gatekeeper and Windows SmartScreen will warn on first launch.
 

@@ -11,3 +11,6 @@ const (
 	// WKWebView snapshots only what is inside the view: Capture grows it to cover the clip first.
 	captureNeedsViewport = true
 )
+
+// The engine ships with the OS (and with the Wails app that links it).
+func engineInstalled() bool { return true }

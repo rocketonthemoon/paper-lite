@@ -64,11 +64,17 @@ func mcpTool(t *testing.T, url, name string, args map[string]any) []mcpContent {
 }
 
 func TestScreenshotsRenderInBuiltInEngine(t *testing.T) {
+	skip := func(why string) {
+		if os.Getenv("WEFT_REQUIRE_NATIVE_RENDERER") != "" {
+			t.Fatal(why + ", but WEFT_REQUIRE_NATIVE_RENDERER is set")
+		}
+		t.Skip(why)
+	}
 	if !useNativeRenderer() {
-		t.Skip("no built-in web engine renderer on this platform")
+		skip("no built-in web engine renderer here")
 	}
 	if runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
-		t.Skip("no display (run under xvfb-run)")
+		skip("no display (run under xvfb-run)")
 	}
 	t.Setenv("CHROME_PATH", filepath.Join(t.TempDir(), "no-chrome")) // nothing to fall back to
 	d := NewDesktopApp(fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>weft</title>")}})

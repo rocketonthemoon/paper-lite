@@ -1,5 +1,5 @@
 // Package nativerender renders weft pages in the desktop app's built-in web engine instead of headless Chrome:
-// WebKit (WKWebView) on macOS and WebKitGTK on Linux. NewPage plugs into renderer.Opts.NewPage, so screenshots,
+// WebKit (WKWebView) on macOS, WebKitGTK on Linux and WebView2 on Windows. NewPage plugs into renderer.Opts.NewPage, so screenshots,
 // audits and computed styles work with no Chrome installed, in the same engine that draws the user's canvas.
 package nativerender
 
@@ -8,7 +8,7 @@ import "github.com/rocketonthemoon/weft/internal/renderer"
 // Engine names the web engine NewPage renders with, or "" when this platform has none here.
 func Engine() string { return engine }
 
-// Available reports whether NewPage can work on this platform.
-func Available() bool { return engine != "" }
+// Available reports whether NewPage can work here: the platform has an engine and it is installed.
+func Available() bool { return engine != "" && engineInstalled() }
 
 var _ renderer.Page = (*page)(nil)

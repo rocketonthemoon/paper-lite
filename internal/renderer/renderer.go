@@ -744,30 +744,44 @@ func (r *Renderer) evaluate(ctx context.Context, expression string, out any) err
 	if err != nil {
 		return err
 	}
+	val, err := EvaluateResult(raw)
+	if err != nil {
+		return err
+	}
+	if out == nil || string(val) == "null" {
+		return nil
+	}
+	return json.Unmarshal(val, out)
+}
+
+// EvaluateResult turns a DevTools Runtime.evaluate result (returnByValue) into the value's JSON ("null" for
+// undefined), or the thrown exception's description as an error. Shared with Chromium-based Page engines.
+func EvaluateResult(raw json.RawMessage) (json.RawMessage, error) {
 	var res struct {
 		Result struct {
 			Value json.RawMessage `json:"value"`
 		} `json:"result"`
 		ExceptionDetails *struct {
+			Text      string `json:"text"`
 			Exception *struct {
 				Description string `json:"description"`
 			} `json:"exception"`
 		} `json:"exceptionDetails"`
 	}
 	if err := json.Unmarshal(raw, &res); err != nil {
-		return err
+		return nil, err
 	}
 	if res.ExceptionDetails != nil {
 		msg := "evaluate failed"
 		if res.ExceptionDetails.Exception != nil && res.ExceptionDetails.Exception.Description != "" {
 			msg = res.ExceptionDetails.Exception.Description
 		}
-		return errors.New(msg)
+		return nil, errors.New(msg)
 	}
-	if out == nil || len(res.Result.Value) == 0 || string(res.Result.Value) == "null" {
-		return nil
+	if len(res.Result.Value) == 0 {
+		return json.RawMessage("null"), nil
 	}
-	return json.Unmarshal(res.Result.Value, out)
+	return res.Result.Value, nil
 }
 
 func (r *Renderer) run(ctx context.Context, job func() error) error {

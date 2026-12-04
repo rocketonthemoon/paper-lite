@@ -75,7 +75,7 @@ jobs:
         run: |
           go vet -tags webkit2_41 ./...
           # Under a virtual display, so the built-in WebKitGTK renderer tests render for real.
-          xvfb-run -a go test -tags webkit2_41 -race ./...
+          WEFT_REQUIRE_NATIVE_RENDERER=1 xvfb-run -a go test -tags webkit2_41 -race ./...
           go run golang.org/x/vuln/cmd/govulncheck@latest -tags webkit2_41 ./...
 
       - name: Build UI & verify desktop binary compiles with embedded assets
@@ -106,6 +106,32 @@ jobs:
           go vet ./...
           go test -v ./nativerender/
           go test ./...
+        env:
+          WEFT_REQUIRE_NATIVE_RENDERER: "1"
+
+  desktop-windows:
+    name: Desktop built-in WebView2 renderer (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Vet and test the WebView2 renderer (screenshots, audits, scripts)
+        working-directory: desktop
+        shell: bash
+        env:
+          WEFT_REQUIRE_NATIVE_RENDERER: "1"
+        run: |
+          go vet ./...
+          go test -v ./nativerender/
+          go test -v -run TestScreenshotsRenderInBuiltInEngine .
 
   ui-and-e2e:
     name: Lint, Audit & Automated Tests

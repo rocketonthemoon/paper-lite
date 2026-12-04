@@ -34,10 +34,10 @@ html,body{margin:0;background:#fff}
 func openTestPage(t *testing.T) (renderer.Page, string) {
 	t.Helper()
 	if !Available() {
-		t.Skip("no built-in web engine on this platform")
+		skipUnlessRequired(t, "no built-in web engine here")
 	}
 	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" && runtime.GOOS == "linux" {
-		t.Skip("no display (run under xvfb-run)")
+		skipUnlessRequired(t, "no display (run under xvfb-run)")
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("content-type", "text/html")
@@ -58,6 +58,15 @@ func openTestPage(t *testing.T) (renderer.Page, string) {
 		t.Fatalf("Navigate: %v", err)
 	}
 	return pg, srv.URL
+}
+
+// skipUnlessRequired skips, or fails where CI sets WEFT_REQUIRE_NATIVE_RENDERER so a missing engine can't pass.
+func skipUnlessRequired(t *testing.T, why string) {
+	t.Helper()
+	if os.Getenv("WEFT_REQUIRE_NATIVE_RENDERER") != "" {
+		t.Fatal(why + ", but WEFT_REQUIRE_NATIVE_RENDERER is set")
+	}
+	t.Skip(why)
 }
 
 func evalJSON(t *testing.T, pg renderer.Page, expr string, out any) {
