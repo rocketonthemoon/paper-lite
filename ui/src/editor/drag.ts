@@ -3,7 +3,7 @@
 // all of them (those placed absolutely), saved as one undo step.
 import interact from "interactjs";
 import { ed } from "./state.ts";
-import { GRID, elOf, num, patchStyles, snapInput, topmostSelected } from "./core.ts";
+import { GRID, elOf, lastApiError, num, patchStyles, snapInput, toast, topmostSelected } from "./core.ts";
 import { layoutSize, markStale, render, scheduleOverlay, updateOverlay } from "./render.ts";
 import { batchEdit, select } from "./selection.ts";
 import {
@@ -207,7 +207,7 @@ function dragEnd() {
   if ("items" in op) {
     const moved = op.items.filter((it) => it.x !== undefined && (it.x !== it.x0 || it.y !== it.y0));
     op = null; ed.busy = false;
-    if (moved.length) batchEdit(moved.map((it) => ({ op: "update", id: it.id, patch: { styles: { left: it.x, top: it.y } } })));
+    if (moved.length) void batchEdit(moved.map((it) => ({ op: "update", id: it.id, patch: { styles: { left: it.x, top: it.y } } }))).then((r) => notSaved(r, "Move"));
     else if (ed.pendingRender) render();
     else updateOverlay();
     return;
@@ -215,7 +215,7 @@ function dragEnd() {
   if (!("dx" in op)) return;
   const { id, x, y, x0, y0 } = op;
   op = null; ed.busy = false;
-  if (x !== undefined && (x !== x0 || y !== y0)) patchStyles(id, { left: x, top: y });
+  if (x !== undefined && (x !== x0 || y !== y0)) void patchStyles(id, { left: x, top: y }).then((r) => notSaved(r, "Move"));
   else if (ed.pendingRender) render();
   else updateOverlay();
 }
@@ -345,7 +345,24 @@ function resizeEnd() {
   if (!o.moved) { if (ed.pendingRender) render(); else updateOverlay(); return; }
   const styles: Record<string, unknown> = { width: o.w, height: o.h };
   if (o.abs) Object.assign(styles, { left: o.x, top: o.y });
-  patchStyles(o.id, styles);
+  void patchStyles(o.id, styles).then((r) => notSaved(r, "Resize"));
+}
+
+// The drag or resize preview left the layer where the pointer put it. If the server didn't take the change,
+// draw it again from the saved state so it doesn't look saved when it isn't.
+function notSaved(result: unknown, what: string) {
+  if (result) return;
+  render();
+  toast(lastApiError && lastApiError !== "offline" ? `${what} not saved: ${lastApiError}` : `${what} not saved, so the layer went back`, { ms: 4000 });
+}
+
+// A gesture cut short by alt-tab or a system dialog may never get its end event, which would leave the editor
+// busy (renders deferred, keys blocked) until the next click. Cancel it: the layer goes back.
+function cancelGesture() {
+  if (!op) return;
+  op = null; ed.busy = false;
+  clearGuides();
+  render();
 }
 
 export function setupInteract() {
@@ -355,6 +372,7 @@ export function setupInteract() {
     ed.altDown = e.altKey;
   };
   window.addEventListener("pointerdown", syncPointerMods, { capture: true });
+  window.addEventListener("blur", cancelGesture);
   window.addEventListener("pointermove", syncPointerMods, { capture: true });
   for (const grip of (document.querySelectorAll("#sel-box i") as NodeListOf<HTMLElement>)) grip.addEventListener("pointerdown", handleDown);
   interact("#world .is-selected")

@@ -27,6 +27,7 @@ import (
 	"github.com/rocketonthemoon/weft/internal/httpapi"
 	"github.com/rocketonthemoon/weft/internal/renderer"
 	"github.com/rocketonthemoon/weft/internal/types"
+	"github.com/rocketonthemoon/weft/internal/wslock"
 )
 
 const weftDesktopVersion = "0.3.0"
@@ -493,8 +494,9 @@ func (d *DesktopApp) GetSyncSnapshot() (map[string]any, error) {
 // GetDesktopSettings returns the persisted desktop workspace preferences.
 func (d *DesktopApp) GetDesktopSettings() DesktopSettings {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	return cloneDesktopSettings(d.settings)
+	s := cloneDesktopSettings(d.settings)
+	d.mu.Unlock()
+	return withMissing(s)
 }
 
 // UpdateDesktopSettings validates and persists desktop workspace settings (default location & auto-open).
@@ -528,8 +530,9 @@ func (d *DesktopApp) UpdateDesktopSettings(next DesktopSettings) (DesktopSetting
 	d.settings = updated
 	d.mu.Unlock()
 
-	d.emitEvent("desktop:settings-changed", cloneDesktopSettings(updated))
-	return cloneDesktopSettings(updated), nil
+	out := withMissing(cloneDesktopSettings(updated))
+	d.emitEvent("desktop:settings-changed", out)
+	return out, nil
 }
 
 // RemoveRecentWorkspace removes a path from the recent workspaces list.
@@ -550,8 +553,9 @@ func (d *DesktopApp) RemoveRecentWorkspace(dir string) (DesktopSettings, error) 
 	d.settings = updated
 	d.mu.Unlock()
 
-	d.emitEvent("desktop:settings-changed", cloneDesktopSettings(updated))
-	return cloneDesktopSettings(updated), nil
+	out := withMissing(cloneDesktopSettings(updated))
+	d.emitEvent("desktop:settings-changed", out)
+	return out, nil
 }
 
 // BrowseFolder opens the native OS directory picker dialog and returns the selected path, or "" if canceled.
@@ -603,10 +607,24 @@ func (d *DesktopApp) BrowseFolder(title, defaultDir string) (string, error) {
 }
 
 // SelectWorkspace mounts dir as the active weft workspace, hot-swapping any previously open workspace.
+// Folders the user picks are checked first (not the top of a drive, the home folder, a folder inside another
+// workspace, or one full of other files); the folder weft was started with (DATA_DIR, the default) isn't.
 func (d *DesktopApp) SelectWorkspace(dir string) (ServerInfo, error) {
 	d.switchMu.Lock()
 	defer d.switchMu.Unlock()
-	return d.selectWorkspaceLocked(dir)
+	cleanDir, err := validateWorkspaceDir(dir)
+	if err != nil {
+		return d.GetServerInfo(), err
+	}
+	d.mu.Lock()
+	current := d.app != nil && d.dataDir == cleanDir
+	d.mu.Unlock()
+	if !current {
+		if err := checkWorkspaceChoice(cleanDir); err != nil {
+			return d.GetServerInfo(), err
+		}
+	}
+	return d.selectWorkspaceLocked(cleanDir)
 }
 
 func (d *DesktopApp) selectWorkspaceLocked(dir string) (ServerInfo, error) {
@@ -616,6 +634,9 @@ func (d *DesktopApp) selectWorkspaceLocked(dir string) (ServerInfo, error) {
 	}
 	if err := ensureDirExists(cleanDir); err != nil {
 		return d.GetServerInfo(), fmt.Errorf("create workspace folder %s: %w", cleanDir, err)
+	}
+	if err := checkWritable(cleanDir); err != nil {
+		return d.GetServerInfo(), err
 	}
 
 	d.mu.Lock()
@@ -637,26 +658,15 @@ func (d *DesktopApp) selectWorkspaceLocked(dir string) (ServerInfo, error) {
 		return info, nil
 	}
 
-	oldApp := d.app
-	oldCancel := d.appCancel
 	publicURL := d.publicURL
 	host := d.host
 	port := d.port
 	chromePath := d.chromePath
 	allowedList := append([]string(nil), d.allowedList...)
-
-	// Temporarily mark workspace unmounted while shutting down old instance.
-	d.app = nil
-	d.appCtx = nil
-	d.appCancel = nil
-	d.appHandler = nil
-	d.dataDir = ""
 	d.mu.Unlock()
 
-	if oldApp != nil {
-		shutdownEmbeddedApp(oldApp, oldCancel)
-	}
-
+	// The new workspace is started before the open one is closed: if it can't start (unreadable files, another
+	// weft window has it open), the user keeps the workspace they had instead of being left with none.
 	var mounted atomic.Bool
 	var createdApp *app.App
 	newApp, err := app.New(app.Config{
@@ -691,12 +701,17 @@ func (d *DesktopApp) selectWorkspaceLocked(dir string) (ServerInfo, error) {
 
 	appCtx, appCancel := context.WithCancel(context.Background())
 	if err := newApp.Start(appCtx); err != nil {
-		appCancel()
+		appCancel() // Start released what it took; nothing was written
+		if errors.Is(err, wslock.ErrLocked) {
+			err = fmt.Errorf("%s is open in another weft window. Close it there first", cleanDir)
+		}
 		return d.GetServerInfo(), err
 	}
 	newHandler := httpapi.NewHandler(newApp)
 
 	d.mu.Lock()
+	oldApp := d.app
+	oldCancel := d.appCancel
 	d.app = newApp
 	d.appCtx = appCtx
 	d.appCancel = appCancel
@@ -716,6 +731,10 @@ func (d *DesktopApp) selectWorkspaceLocked(dir string) (ServerInfo, error) {
 	d.mu.Unlock()
 
 	mounted.Store(true)
+	if oldApp != nil {
+		shutdownEmbeddedApp(oldApp, oldCancel)
+	}
+	settingsCopy = withMissing(settingsCopy)
 
 	log.Printf("[weft-desktop] workspace mounted at %s (MCP=%s)", cleanDir, info.MCPURL)
 	d.emitEvent("desktop:workspace-changed", map[string]any{

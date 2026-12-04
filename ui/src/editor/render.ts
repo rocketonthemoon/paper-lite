@@ -1,6 +1,7 @@
 // Canvas rendering: the root CSS and per-artboard stylesheets, the keyed DOM sync of the design tree (only
 // changed nodes are rebuilt), the view transform and grid, and the measurements the overlay components draw
 // (labels, context bar, agents; ../components/canvas) plus the layer rows for the Layers panel.
+import { store } from "../lib/storage.ts";
 import { WeftRootCss } from "../lib/root-css.ts";
 import { publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
@@ -273,7 +274,7 @@ let pendingViewSave: { key: string, json: string } | null = null;
 export function flushViewSave() {
   if (viewSaveTimer !== null) { clearTimeout(viewSaveTimer); viewSaveTimer = null; }
   if (pendingViewSave) {
-    localStorage.setItem(pendingViewSave.key, pendingViewSave.json);
+    store.set(pendingViewSave.key, pendingViewSave.json);
     pendingViewSave = null;
   }
 }
@@ -281,14 +282,14 @@ export function flushViewSave() {
 function scheduleViewSave(key: string) {
   const json = JSON.stringify(ed.view);
   if (pendingViewSave && pendingViewSave.key !== key) {
-    localStorage.setItem(pendingViewSave.key, pendingViewSave.json);
+    store.set(pendingViewSave.key, pendingViewSave.json);
   }
   pendingViewSave = { key, json };
   if (viewSaveTimer !== null) clearTimeout(viewSaveTimer);
   viewSaveTimer = setTimeout(() => {
     viewSaveTimer = null;
     if (pendingViewSave) {
-      localStorage.setItem(pendingViewSave.key, pendingViewSave.json);
+      store.set(pendingViewSave.key, pendingViewSave.json);
       pendingViewSave = null;
     }
   }, VIEW_SAVE_MS);
@@ -341,7 +342,7 @@ export function applyView(coalesce: boolean = false) {
     else {
       pendingViewSave = null;
       if (viewSaveTimer !== null) { clearTimeout(viewSaveTimer); viewSaveTimer = null; }
-      localStorage.setItem(key, JSON.stringify(ed.view));
+      store.set(key, JSON.stringify(ed.view));
     }
   }
   if (coalesce) scheduleOverlay();

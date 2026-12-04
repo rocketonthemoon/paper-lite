@@ -1,5 +1,6 @@
 // Editor state shared by the modules in this folder: one object, so any module can update it (an imported `let`
 // can't be assigned). State only one module uses stays in that module.
+import { store } from "../lib/storage.ts";
 import type { Doc, Comment, Font as FontEntry } from "../lib/types.ts";
 import type { DesktopServerInfo, DesktopSettings } from "../lib/desktop.ts";
 import type { DistanceGuide, GapGuide, SnapLine } from "./align.ts";
@@ -48,8 +49,8 @@ export const ed = {
   shiftDown: false,
   modDown: false,
   altDown: false,
-  smartGuides: localStorage.getItem("weft:smart-guides") !== "0",
-  alignScope: (localStorage.getItem("weft:align-scope") === "parent" ? "parent" : "selection") as "parent" | "selection",
+  smartGuides: store.get("weft:smart-guides") !== "0",
+  alignScope: (store.get("weft:align-scope") === "parent" ? "parent" : "selection") as "parent" | "selection",
   guides: (null) as ActiveGuideState,
   inspectorDirty: false,
   cssJsonOpen: false, // UX #03: collapsed raw CSS JSON by default
@@ -57,7 +58,7 @@ export const ed = {
   agentNodes: ([]) as AgentNode[], // [{ id, label, color }] nodes an MCP agent is working on, in that agent's color
   agentCursors: ([]) as AgentCursor[], // live MCP agent cursors
   agentActive: ([]) as AgentActivity[], // active MCP agent sessions (even before any layer exists)
-  followAgent: localStorage.getItem("weft:follow-agent") === "1",
+  followAgent: store.get("weft:follow-agent") === "1",
   followTimer: (0) as ReturnType<typeof setTimeout> | 0,
   activeThreadId: (null) as string | null,
   draftCommentNodeId: (null) as string | null,
@@ -69,7 +70,7 @@ export const ed = {
   viewportOverrides: ({}) as Record<string, number>, // { [artboardId]: widthPx } local canvas responsive preview width
   // The dialog is ui/src/components/dashboard/DashDialog.svelte; this shows and hides it and holds its options.
   dashModalOpts: (null) as DashModalOpts | null,
-  rightTab: localStorage.getItem("weft:right-tab") || "design",
+  rightTab: store.get("weft:right-tab") || "design",
   renderRightPanels: (null) as (() => void) | null, // extended by later tabs (comments)
   // Desktop-only workspace/settings state (ignored when !isDesktop()).
   desktopInfo: ({ publicUrl: "", mcpUrl: "", dataDir: "", needsWorkspace: false }) as DesktopServerInfo,

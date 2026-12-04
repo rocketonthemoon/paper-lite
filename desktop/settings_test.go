@@ -98,3 +98,60 @@ func TestValidateWorkspaceDirRejectsFilesAndExpandsTilde(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckWorkspaceChoice(t *testing.T) {
+	root := t.TempDir()
+	empty := filepath.Join(root, "empty")
+	if err := os.Mkdir(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkWorkspaceChoice(empty); err != nil {
+		t.Fatalf("empty folder refused: %v", err)
+	}
+	if err := checkWorkspaceChoice(filepath.Join(root, "not-yet")); err != nil {
+		t.Fatalf("missing folder (to be created) refused: %v", err)
+	}
+	// Hidden files don't make a folder "full".
+	_ = os.WriteFile(filepath.Join(empty, ".DS_Store"), nil, 0o644)
+	if err := checkWorkspaceChoice(empty); err != nil {
+		t.Fatalf("folder with only .DS_Store refused: %v", err)
+	}
+
+	busy := filepath.Join(root, "documents")
+	_ = os.MkdirAll(busy, 0o755)
+	_ = os.WriteFile(filepath.Join(busy, "taxes.pdf"), []byte("x"), 0o644)
+	if err := checkWorkspaceChoice(busy); err == nil || !strings.Contains(err.Error(), "other files") {
+		t.Fatalf("folder with other files: err = %v", err)
+	}
+
+	ws := filepath.Join(root, "ws")
+	_ = os.MkdirAll(filepath.Join(ws, "projects"), 0o755)
+	_ = os.WriteFile(filepath.Join(ws, "workspace.json"), []byte("{}"), 0o644)
+	_ = os.WriteFile(filepath.Join(ws, "notes.txt"), []byte("x"), 0o644)
+	if err := checkWorkspaceChoice(ws); err != nil {
+		t.Fatalf("existing workspace refused: %v", err)
+	}
+	if err := checkWorkspaceChoice(filepath.Join(ws, "projects")); err == nil || !strings.Contains(err.Error(), "inside the weft workspace") {
+		t.Fatalf("folder inside a workspace: err = %v", err)
+	}
+	if err := checkWorkspaceChoice(string(filepath.Separator)); err == nil {
+		t.Fatal("the filesystem root was accepted")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if err := checkWorkspaceChoice(home); err == nil {
+			t.Fatal("the home folder was accepted")
+		}
+	}
+}
+
+func TestWithMissingMarksUnavailableRecents(t *testing.T) {
+	here := t.TempDir()
+	gone := filepath.Join(here, "unplugged")
+	s := withMissing(DesktopSettings{RecentWorkspaces: []string{here, gone}})
+	if len(s.MissingWorkspaces) != 1 || s.MissingWorkspaces[0] != gone {
+		t.Fatalf("MissingWorkspaces = %v, want [%s]", s.MissingWorkspaces, gone)
+	}
+	if normalizeDesktopSettings(s).MissingWorkspaces != nil {
+		t.Fatal("MissingWorkspaces must not be saved")
+	}
+}

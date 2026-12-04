@@ -1,6 +1,7 @@
 // Inspector (right panel, Design tab): the models its Svelte components render (../components/inspector)
 // and what their fields and buttons do: Inspector.svelte and RightHead.svelte pass their events to the functions
 // below (inspectorChange, inspectorKeydown, inspectorAction, …).
+import { store } from "../lib/storage.ts";
 import { WeftRootCss } from "../lib/root-css.ts";
 import { isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
@@ -475,7 +476,7 @@ export async function inspectorAction(b: HTMLElement) {
   if (act === "align-scope") {
     const next = b.dataset.scope === "parent" ? "parent" : "selection";
     ed.alignScope = next;
-    localStorage.setItem("weft:align-scope", next);
+    store.set("weft:align-scope", next);
     return renderInspector(true);
   }
   const S = ed.S;

@@ -1674,6 +1674,71 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`window.fetch = window.__realFetch2; true`);
   });
 
+  await t.test("connection trouble: unsaved moves snap back, hung requests time out, one offline notice, SSE reconnects, blur ends a drag, storage errors", async () => {
+    const ab = await mcp(B, "create_artboard", { name: "Flaky", width: 600, height: 400 });
+    await mcp(B, "write_html", { parentId: ab.id, html: `<div data-name="Mover" style="position:absolute;left:40px;top:40px;width:120px;height:80px;background:#4c7dff"></div>` });
+    const id = (await nodeBy((n) => n.name === "Mover")).id;
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${id}"]'))`), "layer on the canvas");
+    await pick(ab.id);
+    await ui.key("2", 8);
+    await settle();
+    const toastText = () => ui.evalJs(`document.getElementById("toast").textContent`);
+    const home = await nodeRect(id);
+    const atHome = async () => { const now = await nodeRect(id); return Math.abs(now.x - home.x) < 1 && Math.abs(now.y - home.y) < 1; };
+
+    // A move the server refuses doesn't stay on screen looking saved.
+    let r = await nodeRect(id);
+    await ui.click(r.cx, r.cy);
+    await waitFor(async () => (await uiSel()) === id, "layer selected");
+    await ui.evalJs(`(() => { window.__f = window.fetch; window.fetch = (u, o) => (o?.method === "PATCH" && String(u).startsWith("/api/nodes/") ? Promise.resolve(new Response(JSON.stringify({ error: "disk full" }), { status: 500, headers: { "content-type": "application/json" } })) : window.__f(u, o)); return true; })()`);
+    await ui.drag(r.cx, r.cy, r.cx + 60, r.cy + 40);
+    await waitFor(async () => /not saved/.test(await toastText()), "not-saved toast");
+    await waitFor(atHome, "the layer went back");
+    assert.equal((await nodeBy((n) => n.id === id)).styles.left, "40px");
+    await ui.evalJs(`window.fetch = window.__f; true`);
+
+    // A request the server never answers gives up with a message instead of hanging forever.
+    await ui.evalJs(`(() => { window.__f = window.fetch; window.fetch = (u, o) => (String(u) === "/api/hang" ? new Promise((_, rej) => o.signal.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError")))) : window.__f(u, o)); return true; })()`);
+    const hung = await ui.evalJs(`api("POST", "/api/hang", {}, { timeoutMs: 300 }).then((v) => v === null)`);
+    assert.equal(hung, true, "the hung request settles");
+    assert.match(await toastText(), /didn't answer in time/);
+    await ui.evalJs(`window.fetch = window.__f; true`);
+
+    // Offline: one notice, not one error per edit; and a notice when it's back.
+    await ui.evalJs(`(() => { window.__f = window.fetch; window.fetch = (u, o) => (String(u).startsWith("/api/nodes") ? Promise.reject(new TypeError("Failed to fetch")) : window.__f(u, o)); window.dispatchEvent(new Event("offline")); return true; })()`);
+    await waitFor(async () => /Can't reach weft/.test(await toastText()), "offline notice");
+    await ui.evalJs(`Promise.all([api("PATCH", "/api/nodes/x", {}), api("PATCH", "/api/nodes/y", {})]).then(() => true)`);
+    assert.match(await toastText(), /Can't reach weft/, "edits made while offline don't each toast an error");
+    await ui.evalJs(`window.fetch = window.__f; window.dispatchEvent(new Event("online")); true`);
+    await waitFor(async () => /Connection is back/.test(await toastText()), "back online notice");
+
+    // One malformed event doesn't throw; a connection the browser gave up on is started again.
+    await ui.evalJs(`eventSource.dispatchEvent(new MessageEvent("presence", { data: "{not json" })); true`);
+    const before = await ui.evalJs(`(() => { window.__es = eventSource; eventSource.close(); eventSource.dispatchEvent(new Event("error")); return document.getElementById("live-text").textContent; })()`);
+    assert.match(before, /Disconnected/);
+    await waitFor(() => ui.evalJs(`eventSource !== window.__es && eventSource.readyState === EventSource.OPEN`), "a new connection", 8000);
+    await waitFor(async () => /Live/.test(await ui.evalJs(`document.getElementById("live-text").textContent`)), "live again");
+
+    // Switching away mid-drag (alt-tab, a system dialog) ends the drag instead of leaving the editor busy.
+    r = await nodeRect(id);
+    await ui.move(r.cx, r.cy);
+    await ui.mouse("mousePressed", r.cx, r.cy);
+    for (let i = 1; i <= 4; i++) { await ui.move(r.cx + i * 10, r.cy + i * 5, 1); await sleep(16); }
+    await waitFor(() => ui.evalJs("busy"), "dragging");
+    await ui.evalJs(`window.dispatchEvent(new Event("blur")); true`);
+    assert.equal(await ui.evalJs("busy"), false, "blur ends the drag");
+    await waitFor(atHome, "the layer went back after the cancelled drag");
+    await ui.mouse("mouseReleased", r.cx + 40, r.cy + 20);
+    await sleep(200);
+    assert.equal((await nodeBy((n) => n.id === id)).styles.left, "40px", "nothing saved by the release after the cancel");
+
+    // Storage that refuses writes (full, or blocked) doesn't break the toggles that save preferences.
+    const snapWas = await ui.evalJs(`document.getElementById("snap").checked`);
+    await ui.evalJs(`(() => { window.__set = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); }; document.getElementById("snap-btn").click(); return true; })()`);
+    assert.equal(await ui.evalJs(`document.getElementById("snap").checked`), !snapWas, "the toggle still toggles");
+    await ui.evalJs(`Storage.prototype.setItem = window.__set; document.getElementById("snap-btn").click(); true`);
+  });
+
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);
