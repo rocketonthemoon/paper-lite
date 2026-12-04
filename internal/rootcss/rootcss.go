@@ -479,13 +479,19 @@ func parseBlock(text string, parents []string, media string, out *types.RootCss,
 			return fail(fmt.Sprintf(`"%s: %s" needs a selector around it`, run[0].key, run[0].val))
 		}
 		styles := make(map[string]string, len(run))
+		order := make([]string, 0, len(run))
 		for _, kv := range run {
-			styles[Camel(kv.key)] = kv.val
+			ck := Camel(kv.key)
+			if _, exists := styles[ck]; !exists {
+				order = append(order, ck)
+			}
+			styles[ck] = kv.val
 		}
 		out.Rules = append(out.Rules, types.RootCssRule{
-			Selector: strings.Join(parents, ", "),
-			Media:    media,
-			Styles:   styles,
+			Selector:   strings.Join(parents, ", "),
+			Media:      media,
+			Styles:     styles,
+			StyleOrder: order,
 		})
 		run = nil
 		return nil
@@ -602,7 +608,7 @@ func nested(prelude, inner string, parents []string, media string, out *types.Ro
 			if r.Selector != ":root" {
 				return fail(":root only holds variables, not nested rules")
 			}
-			keys := sortedKeys(r.Styles)
+			keys := types.OrderedKeys(r.Styles, r.StyleOrder)
 			for _, k := range keys {
 				v := r.Styles[k]
 				if !strings.HasPrefix(k, "--") {
@@ -610,15 +616,22 @@ func nested(prelude, inner string, parents []string, media string, out *types.Ro
 				}
 				if media != "" {
 					if n := len(out.Rules); n > 0 && out.Rules[n-1].Selector == ":root" && out.Rules[n-1].Media == media {
+						if _, exists := out.Rules[n-1].Styles[k]; !exists {
+							out.Rules[n-1].StyleOrder = append(out.Rules[n-1].StyleOrder, k)
+						}
 						out.Rules[n-1].Styles[k] = v
 					} else {
 						out.Rules = append(out.Rules, types.RootCssRule{
-							Selector: ":root",
-							Media:    media,
-							Styles:   map[string]string{k: v},
+							Selector:   ":root",
+							Media:      media,
+							Styles:     map[string]string{k: v},
+							StyleOrder: []string{k},
 						})
 					}
 				} else {
+					if _, exists := out.Vars[k]; !exists {
+						out.VarOrder = append(out.VarOrder, k)
+					}
 					out.Vars[k] = v
 				}
 			}
@@ -720,17 +733,8 @@ func relativeTo(selector, anchor string) string {
 	return strings.Join(out, ", ")
 }
 
-func sortedKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
-}
-
-func declLines(styles map[string]string, pad string) []string {
-	keys := sortedKeys(styles)
+func declLines(styles map[string]string, order []string, pad string) []string {
+	keys := types.OrderedKeys(styles, order)
 	lines := make([]string, len(keys))
 	for i, k := range keys {
 		lines[i] = fmt.Sprintf("%s%s: %s;", pad, Kebab(k), styles[k])
@@ -740,11 +744,11 @@ func declLines(styles map[string]string, pad string) []string {
 
 func nestedRule(r types.RootCssRule, anchor, pad string) []string {
 	if r.Selector == anchor {
-		return declLines(r.Styles, pad)
+		return declLines(r.Styles, r.StyleOrder, pad)
 	}
 	lines := make([]string, 0, len(r.Styles)+2)
 	lines = append(lines, fmt.Sprintf("%s%s {", pad, relativeTo(r.Selector, anchor)))
-	lines = append(lines, declLines(r.Styles, pad+"  ")...)
+	lines = append(lines, declLines(r.Styles, r.StyleOrder, pad+"  ")...)
 	lines = append(lines, pad+"}")
 	return lines
 }
@@ -756,7 +760,7 @@ func ToText(root *types.RootCss) string {
 	}
 	var parts []string
 	if len(root.Vars) > 0 {
-		keys := sortedKeys(root.Vars)
+		keys := types.OrderedKeys(root.Vars, root.VarOrder)
 		varLines := make([]string, len(keys))
 		for i, k := range keys {
 			varLines[i] = fmt.Sprintf("  %s: %s;", k, root.Vars[k])
@@ -813,7 +817,7 @@ func ToText(root *types.RootCss) string {
 			}
 			blocks := make([]string, 0, j-i)
 			for _, r := range rules[i:j] {
-				blocks = append(blocks, fmt.Sprintf("%s%s {\n%s\n%s}", pad, r.Selector, strings.Join(declLines(r.Styles, declPad), "\n"), pad))
+				blocks = append(blocks, fmt.Sprintf("%s%s {\n%s\n%s}", pad, r.Selector, strings.Join(declLines(r.Styles, r.StyleOrder, declPad), "\n"), pad))
 			}
 			joined := strings.Join(blocks, "\n\n")
 			if media != "" {
@@ -930,7 +934,7 @@ func FlatCSS(rules []types.RootCssRule, opts FlatCSSOptions) string {
 		}
 		blocks := make([]string, 0, j-i)
 		for _, r := range sorted[i:j] {
-			blocks = append(blocks, fmt.Sprintf("%s%s {\n%s\n%s}", pad, selFn(r.Selector), strings.Join(declLines(r.Styles, declPad), "\n"), pad))
+			blocks = append(blocks, fmt.Sprintf("%s%s {\n%s\n%s}", pad, selFn(r.Selector), strings.Join(declLines(r.Styles, r.StyleOrder, declPad), "\n"), pad))
 		}
 		joined := strings.Join(blocks, "\n\n")
 		if q != "" {
@@ -978,8 +982,9 @@ func widthOnly(q string) string {
 
 // LayerStyleEntry pairs a layer ID with its inline style map for LayerCSS / CanvasCSS.
 type LayerStyleEntry struct {
-	ID     string
-	Styles map[string]string
+	ID         string
+	Styles     map[string]string
+	StyleOrder []string
 }
 
 // CanvasCSSParts returns the head (variables + base classes) and tail (states, @media, nested)
@@ -987,9 +992,11 @@ type LayerStyleEntry struct {
 func CanvasCSSParts(root *types.RootCss, scope string) (head, tail string) {
 	var rules []types.RootCssRule
 	var vars map[string]string
+	var varOrder []string
 	if root != nil {
 		rules = root.Rules
 		vars = root.Vars
+		varOrder = root.VarOrder
 	}
 	var baseRules, contextual []types.RootCssRule
 	hasContainerRules := false
@@ -1007,7 +1014,7 @@ func CanvasCSSParts(root *types.RootCss, scope string) (head, tail string) {
 
 	var headParts []string
 	if len(vars) > 0 {
-		keys := sortedKeys(vars)
+		keys := types.OrderedKeys(vars, varOrder)
 		varLines := make([]string, len(keys))
 		for i, k := range keys {
 			varLines[i] = fmt.Sprintf("  %s: %s;", k, vars[k])
@@ -1044,8 +1051,9 @@ func LayerCSS(layers []LayerStyleEntry, scope string, selectorOf func(string) st
 			continue
 		}
 		rules = append(rules, types.RootCssRule{
-			Selector: scope + " " + selectorOf(l.ID),
-			Styles:   l.Styles,
+			Selector:   scope + " " + selectorOf(l.ID),
+			Styles:     l.Styles,
+			StyleOrder: l.StyleOrder,
 		})
 	}
 	return FlatCSS(rules, FlatCSSOptions{})

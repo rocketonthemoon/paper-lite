@@ -66,7 +66,7 @@ func TestGoldenParityWithSharedRootCSS(t *testing.T) {
 			}
 			if !reflect.DeepEqual(reparsed, got) {
 				// Note: SortWidthMedia may reorder base rules relative to @media, so compare via SortWidthMedia.
-				expectedSorted := types.RootCss{Vars: got.Vars, Rules: SortWidthMedia(got.Rules)}
+				expectedSorted := types.RootCss{Vars: got.Vars, VarOrder: got.VarOrder, Rules: SortWidthMedia(got.Rules)}
 				if !reflect.DeepEqual(reparsed, expectedSorted) {
 					t.Fatalf("round-trip mismatch:\ngot:  %+v\nwant: %+v", reparsed, expectedSorted)
 				}

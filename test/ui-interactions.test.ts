@@ -59,7 +59,8 @@ async function startServer() {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "pl-ui-int-"));
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
-  const child = spawn(process.execPath, ["server/index.ts"], {
+  const serverBin = process.env.WEFT_SERVER_BIN;
+  const child = spawn(serverBin || process.execPath, serverBin ? [] : ["server/index.ts"], {
     cwd: WEFT_ROOT,
     env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: baseUrl, DATA_DIR: dataDir, CHROME_PATH: "" },
     stdio: ["ignore", "pipe", "pipe"],

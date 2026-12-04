@@ -20,6 +20,7 @@ import (
 	"github.com/rocketonthemoon/weft/internal/comments"
 	"github.com/rocketonthemoon/weft/internal/components"
 	"github.com/rocketonthemoon/weft/internal/designsystem"
+	"github.com/rocketonthemoon/weft/internal/designtokens"
 	"github.com/rocketonthemoon/weft/internal/export"
 	"github.com/rocketonthemoon/weft/internal/fonts"
 	"github.com/rocketonthemoon/weft/internal/history"
@@ -1231,6 +1232,215 @@ func (a *App) LinkedSiblings(doc *types.Doc, artboardID string) []string {
 		}
 	}
 	return out
+}
+
+// ProjectPreview returns the cached card thumbnail preview data for project id under docMu.
+func (a *App) ProjectPreview(id string) (projects.PreviewData, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.Projects.ProjectPreview(id)
+}
+
+// ReplaceState validates raw project JSON via NormalizeProject and replaces pages/rootId/nodes atomically.
+func (a *App) ReplaceState(ctx context.Context, raw map[string]any, source string, rawJSON ...[]byte) (*types.Doc, error) {
+	if source == "" {
+		source = "api"
+	}
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+
+	stateName := ""
+	stateID := ""
+	if a.state != nil {
+		stateID = a.state.ID
+		stateName = a.state.Name
+	}
+	var rj []byte
+	if len(rawJSON) > 0 {
+		rj = rawJSON[0]
+	}
+	warnings := []string{}
+	next, err := model.NormalizeProject(raw, model.NormalizeOptions{
+		ID:       stateID,
+		Name:     stateName,
+		Warnings: &warnings,
+		RawJSON:  rj,
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = a.History.Mutate(ctx, source, func(s *types.Doc) error {
+		prevNodes := s.Nodes
+		s.Pages = slices.Clone(next.Pages)
+		s.RootID = next.RootID
+		s.Nodes = next.Nodes
+		a.History.MarkNodesReplaced(prevNodes)
+		a.Linked.Invalidate()
+		return nil
+	}, &history.EditMeta{Tool: "Replace state", Target: stateName})
+	if err != nil {
+		return nil, err
+	}
+	return a.PublishedState(), nil
+}
+
+// PreviewFrameHTML builds /preview/:id/frame HTML under docMu.
+func (a *App) PreviewFrameHTML(id string, fill bool) (string, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	ab, err := a.artboardOfLocked(id)
+	if err != nil {
+		return "", err
+	}
+	node := a.state.Nodes[ab]
+	if node == nil {
+		return "", model.NewHttpError(404, fmt.Sprintf(`Artboard %q not found`, id))
+	}
+	return a.Preview.PreviewFrameHTML(ab, node.Name, a.state.Name, fill)
+}
+
+// PreviewShellHTML builds /preview/:id shell HTML under docMu.
+func (a *App) PreviewShellHTML(id string) (string, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	ab, err := a.artboardOfLocked(id)
+	if err != nil {
+		return "", err
+	}
+	node := a.state.Nodes[ab]
+	if node == nil {
+		return "", model.NewHttpError(404, fmt.Sprintf(`Artboard %q not found`, id))
+	}
+	w, _ := a.artboardSizeLocked(ab)
+	pageID, _ := a.pageOfLocked(ab)
+	pageBG := "#eef2f6"
+	if p := a.state.Nodes[pageID]; p != nil {
+		if bg := strings.TrimSpace(p.Styles["backgroundColor"]); bg != "" {
+			pageBG = bg
+		}
+	}
+	return a.Preview.PreviewShellHTML(ab, node.Name, a.state.Name, int(w), pageBG), nil
+}
+
+// RenderPageHTML builds /render/:id HTML for headless Chromium capture under docMu.
+func (a *App) RenderPageHTML(id string, width *int) (string, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	ab, err := a.artboardOfLocked(id)
+	if err != nil {
+		return "", err
+	}
+	return a.Preview.RenderPageHTML(ab, width)
+}
+
+// ExportProjectZIP builds the project ZIP archive under docMu.
+func (a *App) ExportProjectZIP(ctx context.Context, projectID, format string) (export.ZipResult, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	if projectID == "" && a.state != nil {
+		projectID = a.state.ID
+	}
+	return a.Export.ExportProjectZIP(ctx, projectID, format)
+}
+
+// AddAssetUpload stores a decoded binary asset upload and bumps AssetsRev.
+func (a *App) AddAssetUpload(opts assets.AddUploadOptions) (types.Asset, error) {
+	entry, err := a.Assets.AddUpload(opts)
+	if err != nil {
+		return types.Asset{}, err
+	}
+	a.assetsRev.Add(1)
+	return entry, nil
+}
+
+// HistoryPayload returns the GET /api/history payload safely under docMu.
+func (a *App) HistoryPayload() types.HistoryState {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.History.HistoryPayload()
+}
+
+// FindHistoryIndex locates an entry index by ID under docMu.
+func (a *App) FindHistoryIndex(id string) int {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.History.FindHistoryIndex(id)
+}
+
+// SearchHistory queries persistent history entries under docMu.
+func (a *App) SearchHistory(opts history.SearchHistoryOpts) (history.SearchHistoryResult, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.History.SearchHistory(opts)
+}
+
+// PublicCheckpoints returns the public checkpoint list under docMu.
+func (a *App) PublicCheckpoints(f history.CheckpointFilter) []types.Checkpoint {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.History.PublicCheckpoints(f)
+}
+
+// AllActivitySessions returns workspace-wide recent sessions under docMu.
+func (a *App) AllActivitySessions() []types.ActivitySession {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.History.AllActivitySessions()
+}
+
+// GitConnect updates the active project's remote config under docMu.
+func (a *App) GitConnect(p checkpoint.SetRemoteParams) (types.RemoteStatus, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.History.GitConnect(p)
+}
+
+// GitDisconnect removes the active project's remote config under docMu.
+func (a *App) GitDisconnect() (types.RemoteStatus, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.History.GitDisconnect()
+}
+
+// SetUISelectionFiltered filters ids to existing nodes (max 200) and updates Presence UI selection.
+func (a *App) SetUISelectionFiltered(ids []string) presence.UISelection {
+	doc := a.PublishedState()
+	filtered := make([]string, 0, min(len(ids), 200))
+	if doc != nil {
+		for _, id := range ids {
+			if id != "" && doc.Nodes[id] != nil {
+				filtered = append(filtered, id)
+				if len(filtered) >= 200 {
+					break
+				}
+			}
+		}
+	}
+	return a.Presence.SetUISelection(filtered)
+}
+
+// GetRootCss returns the active project's root CSS payload under docMu.
+func (a *App) GetRootCss(opts designsystem.GetRootCssOptions) (map[string]any, error) {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.DesignSystem.GetRootCss(opts, a.state)
+}
+
+// ListIcons returns the active project's registered icons under docMu.
+func (a *App) ListIcons() []designsystem.IconSummary {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return a.DesignSystem.ListIcons(a.state)
+}
+
+// ExportDesignTokens exports W3C design tokens for the active project under docMu.
+func (a *App) ExportDesignTokens() map[string]any {
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	return designtokens.ExportDesignTokens(a.state)
 }
 
 // helper so maps import stays available if needed later

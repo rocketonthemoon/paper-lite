@@ -151,6 +151,7 @@ func (sv *Service) GetRootCss(opts GetRootCssOptions, doc *types.Doc) (map[strin
 
 	scopedRules := root.Rules
 	scopedVars := root.Vars
+	scopedVarOrder := slices.Clone(root.VarOrder)
 	scopedDefined := rootcss.DefinedClasses(&root)
 	scopedUsage := analysis.Usage
 	unusedClasses := analysis.UnusedClasses
@@ -176,6 +177,7 @@ func (sv *Service) GetRootCss(opts GetRootCssOptions, doc *types.Doc) (map[strin
 				if len(sub) > 0 {
 					cp := r
 					cp.Styles = sub
+					cp.StyleOrder = types.MergeKeyOrder(r.StyleOrder, nil, sub)
 					scopedRules = append(scopedRules, cp)
 				}
 			} else if ruleMatchesWanted(r) {
@@ -188,6 +190,7 @@ func (sv *Service) GetRootCss(opts GetRootCssOptions, doc *types.Doc) (map[strin
 				scopedVars[k] = v
 			}
 		}
+		scopedVarOrder = types.MergeKeyOrder(root.VarOrder, nil, scopedVars)
 		var nextDef []string
 		for _, c := range scopedDefined {
 			if _, ok := wantedClasses[c]; ok {
@@ -221,15 +224,30 @@ func (sv *Service) GetRootCss(opts GetRootCssOptions, doc *types.Doc) (map[strin
 			unusedVarSet[v] = struct{}{}
 		}
 		unusedVars = []string{}
-		for _, k := range sortedKeys(scopedVars) {
+		for _, k := range types.OrderedKeys(scopedVars, scopedVarOrder) {
 			if _, ok := unusedVarSet[k]; ok {
 				unusedVars = append(unusedVars, k)
 			}
 		}
 	}
 
-	scopedRoot := types.RootCss{Vars: scopedVars, Rules: scopedRules}
-	baseClasses := model.RootBaseClasses(&scopedRoot)
+	scopedRoot := types.RootCss{Vars: scopedVars, VarOrder: scopedVarOrder, Rules: scopedRules}
+	orderedBaseClasses := map[string]types.OrderedStringMap{}
+	for _, r := range scopedRules {
+		if rootcss.IsBase(r) {
+			name := r.Selector[1:]
+			cur := orderedBaseClasses[name]
+			if cur.Values == nil {
+				cur.Values = map[string]string{}
+			}
+			for k, v := range r.Styles {
+				cur.Values[k] = v
+			}
+			cur.Order = types.MergeKeyOrder(cur.Order, r.StyleOrder, cur.Values)
+			orderedBaseClasses[name] = cur
+		}
+	}
+	varsOut := types.OrderedStringMap{Values: scopedVars, Order: scopedVarOrder}
 	nonBaseRules := []types.RootCssRule{}
 	for _, r := range scopedRules {
 		if !rootcss.IsBase(r) {
@@ -252,10 +270,10 @@ func (sv *Service) GetRootCss(opts GetRootCssOptions, doc *types.Doc) (map[strin
 		}
 		out := map[string]any{}
 		if want["vars"] {
-			out["vars"] = scopedVars
+			out["vars"] = varsOut
 		}
 		if want["classes"] {
-			out["classes"] = baseClasses
+			out["classes"] = orderedBaseClasses
 		}
 		if want["rules"] {
 			out["rules"] = nonBaseRules
@@ -278,7 +296,7 @@ func (sv *Service) GetRootCss(opts GetRootCssOptions, doc *types.Doc) (map[strin
 		return out, nil
 	}
 
-	varNames := sortedKeys(scopedVars)
+	varNames := types.OrderedKeys(scopedVars, scopedVarOrder)
 
 	if format == "summary" {
 		return map[string]any{
@@ -314,8 +332,8 @@ func (sv *Service) GetRootCss(opts GetRootCssOptions, doc *types.Doc) (map[strin
 	}
 
 	return map[string]any{
-		"vars":           scopedVars,
-		"classes":        baseClasses,
+		"vars":           varsOut,
+		"classes":        orderedBaseClasses,
 		"rules":          nonBaseRules,
 		"definedClasses": scopedDefined,
 		"css":            cssText,
@@ -356,7 +374,7 @@ func widthMediaConflicts(rules []types.RootCssRule) []string {
 			kind = "max"
 			px = maxW
 		}
-		for _, prop := range sortedKeys(r.Styles) {
+		for _, prop := range types.OrderedKeys(r.Styles, r.StyleOrder) {
 			value := r.Styles[prop]
 			if strings.HasPrefix(prop, "--") {
 				continue
@@ -427,7 +445,9 @@ func varCycles(vars map[string]string) [][]string {
 // UpdateRootCssOptions configures Service.UpdateRootCss.
 type UpdateRootCssOptions struct {
 	Vars        map[string]any
+	VarOrder    []string
 	Classes     map[string]any
+	ClassOrders map[string][]string
 	CSS         *string
 	Rules       []model.RawRuleInput
 	Replace     bool
@@ -445,10 +465,12 @@ func (sv *Service) UpdateRootCss(ctx context.Context, opts UpdateRootCssOptions,
 		before = model.EmptyRootCss()
 	}
 	next, err := model.MergeRootCss(&before, model.RootCssPatch{
-		CSS:     opts.CSS,
-		Vars:    opts.Vars,
-		Classes: opts.Classes,
-		Rules:   opts.Rules,
+		CSS:         opts.CSS,
+		Vars:        opts.Vars,
+		VarOrder:    opts.VarOrder,
+		Classes:     opts.Classes,
+		ClassOrders: opts.ClassOrders,
+		Rules:       opts.Rules,
 	}, opts.Replace)
 	if err != nil {
 		return nil, err
@@ -738,6 +760,7 @@ func cloneComponent(c types.Component) types.Component {
 	cloneTree = func(t types.ComponentTree) types.ComponentTree {
 		out := t
 		out.Styles = maps.Clone(t.Styles)
+		out.StyleOrder = slices.Clone(t.StyleOrder)
 		out.Attrs = maps.Clone(t.Attrs)
 		out.Classes = slices.Clone(t.Classes)
 		out.Children = make([]types.ComponentTree, len(t.Children))
@@ -830,9 +853,10 @@ func (sv *Service) ImportRootCss(ctx context.Context, opts ImportRootCssOptions,
 				stylesAny[k] = v
 			}
 			rulesToImport = append(rulesToImport, model.RawRuleInput{
-				Selector: r.Selector,
-				Media:    r.Media,
-				Styles:   stylesAny,
+				Selector:   r.Selector,
+				Media:      r.Media,
+				Styles:     stylesAny,
+				StyleOrder: slices.Clone(r.StyleOrder),
 			})
 		}
 	}
@@ -875,11 +899,18 @@ func (sv *Service) ImportRootCss(ctx context.Context, opts ImportRootCssOptions,
 	if source == "" {
 		source = "mcp"
 	}
+	var importVarOrder []string
+	for _, k := range types.OrderedKeys(srcRoot.Vars, srcRoot.VarOrder) {
+		if _, ok := varsToImport[k]; ok {
+			importVarOrder = append(importVarOrder, k)
+		}
+	}
 	res, err := sv.UpdateRootCss(ctx, UpdateRootCssOptions{
-		Vars:    varsToImport,
-		Rules:   rulesToImport,
-		Replace: mode == "replace",
-		Verbose: opts.Verbose,
+		Vars:     varsToImport,
+		VarOrder: importVarOrder,
+		Rules:    rulesToImport,
+		Replace:  mode == "replace",
+		Verbose:  opts.Verbose,
 	}, source)
 	if err != nil {
 		return nil, err

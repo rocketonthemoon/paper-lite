@@ -3,7 +3,9 @@ package export
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"regexp"
@@ -22,7 +24,42 @@ import (
 	"github.com/rocketonthemoon/weft/internal/types"
 )
 
+func verifySequentialLocalHeaders(t *testing.T, data []byte) {
+	t.Helper()
+	o := 0
+	count := 0
+	for o+4 <= len(data) && binary.LittleEndian.Uint32(data[o:o+4]) == 0x04034b50 {
+		flags := binary.LittleEndian.Uint16(data[o+6 : o+8])
+		if flags&0x8 != 0 {
+			t.Fatalf("local header bit 3 data descriptor flag set at offset %d", o)
+		}
+		method := binary.LittleEndian.Uint16(data[o+8 : o+10])
+		size := int(binary.LittleEndian.Uint32(data[o+18 : o+22]))
+		nameLen := int(binary.LittleEndian.Uint16(data[o+26 : o+28]))
+		extraLen := int(binary.LittleEndian.Uint16(data[o+28 : o+30]))
+		start := o + 30 + nameLen + extraLen
+		if start+size > len(data) {
+			t.Fatalf("sequential local header overrun at offset %d (size=%d)", o, size)
+		}
+		payload := data[start : start+size]
+		if method == 8 {
+			rc := flate.NewReader(bytes.NewReader(payload))
+			if _, err := io.ReadAll(rc); err != nil {
+				_ = rc.Close()
+				t.Fatalf("flate.NewReader failed at offset %d: %v", o, err)
+			}
+			_ = rc.Close()
+		}
+		o = start + size
+		count++
+	}
+	if count == 0 {
+		t.Fatalf("expected at least one local file header")
+	}
+}
+
 func unzipToMap(t *testing.T, data []byte) map[string]string {
+	verifySequentialLocalHeaders(t, data)
 	t.Helper()
 	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {

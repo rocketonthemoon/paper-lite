@@ -21,10 +21,11 @@ async function freePort() {
 export async function startServer(dataDir: string, extraEnv: Record<string, string> = {}) {
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
-  const child = spawn(process.execPath, ["server/index.ts"], {
+  const serverBin = process.env.WEFT_SERVER_BIN;
+  const child = spawn(serverBin || process.execPath, serverBin ? [] : ["server/index.ts"], {
     cwd: ROOT,
     env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: baseUrl, DATA_DIR: dataDir, CHROME_PATH: "", ...extraEnv },
-    stdio: ["ignore", "pipe", "pipe", "ipc"],
+    stdio: serverBin ? ["ignore", "pipe", "pipe"] : ["ignore", "pipe", "pipe", "ipc"],
   });
   child.channel?.unref(); // the IPC channel alone must not keep a failed test run alive
   let logs = "";
@@ -42,7 +43,7 @@ export async function startServer(dataDir: string, extraEnv: Record<string, stri
   const stop = (signal: NodeJS.Signals = "SIGKILL") => new Promise<void>((r) => {
     if (child.exitCode !== null) return r();
     child.once("exit", () => r());
-    if (signal === "SIGTERM" && child.connected) child.send("shutdown");
+    if (!serverBin && signal === "SIGTERM" && child.connected) child.send("shutdown");
     else child.kill(signal);
   });
   return { baseUrl, child, stop };

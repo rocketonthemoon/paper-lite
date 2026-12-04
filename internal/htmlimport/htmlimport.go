@@ -102,7 +102,15 @@ func camel(prop string) string {
 // ParseInlineStyle parses an HTML inline `style="..."` string into camelCase style pairs,
 // ignoring `--*` custom properties and respecting semicolons inside quotes/parentheses.
 func ParseInlineStyle(text string) map[string]string {
+	out, _ := ParseInlineStyleOrdered(text)
+	return out
+}
+
+// ParseInlineStyleOrdered parses an HTML inline `style="..."` string while preserving
+// first-seen camelCase property order.
+func ParseInlineStyleOrdered(text string) (map[string]string, []string) {
 	out := map[string]string{}
+	var order []string
 	depth := 0
 	var quote byte
 	var buf strings.Builder
@@ -119,6 +127,9 @@ func ParseInlineStyle(text string) map[string]string {
 		}
 		val := strings.TrimSpace(reImportant.ReplaceAllString(s[i+1:], ""))
 		if val != "" {
+			if _, exists := out[key]; !exists {
+				order = append(order, key)
+			}
 			out[key] = val
 		}
 	}
@@ -154,7 +165,7 @@ func ParseInlineStyle(text string) map[string]string {
 		}
 	}
 	flush()
-	return out
+	return out, order
 }
 
 func squash(t string) string {
@@ -298,6 +309,13 @@ func HTMLToSpecs(rawHTML string) ([]types.LayerSpec, []string) {
 		warnings = append(warnings, fmt.Sprintf(`Event handler attribute "%s" isn't allowed; dropped`, name))
 	}
 
+	addAttr := func(spec *types.LayerSpec, name, val string) {
+		if _, exists := spec.Attrs[name]; !exists {
+			spec.AttrOrder = append(spec.AttrOrder, name)
+		}
+		spec.Attrs[name] = val
+	}
+
 	var convert func(el *html.Node) types.LayerSpec
 	convert = func(el *html.Node) types.LayerSpec {
 		raw := el.Data
@@ -323,8 +341,12 @@ func HTMLToSpecs(rawHTML string) ([]types.LayerSpec, []string) {
 				case name == "name":
 					spec.IconName = val
 				case name == "style":
-					for k, v := range ParseInlineStyle(val) {
-						spec.Styles[k] = v
+					parsed, pOrder := ParseInlineStyleOrdered(val)
+					for _, k := range pOrder {
+						if _, exists := spec.Styles[k]; !exists {
+							spec.StyleOrder = append(spec.StyleOrder, k)
+						}
+						spec.Styles[k] = parsed[k]
 					}
 				case name == "data-name" || name == "data-label":
 					spec.Name = val
@@ -339,7 +361,7 @@ func HTMLToSpecs(rawHTML string) ([]types.LayerSpec, []string) {
 				case name == "id" || strings.HasPrefix(name, "data-"):
 					continue
 				default:
-					spec.Attrs[name] = val
+					addAttr(&spec, name, val)
 				}
 			}
 			hasChildContent := false
@@ -381,8 +403,12 @@ func HTMLToSpecs(rawHTML string) ([]types.LayerSpec, []string) {
 			name, val := a.Key, a.Val
 			switch {
 			case name == "style":
-				for k, v := range ParseInlineStyle(val) {
-					spec.Styles[k] = v
+				parsed, pOrder := ParseInlineStyleOrdered(val)
+				for _, k := range pOrder {
+					if _, exists := spec.Styles[k]; !exists {
+						spec.StyleOrder = append(spec.StyleOrder, k)
+					}
+					spec.Styles[k] = parsed[k]
 				}
 			case name == "data-name" || name == "data-label":
 				spec.Name = val
@@ -390,7 +416,7 @@ func HTMLToSpecs(rawHTML string) ([]types.LayerSpec, []string) {
 				if spec.Name == "" {
 					spec.Name = plainName(val)
 				}
-				spec.Attrs[name] = val
+				addAttr(&spec, name, val)
 			case name == "class":
 				spec.Classes = strings.Fields(val)
 			case name == "data-component":
@@ -406,7 +432,7 @@ func HTMLToSpecs(rawHTML string) ([]types.LayerSpec, []string) {
 			case name == "id" || strings.HasPrefix(name, "data-"):
 				continue
 			default:
-				spec.Attrs[name] = val
+				addAttr(&spec, name, val)
 			}
 		}
 

@@ -41,6 +41,8 @@ func CloneLayer(l *types.Layer) *types.Layer {
 	} else {
 		cp.Styles = types.StyleMap{}
 	}
+	cp.StyleOrder = slices.Clone(l.StyleOrder)
+	cp.AttrOrder = slices.Clone(l.AttrOrder)
 	if l.Attrs != nil {
 		cp.Attrs = maps.Clone(l.Attrs)
 	} else {
@@ -117,12 +119,13 @@ func CloneRootCss(r types.RootCss) types.RootCss {
 			styles = map[string]string{}
 		}
 		rules[i] = types.RootCssRule{
-			Selector: rule.Selector,
-			Media:    rule.Media,
-			Styles:   styles,
+			Selector:   rule.Selector,
+			Media:      rule.Media,
+			Styles:     styles,
+			StyleOrder: slices.Clone(rule.StyleOrder),
 		}
 	}
-	return types.RootCss{Vars: vars, Rules: rules}
+	return types.RootCss{Vars: vars, VarOrder: slices.Clone(r.VarOrder), Rules: rules}
 }
 
 // EqualRootCssRules reports whether two rule slices are equal.
@@ -154,6 +157,8 @@ func cloneIconNode(n types.IconNode) types.IconNode {
 	if n.Styles != nil {
 		cp.Styles = maps.Clone(n.Styles)
 	}
+	cp.StyleOrder = slices.Clone(n.StyleOrder)
+	cp.AttrOrder = slices.Clone(n.AttrOrder)
 	for i, c := range n.Children {
 		cp.Children[i] = cloneIconNode(c)
 	}
@@ -186,6 +191,8 @@ func CloneIcon(ic types.Icon) types.Icon {
 	if ic.Styles != nil {
 		cp.Styles = maps.Clone(ic.Styles)
 	}
+	cp.StyleOrder = slices.Clone(ic.StyleOrder)
+	cp.AttrOrder = slices.Clone(ic.AttrOrder)
 	for i, c := range ic.Children {
 		cp.Children[i] = cloneIconNode(c)
 	}
@@ -235,8 +242,10 @@ func cloneComponentTree(t types.ComponentTree) types.ComponentTree {
 		Tag:      t.Tag,
 		Name:     t.Name,
 		Text:     t.Text,
-		Styles:   maps.Clone(t.Styles),
-		Attrs:    maps.Clone(t.Attrs),
+		Styles:     maps.Clone(t.Styles),
+		StyleOrder: slices.Clone(t.StyleOrder),
+		Attrs:      maps.Clone(t.Attrs),
+		AttrOrder:  slices.Clone(t.AttrOrder),
 		Children: make([]types.ComponentTree, len(t.Children)),
 	}
 	if cp.Styles == nil {

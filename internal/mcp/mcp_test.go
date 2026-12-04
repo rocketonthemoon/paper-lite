@@ -76,7 +76,7 @@ func connectInMemory(t *testing.T, a *app.App) *sdkmcp.ClientSession {
 	return cs
 }
 
-func callToolRaw(t *testing.T, cs *sdkmcp.ClientSession, name string, args map[string]any) (*sdkmcp.CallToolResult, string) {
+func callToolRaw(t *testing.T, cs *sdkmcp.ClientSession, name string, args any) (*sdkmcp.CallToolResult, string) {
 	t.Helper()
 	if args == nil {
 		args = map[string]any{}
@@ -97,7 +97,7 @@ func callToolRaw(t *testing.T, cs *sdkmcp.ClientSession, name string, args map[s
 	return res, text.String()
 }
 
-func callToolJSON(t *testing.T, cs *sdkmcp.ClientSession, name string, args map[string]any) map[string]any {
+func callToolJSON(t *testing.T, cs *sdkmcp.ClientSession, name string, args any) map[string]any {
 	t.Helper()
 	res, txt := callToolRaw(t, cs, name, args)
 	if res.IsError {
@@ -110,7 +110,7 @@ func callToolJSON(t *testing.T, cs *sdkmcp.ClientSession, name string, args map[
 	return out
 }
 
-func callToolJSONArray(t *testing.T, cs *sdkmcp.ClientSession, name string, args map[string]any) []map[string]any {
+func callToolJSONArray(t *testing.T, cs *sdkmcp.ClientSession, name string, args any) []map[string]any {
 	t.Helper()
 	res, txt := callToolRaw(t, cs, name, args)
 	if res.IsError {
@@ -123,7 +123,7 @@ func callToolJSONArray(t *testing.T, cs *sdkmcp.ClientSession, name string, args
 	return out
 }
 
-func callToolErr(t *testing.T, cs *sdkmcp.ClientSession, name string, args map[string]any, substr string) {
+func callToolErr(t *testing.T, cs *sdkmcp.ClientSession, name string, args any, substr string) {
 	t.Helper()
 	res, txt := callToolRaw(t, cs, name, args)
 	if !res.IsError {
@@ -412,6 +412,49 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 	}
 }
 
+func TestArtboardAutoPlacementAndAttrOrderRoundTrip(t *testing.T) {
+	a := newTestApp(t)
+	cs := connectInMemory(t, a)
+
+	ab1 := callToolJSON(t, cs, "create_artboard", map[string]any{"name": "First", "width": 800, "height": 600})
+	ab2 := callToolJSON(t, cs, "create_artboard", map[string]any{"name": "Second", "width": 400, "height": 600})
+	ab1ID := ab1["id"].(string)
+	ab2ID := ab2["id"].(string)
+	if ab1["width"] != "800px" {
+		t.Fatalf("expected ab1 width 800px, got %v", ab1["width"])
+	}
+	doc := a.PublishedState()
+	if got := doc.Nodes[ab1ID].Styles["left"]; got != "0px" {
+		t.Fatalf("expected ab1 left=0px, got %q", got)
+	}
+	if got := doc.Nodes[ab2ID].Styles["left"]; got != "880px" {
+		t.Fatalf("expected ab2 left=880px (auto-placed to right of 800px ab1), got %q", got)
+	}
+
+	rawArgs := json.RawMessage(`{"parentId":` + string(mustJSON(ab1ID)) + `,"tag":"button","name":"Toggle","text":"Theme","attrs":{"type":"button","role":"switch","aria-pressed":"false"}}`)
+	created := callToolJSON(t, cs, "create_node", rawArgs)
+	btnID := created["id"].(string)
+
+	// Update preserving existing attribute order and appending aria-label
+	updArgs := json.RawMessage(`{"nodeId":` + string(mustJSON(btnID)) + `,"attrs":{"aria-pressed":"true","aria-label":"Dark mode"}}`)
+	callToolJSON(t, cs, "update_node", updArgs)
+
+	htmlOut, err := a.ExportCode("html", ab1ID)
+	if err != nil {
+		t.Fatalf("ExportCode html: %v", err)
+	}
+	pType := strings.Index(htmlOut, `type="button"`)
+	pRole := strings.Index(htmlOut, `role="switch"`)
+	pPressed := strings.Index(htmlOut, `aria-pressed="true"`)
+	pAria := strings.Index(htmlOut, `aria-label="Dark mode"`)
+	if pType < 0 || pRole < 0 || pPressed < 0 || pAria < 0 {
+		t.Fatalf("missing expected attributes in HTML:\n%s", htmlOut)
+	}
+	if !(pType < pRole && pRole < pPressed && pPressed < pAria) {
+		t.Fatalf("expected attribute order type < role < aria-pressed < aria-label in:\n%s", htmlOut)
+	}
+}
+
 func TestWorkspacePagesProjectsCommentsCheckpointsAndUndo(t *testing.T) {
 	a := newTestApp(t)
 	cs := connectInMemory(t, a)
@@ -634,4 +677,9 @@ func (h headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 func jsonInt(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)
+}
+
+func mustJSON(v any) []byte {
+	b, _ := json.Marshal(v)
+	return b
 }

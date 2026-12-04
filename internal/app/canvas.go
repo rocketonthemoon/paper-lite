@@ -39,6 +39,10 @@ var artboardDefaults = types.StyleMap{
 	"overflow":        "hidden",
 }
 
+var artboardDefaultOrder = []string{
+	"position", "left", "top", "width", "height", "backgroundColor", "overflow",
+}
+
 func (a *App) peekNodesLocked() map[string]*types.Layer {
 	if n := a.History.PeekNodes(); n != nil {
 		return n
@@ -664,16 +668,18 @@ func (a *App) DeletePage(ctx context.Context, id, source string) (string, error)
 
 // CreateNodeInput defines fields for App.CreateNode.
 type CreateNodeInput struct {
-	ParentID string
-	Tag      string
-	Name     string
-	Text     string
-	HasText  bool
-	Styles   map[string]any
-	Attrs    map[string]any
-	Classes  []string
-	HasClass bool
-	Index    *int
+	ParentID   string
+	Tag        string
+	Name       string
+	Text       string
+	HasText    bool
+	Styles     map[string]any
+	StyleOrder []string
+	Attrs      map[string]any
+	AttrOrder  []string
+	Classes    []string
+	HasClass   bool
+	Index      *int
 }
 
 // CreateNode validates, creates, and inserts a new layer (or artboard if parent is a page).
@@ -712,7 +718,7 @@ func (a *App) createNodeLocked(ctx context.Context, input CreateNodeInput, sourc
 		return nil, err
 	}
 
-	styles, err := model.MergeStyles(nil, input.Styles)
+	styles, styleOrder, err := model.MergeStylesOrdered(nil, nil, input.Styles, input.StyleOrder)
 	if err != nil {
 		return nil, err
 	}
@@ -723,8 +729,9 @@ func (a *App) createNodeLocked(ctx context.Context, input CreateNodeInput, sourc
 			merged[k] = v
 		}
 		styles = merged
+		styleOrder = types.MergeKeyOrder(artboardDefaultOrder, styleOrder, styles)
 	}
-	attrs, err := model.MergeAttrs(nil, input.Attrs, tag)
+	attrs, attrOrder, err := model.MergeAttrsOrdered(nil, nil, input.Attrs, input.AttrOrder, tag)
 	if err != nil {
 		return nil, err
 	}
@@ -777,7 +784,9 @@ func (a *App) createNodeLocked(ctx context.Context, input CreateNodeInput, sourc
 			Children:      []string{},
 			Text:          text,
 			Styles:        styles,
+			StyleOrder:    styleOrder,
 			Attrs:         attrs,
+			AttrOrder:     attrOrder,
 			LinkedGroupID: groupID,
 		}
 		if len(classes) > 0 {
@@ -795,6 +804,8 @@ func (a *App) createNodeLocked(ctx context.Context, input CreateNodeInput, sourc
 // UpdateNodeOpts configures App.UpdateNode.
 type UpdateNodeOpts struct {
 	SkipOverrideTracking bool
+	StyleOrder           []string
+	AttrOrder            []string
 	Meta                 *history.EditMeta
 }
 
@@ -883,10 +894,12 @@ func (a *App) updateNodeLocked(ctx context.Context, id string, patch map[string]
 		hasText    bool
 		nextText   string
 		clearText  bool
-		hasStyles  bool
-		nextStyles types.StyleMap
-		hasAttrs   bool
-		nextAttrs  types.StyleMap
+		hasStyles      bool
+		nextStyles     types.StyleMap
+		nextStyleOrder []string
+		hasAttrs       bool
+		nextAttrs      types.StyleMap
+		nextAttrOrder  []string
 		hasClasses bool
 		nextClass  []string
 	)
@@ -933,19 +946,30 @@ func (a *App) updateNodeLocked(ctx context.Context, id string, patch map[string]
 	if rawStyles, ok := patch["styles"]; ok {
 		replaceStyles, _ := patch["replaceStyles"].(bool)
 		base := node.Styles
+		var baseOrder []string
 		if replaceStyles {
 			base = nil
+		} else {
+			baseOrder = node.StyleOrder
+		}
+		var patchOrder []string
+		if opts != nil {
+			patchOrder = opts.StyleOrder
 		}
 		var err error
-		nextStyles, err = model.MergeStyles(base, asAnyMap(rawStyles))
+		nextStyles, nextStyleOrder, err = model.MergeStylesOrdered(base, baseOrder, asAnyMap(rawStyles), patchOrder)
 		if err != nil {
 			return nil, err
 		}
 		hasStyles = true
 	}
 	if rawAttrs, ok := patch["attrs"]; ok {
+		var patchAttrOrder []string
+		if opts != nil {
+			patchAttrOrder = opts.AttrOrder
+		}
 		var err error
-		nextAttrs, err = model.MergeAttrs(node.Attrs, asAnyMap(rawAttrs), finalTag)
+		nextAttrs, nextAttrOrder, err = model.MergeAttrsOrdered(node.Attrs, node.AttrOrder, asAnyMap(rawAttrs), patchAttrOrder, finalTag)
 		if err != nil {
 			return nil, err
 		}
@@ -1118,9 +1142,11 @@ func (a *App) updateNodeLocked(ctx context.Context, id string, patch map[string]
 		}
 		if hasStyles {
 			n.Styles = nextStyles
+			n.StyleOrder = nextStyleOrder
 		}
 		if hasAttrs {
 			n.Attrs = nextAttrs
+			n.AttrOrder = nextAttrOrder
 		}
 		if hasClasses {
 			if len(nextClass) == 0 {
@@ -1203,6 +1229,7 @@ func (a *App) updateNodeLocked(ctx context.Context, id string, patch map[string]
 			styleMap := asAnyMap(patch["styles"])
 			placed := styleMap != nil && (styleMap["left"] != nil || styleMap["top"] != nil)
 			isNowArtboard := a.isPageLocked(destParent)
+			var extraOrder []string
 			if isNowArtboard && !wasArtboard && !placed {
 				px, py := a.nextArtboardPositionTupleLocked(destParent)
 				if n.Styles == nil {
@@ -1211,6 +1238,7 @@ func (a *App) updateNodeLocked(ctx context.Context, id string, patch map[string]
 				n.Styles["position"] = "absolute"
 				n.Styles["left"] = fmt.Sprintf("%dpx", px)
 				n.Styles["top"] = fmt.Sprintf("%dpx", py)
+				extraOrder = append(extraOrder, "position", "left", "top")
 			}
 			if isNowArtboard && !wasArtboard {
 				if n.Styles == nil {
@@ -1220,6 +1248,7 @@ func (a *App) updateNodeLocked(ctx context.Context, id string, patch map[string]
 					if _, hasBGC := n.Styles["backgroundColor"]; !hasBGC {
 						if _, hasBGI := n.Styles["backgroundImage"]; !hasBGI {
 							n.Styles["backgroundColor"] = artboardDefaults["backgroundColor"]
+							extraOrder = append(extraOrder, "backgroundColor")
 						}
 					}
 				}
@@ -1228,6 +1257,7 @@ func (a *App) updateNodeLocked(ctx context.Context, id string, patch map[string]
 				_, hasOVY := n.Styles["overflowY"]
 				if !hasOV && !hasOVX && !hasOVY {
 					n.Styles["overflow"] = artboardDefaults["overflow"]
+					extraOrder = append(extraOrder, "overflow")
 				}
 			}
 			a.insertChildLocked(s.Nodes[destParent], id, moveIndex)
@@ -1238,6 +1268,10 @@ func (a *App) updateNodeLocked(ctx context.Context, id string, patch map[string]
 				n.Styles["position"] = "absolute"
 				n.Styles["left"] = "0px"
 				n.Styles["top"] = "0px"
+				extraOrder = append(extraOrder, "position", "left", "top")
+			}
+			if len(extraOrder) > 0 {
+				n.StyleOrder = types.MergeKeyOrder(n.StyleOrder, extraOrder, n.Styles)
 			}
 		}
 		out = history.CloneLayer(n)
@@ -1277,8 +1311,10 @@ type UpdateNodesMatchingOpts struct {
 	AddClasses    []string       `json:"addClasses,omitempty"`
 	RemoveClasses []string       `json:"removeClasses,omitempty"`
 	Styles        map[string]any `json:"styles,omitempty"`
+	StyleOrder    []string       `json:"-"`
 	ReplaceStyles bool           `json:"replaceStyles,omitempty"`
 	Attrs         map[string]any `json:"attrs,omitempty"`
+	AttrOrder     []string       `json:"-"`
 }
 
 // UpdateNodesMatchingResult summarizes bulk update results.
@@ -1405,9 +1441,13 @@ func (a *App) UpdateNodesMatching(ctx context.Context, opts UpdateNodesMatchingO
 	if source == "mcp" {
 		tool = "update_nodes_matching"
 	}
+	var updOpts *UpdateNodeOpts
+	if len(opts.StyleOrder) > 0 || len(opts.AttrOrder) > 0 {
+		updOpts = &UpdateNodeOpts{StyleOrder: opts.StyleOrder, AttrOrder: opts.AttrOrder}
+	}
 	err := a.runBatchLocked(ctx, source, func() error {
 		for _, id := range matched {
-			if _, err := a.updateNodeLocked(ctx, id, patch, source, nil); err != nil {
+			if _, err := a.updateNodeLocked(ctx, id, patch, source, updOpts); err != nil {
 				return err
 			}
 		}
@@ -1703,6 +1743,7 @@ type CreateArtboardOpts struct {
 	X             *float64       `json:"x,omitempty"`
 	Y             *float64       `json:"y,omitempty"`
 	Styles        map[string]any `json:"styles,omitempty"`
+	StyleOrder    []string       `json:"-"`
 	PageID        string         `json:"pageId,omitempty"`
 	LinkedTo      string         `json:"linkedTo,omitempty"`
 	PreviewWidths []int          `json:"previewWidths,omitempty"`
@@ -1773,8 +1814,15 @@ func (a *App) CreateArtboard(ctx context.Context, opts CreateArtboardOpts, sourc
 	}
 
 	mergedStyles := map[string]any{}
-	for k, v := range opts.Styles {
-		mergedStyles[k] = v
+	var mergedOrder []string
+	for _, k := range types.OrderedAnyKeys(opts.Styles, opts.StyleOrder) {
+		mergedStyles[k] = opts.Styles[k]
+		mergedOrder = append(mergedOrder, k)
+	}
+	for _, k := range []string{"width", "height", "left", "top"} {
+		if _, seen := mergedStyles[k]; !seen {
+			mergedOrder = append(mergedOrder, k)
+		}
 	}
 	mergedStyles["width"] = w
 	mergedStyles["height"] = h
@@ -1784,10 +1832,11 @@ func (a *App) CreateArtboard(ctx context.Context, opts CreateArtboardOpts, sourc
 	var created *types.Layer
 	err := a.runBatchLocked(ctx, source, func() error {
 		ab, err := a.createNodeLocked(ctx, CreateNodeInput{
-			ParentID: pageID,
-			Tag:      "div",
-			Name:     name,
-			Styles:   mergedStyles,
+			ParentID:   pageID,
+			Tag:        "div",
+			Name:       name,
+			Styles:     mergedStyles,
+			StyleOrder: mergedOrder,
 		}, source, nil)
 		if err != nil {
 			return err
@@ -1931,7 +1980,7 @@ func (a *App) addSubtreeLocked(
 		tag = "div"
 	}
 
-	styles := model.LenientMerge(model.MergeStyles, spec.Styles, warnings, label)
+	styles, styleOrder := model.LenientMergeOrdered(model.MergeStyles, spec.Styles, spec.StyleOrder, warnings, label)
 	isTopArtboard := a.isPageLocked(parent.ID)
 	if isTopArtboard {
 		var px, py int
@@ -1956,11 +2005,13 @@ func (a *App) addSubtreeLocked(
 		}
 		merged["position"] = "absolute"
 		styles = merged
+		defOrder := []string{"left", "top", "width", "height", "backgroundColor", "overflow"}
+		styleOrder = types.MergeKeyOrder(defOrder, append(slices.Clone(styleOrder), "position"), styles)
 	}
 
-	attrs := model.LenientMerge(func(b types.StyleMap, p map[string]any) (types.StyleMap, error) {
+	attrs, attrOrder := model.LenientMergeOrdered(func(b types.StyleMap, p map[string]any) (types.StyleMap, error) {
 		return model.MergeAttrs(b, p, tag)
-	}, spec.Attrs, warnings, label)
+	}, spec.Attrs, spec.AttrOrder, warnings, label)
 
 	id := model.NewID()
 	noText := model.HoldsNoText(tag)
@@ -1986,7 +2037,9 @@ func (a *App) addSubtreeLocked(
 		Children:      []string{},
 		Text:          text,
 		Styles:        styles,
+		StyleOrder:    styleOrder,
 		Attrs:         attrs,
+		AttrOrder:     attrOrder,
 		LinkedGroupID: parent.LinkedGroupID,
 	}
 	if spec.Slot != "" && model.SlotNameRe.MatchString(spec.Slot) {
@@ -2139,11 +2192,13 @@ func (a *App) WriteHTML(ctx context.Context, opts WriteHTMLOpts, source string) 
 				if _, ok := specs[i].Styles["left"]; !ok {
 					if v, has := target.Styles["left"]; has {
 						specs[i].Styles["left"] = v
+						specs[i].StyleOrder = append(specs[i].StyleOrder, "left")
 					}
 				}
 				if _, ok := specs[i].Styles["top"]; !ok {
 					if v, has := target.Styles["top"]; has {
 						specs[i].Styles["top"] = v
+						specs[i].StyleOrder = append(specs[i].StyleOrder, "top")
 					}
 				}
 			}
@@ -2275,7 +2330,7 @@ func (a *App) Outline(nodeID string, depth, maxLines, maxChildren int) (string, 
 	if err != nil {
 		return "", err
 	}
-	if depth <= 0 {
+	if depth < 0 {
 		depth = 4
 	}
 	if maxLines <= 0 {
@@ -2702,8 +2757,9 @@ func intFromAny(v any) int {
 
 // StyleUpdateItem describes one batch entry for UpdateStyles.
 type StyleUpdateItem struct {
-	NodeIDs []string
-	Styles  map[string]any
+	NodeIDs    []string
+	Styles     map[string]any
+	StyleOrder []string
 }
 
 // UpdateStyles applies style patches across multiple node lists in one undo step.
@@ -2722,7 +2778,7 @@ func (a *App) UpdateStyles(ctx context.Context, updates []StyleUpdateItem, lint 
 	var firstKeys []string
 	for _, u := range updates {
 		targetIDs = append(targetIDs, u.NodeIDs...)
-		for k := range u.Styles {
+		for _, k := range types.OrderedAnyKeys(u.Styles, u.StyleOrder) {
 			if _, seen := styleProps[k]; !seen {
 				styleProps[k] = struct{}{}
 				if len(firstKeys) < 3 {
@@ -2738,8 +2794,12 @@ func (a *App) UpdateStyles(ctx context.Context, updates []StyleUpdateItem, lint 
 
 	err = a.runBatchLocked(ctx, source, func() error {
 		for _, u := range updates {
+			var uOpts *UpdateNodeOpts
+			if len(u.StyleOrder) > 0 {
+				uOpts = &UpdateNodeOpts{StyleOrder: u.StyleOrder}
+			}
 			for _, id := range u.NodeIDs {
-				n, err := a.updateNodeLocked(ctx, id, map[string]any{"styles": u.Styles}, source, nil)
+				n, err := a.updateNodeLocked(ctx, id, map[string]any{"styles": u.Styles}, source, uOpts)
 				if err != nil {
 					return err
 				}
@@ -2764,8 +2824,10 @@ func (a *App) UpdateStyles(ctx context.Context, updates []StyleUpdateItem, lint 
 
 // NodeBatchUpdateItem describes one entry for UpdateNodeBatch.
 type NodeBatchUpdateItem struct {
-	NodeID string
-	Patch  map[string]any
+	NodeID     string
+	Patch      map[string]any
+	StyleOrder []string
+	AttrOrder  []string
 }
 
 // UpdateNodeBatch applies heterogeneous patches to multiple nodes in one undo step.
@@ -2804,7 +2866,11 @@ func (a *App) UpdateNodeBatch(ctx context.Context, updates []NodeBatchUpdateItem
 
 	err = a.runBatchLocked(ctx, source, func() error {
 		for _, u := range updates {
-			n, err := a.updateNodeLocked(ctx, u.NodeID, u.Patch, source, nil)
+			var uOpts *UpdateNodeOpts
+			if len(u.StyleOrder) > 0 || len(u.AttrOrder) > 0 {
+				uOpts = &UpdateNodeOpts{StyleOrder: u.StyleOrder, AttrOrder: u.AttrOrder}
+			}
+			n, err := a.updateNodeLocked(ctx, u.NodeID, u.Patch, source, uOpts)
 			if err != nil {
 				return err
 			}
@@ -3103,4 +3169,113 @@ func (a *App) MoveNodes(ctx context.Context, given []string, parentID string, in
 	}
 	a.Presence.Touch(ctx, nodeIDs, "move_nodes", targetName)
 	return len(nodeIDs), nil
+}
+
+
+// NodeBatchOp describes a single editor batch operation for POST /api/nodes/batch.
+type NodeBatchOp struct {
+	Op         string         `json:"op"`
+	ID         string         `json:"id"`
+	Patch      map[string]any `json:"patch"`
+	StyleOrder []string       `json:"-"`
+	AttrOrder  []string       `json:"-"`
+}
+
+// NodesBatch runs 1-500 update/delete/duplicate operations as a single undo step.
+func (a *App) NodesBatch(ctx context.Context, ops []NodeBatchOp, source string) ([]any, error) {
+	if len(ops) == 0 || len(ops) > 500 {
+		return nil, model.NewHttpError(400, "ops: a list of 1–500 operations")
+	}
+	if source == "" {
+		source = "api"
+	}
+	a.docMu.Lock()
+	defer a.docMu.Unlock()
+	prev := a.activeCtx
+	a.activeCtx = ctx
+	defer func() { a.activeCtx = prev }()
+
+	ids := make([]string, len(ops))
+	existingIDs := make([]string, 0, len(ops))
+	kinds := map[string]struct{}{}
+	for i, op := range ops {
+		ids[i] = op.ID
+		kinds[op.Op] = struct{}{}
+		if a.state != nil && a.state.Nodes[op.ID] != nil {
+			existingIDs = append(existingIDs, op.ID)
+		}
+	}
+	opLabels := map[string]string{
+		"update":    "Edit",
+		"delete":    "Delete",
+		"duplicate": "Duplicate",
+	}
+	label := "Edit"
+	if len(kinds) == 1 {
+		for k := range kinds {
+			if v, ok := opLabels[k]; ok {
+				label = v
+			}
+		}
+	}
+	target := fmt.Sprintf("%d layers", len(ops))
+	if len(ops) == 1 {
+		target = "1 layer"
+		if a.state != nil && a.state.Nodes[ids[0]] != nil {
+			target = a.state.Nodes[ids[0]].Name
+		}
+	}
+
+	results := make([]any, 0, len(ops))
+	err := a.runBatchLocked(ctx, source, func() error {
+		for i, op := range ops {
+			id := ids[i]
+			switch op.Op {
+			case "update":
+				p := op.Patch
+				if p == nil {
+					p = map[string]any{}
+				}
+				var uOpts *UpdateNodeOpts
+				if len(op.StyleOrder) > 0 || len(op.AttrOrder) > 0 {
+					uOpts = &UpdateNodeOpts{StyleOrder: op.StyleOrder, AttrOrder: op.AttrOrder}
+				}
+				n, err := a.updateNodeLocked(ctx, id, p, source, uOpts)
+				if err != nil {
+					return err
+				}
+				results = append(results, n)
+			case "delete":
+				if a.state == nil || a.state.Nodes[id] == nil {
+					results = append(results, map[string]any{"deleted": []string{}})
+					continue
+				}
+				removed, err := a.deleteNodeLocked(ctx, id, source)
+				if err != nil {
+					return err
+				}
+				if removed == nil {
+					removed = []string{}
+				}
+				results = append(results, map[string]any{"deleted": removed})
+			case "duplicate":
+				n, err := a.duplicateNodeLocked(ctx, id, source, nil)
+				if err != nil {
+					return err
+				}
+				results = append(results, n)
+			default:
+				return model.NewHttpError(400, fmt.Sprintf(`Unknown op %q (use update, delete or duplicate)`, op.Op))
+			}
+		}
+		return nil
+	}, &history.EditMeta{
+		Tool:    label,
+		Target:  target,
+		NodeIDs: existingIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return results, nil
 }

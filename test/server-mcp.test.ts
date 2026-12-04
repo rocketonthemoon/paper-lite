@@ -25,7 +25,8 @@ async function startTestServer() {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "pl-srv-test-"));
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
-  const child = spawn(process.execPath, ["server/index.ts"], {
+  const serverBin = process.env.WEFT_SERVER_BIN;
+  const child = spawn(serverBin || process.execPath, serverBin ? [] : ["server/index.ts"], {
     cwd: PAPER_ROOT,
     env: {
       ...process.env,

@@ -5,8 +5,10 @@ package export
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"context"
 	"encoding/json"
+	"hash/crc32"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -68,11 +70,12 @@ var (
 
 // Styled holds the minimal styling metadata extracted from a layer or component tree node.
 type Styled struct {
-	Name     string
-	Tag      string
-	Styles   types.StyleMap
-	ParentID *string
-	Classes  []string
+	Name       string
+	Tag        string
+	Styles     types.StyleMap
+	StyleOrder []string
+	ParentID   *string
+	Classes    []string
 }
 
 // Deps injects state, fonts, project reader, and paths into Service (no global state).
@@ -129,8 +132,8 @@ func sortedMapKeys[V any](m map[string]V) []string {
 	return keys
 }
 
-func formatCSSDecl(styles types.StyleMap) string {
-	keys := sortedMapKeys(styles)
+func formatCSSDecl(styles types.StyleMap, order []string) string {
+	keys := types.OrderedKeys(styles, order)
 	if len(keys) == 0 {
 		return ""
 	}
@@ -153,26 +156,31 @@ func (sv *Service) cacheKey(doc *types.Doc, format, nodeID, extra string) string
 	return fmt.Sprintf("%s:%d:%d:%s:%s:%s", doc.ID, doc.Version, fontsRev, format, target, extra)
 }
 
-func exportStyles(node Styled, doc *types.Doc) types.StyleMap {
+func exportStyles(node Styled, doc *types.Doc) (types.StyleMap, []string) {
 	st := make(types.StyleMap, len(node.Styles))
 	for k, v := range node.Styles {
 		st[k] = v
 	}
+	order := types.OrderedKeys(node.Styles, node.StyleOrder)
 	if node.ParentID != nil && slices.Contains(doc.Pages, *node.ParentID) {
 		delete(st, "left")
 		delete(st, "top")
 		st["position"] = "relative"
+		order = types.MergeKeyOrder(order, []string{"position"}, st)
+	} else {
+		order = types.MergeKeyOrder(order, nil, st)
 	}
-	return st
+	return st, order
 }
 
 func styledFromLayer(n *types.Layer) Styled {
 	return Styled{
-		Name:     n.Name,
-		Tag:      n.Tag,
-		Styles:   n.Styles,
-		ParentID: n.ParentID,
-		Classes:  n.Classes,
+		Name:       n.Name,
+		Tag:        n.Tag,
+		Styles:     n.Styles,
+		StyleOrder: n.StyleOrder,
+		ParentID:   n.ParentID,
+		Classes:    n.Classes,
 	}
 }
 
@@ -247,7 +255,7 @@ func usedRootCss(rootIDs []string, doc *types.Doc) types.RootCss {
 		for _, c := range n.Classes {
 			used[c] = true
 		}
-		for _, k := range sortedMapKeys(n.Styles) {
+		for _, k := range types.OrderedKeys(n.Styles, n.StyleOrder) {
 			addVars(n.Styles[k])
 		}
 		for _, cid := range n.Children {
@@ -281,7 +289,7 @@ func usedRootCss(rootIDs []string, doc *types.Doc) types.RootCss {
 	for i, r := range root.Rules {
 		if applies(r) {
 			matchingIdx[i] = true
-			for _, k := range sortedMapKeys(r.Styles) {
+			for _, k := range types.OrderedKeys(r.Styles, r.StyleOrder) {
 				if strings.HasPrefix(k, "--") {
 					vars[k] = true
 				}
@@ -290,14 +298,14 @@ func usedRootCss(rootIDs []string, doc *types.Doc) types.RootCss {
 		}
 	}
 
-	keepVars := func(st map[string]string) map[string]string {
+	keepVars := func(st map[string]string, order []string) (map[string]string, []string) {
 		out := map[string]string{}
 		for k, v := range st {
 			if vars[k] {
 				out[k] = v
 			}
 		}
-		return out
+		return out, types.MergeKeyOrder(order, nil, out)
 	}
 
 	outRules := make([]types.RootCssRule, 0)
@@ -308,21 +316,23 @@ func usedRootCss(rootIDs []string, doc *types.Doc) types.RootCss {
 			}
 			continue
 		}
-		styles := keepVars(r.Styles)
+		styles, sOrder := keepVars(r.Styles, r.StyleOrder)
 		if len(styles) > 0 {
 			cp := r
 			cp.Styles = styles
+			cp.StyleOrder = sOrder
 			outRules = append(outRules, cp)
 		}
 	}
-	return types.RootCss{Vars: keepVars(root.Vars), Rules: outRules}
+	varsOut, varOrder := keepVars(root.Vars, root.VarOrder)
+	return types.RootCss{Vars: varsOut, VarOrder: varOrder, Rules: outRules}
 }
 
 func (sv *Service) usedFonts(rootIDs []string, doc *types.Doc) []string {
 	var usedOrder []string
 	usedSet := map[string]bool{}
-	add := func(styles map[string]string) {
-		for _, k := range sortedMapKeys(styles) {
+	add := func(styles map[string]string, order []string) {
+		for _, k := range types.OrderedKeys(styles, order) {
 			for _, f := range fontFamiliesOf(k, styles[k]) {
 				if !usedSet[f] {
 					usedSet[f] = true
@@ -342,7 +352,7 @@ func (sv *Service) usedFonts(rootIDs []string, doc *types.Doc) []string {
 		if n == nil {
 			return
 		}
-		add(n.Styles)
+		add(n.Styles, n.StyleOrder)
 		for _, cid := range n.Children {
 			walk(cid)
 		}
@@ -351,9 +361,9 @@ func (sv *Service) usedFonts(rootIDs []string, doc *types.Doc) []string {
 		walk(id)
 	}
 	root := usedRootCss(rootIDs, doc)
-	add(root.Vars)
+	add(root.Vars, root.VarOrder)
 	for _, r := range root.Rules {
-		add(r.Styles)
+		add(r.Styles, r.StyleOrder)
 	}
 
 	if sv.deps.GetFonts == nil {
@@ -396,7 +406,7 @@ type layeredCSS struct {
 func cssLayers(root types.RootCss, ownCSS string) layeredCSS {
 	varsStr := ""
 	if len(root.Vars) > 0 {
-		keys := sortedMapKeys(root.Vars)
+		keys := types.OrderedKeys(root.Vars, root.VarOrder)
 		lines := make([]string, len(keys))
 		for i, k := range keys {
 			lines[i] = fmt.Sprintf("  %s: %s;", k, root.Vars[k])
@@ -550,7 +560,8 @@ func subtreeKeyFunc(doc *types.Doc) func(string) string {
 			kidKeys[i] = keyOf(cid)
 		}
 		delete(visiting, id)
-		b, _ := json.Marshal([]any{n.Tag, attrs, n.Text, exportStyles(styledFromLayer(n), doc), classes, kidKeys})
+		exStyles, _ := exportStyles(styledFromLayer(n), doc)
+		b, _ := json.Marshal([]any{n.Tag, attrs, n.Text, exStyles, classes, kidKeys})
 		key := string(b)
 		memo[id] = key
 		return key
@@ -674,7 +685,7 @@ func (sv *Service) ToHTML(opts ToHTMLOptions) (string, error) {
 		cls := strings.Join(clsParts, " ")
 
 		var attrBuf strings.Builder
-		for _, k := range sortedMapKeys(n.Attrs) {
+		for _, k := range types.OrderedKeys(n.Attrs, n.AttrOrder) {
 			fmt.Fprintf(&attrBuf, ` %s="%s"`, k, EscHtml(n.Attrs[k]))
 		}
 		clsAttr := ""
@@ -768,11 +779,13 @@ func (sv *Service) ToHTML(opts ToHTMLOptions) (string, error) {
 }
 
 type spriteShape struct {
-	tag    string
-	attrs  types.StyleMap
-	styles types.StyleMap
-	text   string
-	kids   []spriteShape
+	tag        string
+	attrs      types.StyleMap
+	attrOrder  []string
+	styles     types.StyleMap
+	styleOrder []string
+	text       string
+	kids       []spriteShape
 }
 
 func iconSprite(doc *types.Doc) string {
@@ -782,7 +795,7 @@ func iconSprite(doc *types.Doc) string {
 		for i, ch := range sp.Children {
 			kids[i] = fromIconNode(ch)
 		}
-		return spriteShape{tag: sp.Tag, attrs: sp.Attrs, styles: sp.Styles, kids: kids}
+		return spriteShape{tag: sp.Tag, attrs: sp.Attrs, attrOrder: sp.AttrOrder, styles: sp.Styles, styleOrder: sp.StyleOrder, kids: kids}
 	}
 	var fromNode func(id string) spriteShape
 	fromNode = func(id string) spriteShape {
@@ -796,12 +809,15 @@ func iconSprite(doc *types.Doc) string {
 				kids = append(kids, fromNode(cid))
 			}
 		}
+		exSt, exOrder := exportStyles(styledFromLayer(n), doc)
 		return spriteShape{
-			tag:    n.Tag,
-			attrs:  n.Attrs,
-			styles: exportStyles(styledFromLayer(n), doc),
-			text:   n.Text,
-			kids:   kids,
+			tag:        n.Tag,
+			attrs:      n.Attrs,
+			attrOrder:  n.AttrOrder,
+			styles:     exSt,
+			styleOrder: exOrder,
+			text:       n.Text,
+			kids:       kids,
 		}
 	}
 
@@ -831,14 +847,14 @@ func iconSprite(doc *types.Doc) string {
 	}
 	attrsOf := func(x spriteShape, skip map[string]bool) string {
 		var stParts []string
-		for _, k := range sortedMapKeys(x.styles) {
+		for _, k := range types.OrderedKeys(x.styles, x.styleOrder) {
 			if skip[k] {
 				continue
 			}
 			stParts = append(stParts, fmt.Sprintf("%s: %s", kebab(k), x.styles[k]))
 		}
 		var b strings.Builder
-		for _, k := range sortedMapKeys(x.attrs) {
+		for _, k := range types.OrderedKeys(x.attrs, x.attrOrder) {
 			if skip[k] {
 				continue
 			}
@@ -908,7 +924,7 @@ func iconSprite(doc *types.Doc) string {
 		for i, ch := range ic.Children {
 			kids[i] = fromIconNode(ch)
 		}
-		add(spriteShape{tag: "svg", attrs: ic.Attrs, styles: ic.Styles, kids: kids}, ic.Name)
+		add(spriteShape{tag: "svg", attrs: ic.Attrs, attrOrder: ic.AttrOrder, styles: ic.Styles, styleOrder: ic.StyleOrder, kids: kids}, ic.Name)
 	}
 
 	var walk func(id string)
@@ -1297,11 +1313,11 @@ func jsxAttrName(k string) string {
 }
 
 func (jb *jsxBuilder) styleToken(n Styled) string {
-	styles := exportStyles(n, jb.doc)
+	styles, order := exportStyles(n, jb.doc)
 	if jb.sheet != nil || len(styles) == 0 {
 		return ""
 	}
-	keys := sortedMapKeys(styles)
+	keys := types.OrderedKeys(styles, order)
 	parts := make([]string, len(keys))
 	for i, k := range keys {
 		parts[i] = fmt.Sprintf("%s: %s", k, jsonString(styles[k]))
@@ -1317,12 +1333,12 @@ func (jb *jsxBuilder) styleToken(n Styled) string {
 	return fmt.Sprintf(" style={\x00%d\x00}", idx)
 }
 
-func (jb *jsxBuilder) formatAttrs(attrs types.StyleMap) string {
+func (jb *jsxBuilder) formatAttrs(attrs types.StyleMap, attrOrder []string) string {
 	if len(attrs) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	for _, k := range sortedMapKeys(attrs) {
+	for _, k := range types.OrderedKeys(attrs, attrOrder) {
 		fmt.Fprintf(&b, " %s=%s", jsxAttrName(k), jsonString(attrs[k]))
 	}
 	return b.String()
@@ -1333,7 +1349,7 @@ func (jb *jsxBuilder) renderSpec(sp types.ComponentTree, depth int, props map[st
 	var clsParts []string
 	clsParts = append(clsParts, layerClasses(sp.Classes, jb.doc)...)
 	if jb.sheet != nil {
-		if sc := jb.sheet.ClassFor(Styled{Name: sp.Name, Tag: sp.Tag, Styles: sp.Styles, Classes: sp.Classes}); sc != "" {
+		if sc := jb.sheet.ClassFor(Styled{Name: sp.Name, Tag: sp.Tag, Styles: sp.Styles, StyleOrder: sp.StyleOrder, Classes: sp.Classes}); sc != "" {
 			clsParts = append(clsParts, sc)
 		}
 	}
@@ -1341,7 +1357,7 @@ func (jb *jsxBuilder) renderSpec(sp types.ComponentTree, depth int, props map[st
 	if len(clsParts) > 0 {
 		clsProp = fmt.Sprintf(` className="%s"`, strings.Join(clsParts, " "))
 	}
-	open := fmt.Sprintf("%s<%s%s%s%s", pad, sp.Tag, clsProp, jb.formatAttrs(sp.Attrs), jb.styleToken(Styled{Name: sp.Name, Tag: sp.Tag, Styles: sp.Styles}))
+	open := fmt.Sprintf("%s<%s%s%s%s", pad, sp.Tag, clsProp, jb.formatAttrs(sp.Attrs, sp.AttrOrder), jb.styleToken(Styled{Name: sp.Name, Tag: sp.Tag, Styles: sp.Styles, StyleOrder: sp.StyleOrder}))
 	if _, ok := model.VoidTags[sp.Tag]; ok {
 		return open + " />"
 	}
@@ -1448,7 +1464,7 @@ func (jb *jsxBuilder) render(id string, depth int, addDep func(*jsxComp), self s
 	if len(clsParts) > 0 {
 		clsProp = fmt.Sprintf(` className="%s"`, strings.Join(clsParts, " "))
 	}
-	open := fmt.Sprintf("%s<%s%s%s%s", pad, n.Tag, clsProp, jb.formatAttrs(n.Attrs), jb.styleToken(styledFromLayer(n)))
+	open := fmt.Sprintf("%s<%s%s%s%s", pad, n.Tag, clsProp, jb.formatAttrs(n.Attrs, n.AttrOrder), jb.styleToken(styledFromLayer(n)))
 	if _, ok := model.VoidTags[n.Tag]; ok {
 		return open + " />"
 	}
@@ -1690,27 +1706,44 @@ func buildZip(entries []ZipEntry) ([]byte, error) {
 			fh := &zip.FileHeader{
 				Name:   e.Name,
 				Method: zip.Store,
+				Flags:  0,
 			}
 			fh.SetMode(0o755)
-			if _, err := zw.CreateHeader(fh); err != nil {
+			if _, err := zw.CreateRaw(fh); err != nil {
 				return nil, err
 			}
 			continue
-		}
-		fh := &zip.FileHeader{
-			Name:   e.Name,
-			Method: zip.Deflate,
-		}
-		fh.SetMode(0o644)
-		w, err := zw.CreateHeader(fh)
-		if err != nil {
-			return nil, err
 		}
 		payload := e.Data
 		if e.IsText {
 			payload = []byte(e.Text)
 		}
-		if _, err := w.Write(payload); err != nil {
+		var comp bytes.Buffer
+		fw, err := flate.NewWriter(&comp, flate.DefaultCompression)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := fw.Write(payload); err != nil {
+			_ = fw.Close()
+			return nil, err
+		}
+		if err := fw.Close(); err != nil {
+			return nil, err
+		}
+		fh := &zip.FileHeader{
+			Name:               e.Name,
+			Method:             zip.Deflate,
+			Flags:              0,
+			CRC32:              crc32.ChecksumIEEE(payload),
+			CompressedSize64:   uint64(comp.Len()),
+			UncompressedSize64: uint64(len(payload)),
+		}
+		fh.SetMode(0o644)
+		w, err := zw.CreateRaw(fh)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := w.Write(comp.Bytes()); err != nil {
 			return nil, err
 		}
 	}
