@@ -1,4 +1,4 @@
-// Globals the editor defines at startup, typed for `npm run typecheck:ui` (svelte-check).
+// Declare window.weft, defined in ui/src/editor/sync.ts after Svelte components mount.
 interface Window {
   // The bridge between the editor engine (src/editor) and the Svelte components, set up by sync.ts.
   weft: ReturnType<typeof import("./editor/sync.ts").weftBridge>;
@@ -6,6 +6,7 @@ interface Window {
   runtime?: {
     BrowserOpenURL?: (url: string) => void;
     ClipboardSetText?: (text: string) => Promise<boolean>;
+    EventsOn?: (eventName: string, callback: (...data: unknown[]) => void) => () => void;
   };
   go?: {
     main?: {

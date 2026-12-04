@@ -127,6 +127,19 @@ export function renderDashboard() {
   window.weft.events.dispatchEvent(new Event("dashboard"));
 }
 
+export function promptNewProject() {
+  openDashModal({
+    title: "New project",
+    message: "Creates a clean canvas synced live with MCP.",
+    value: "Untitled",
+    okText: "Create project",
+    onOk: async (name) => {
+      const res = await api("POST", "/api/projects", { name });
+      if (res) { toast(`Created “${res.name}”`); openDashboard(false); }
+    },
+  });
+}
+
 export async function openProjectFromDash(id: string) {
   if (id !== ed.S?.id) await api("POST", `/api/projects/${encodeURIComponent(id)}/open`);
   openDashboard(false);
@@ -231,16 +244,7 @@ export function setup() {
     applyDashViewSeg();
     renderDashboard();
   }));
-  $("#dash-new").addEventListener("click", () => openDashModal({
-    title: "New project",
-    message: "Creates a clean canvas synced live with MCP.",
-    value: "Untitled",
-    okText: "Create project",
-    onOk: async (name) => {
-      const res = await api("POST", "/api/projects", { name });
-      if (res) { toast(`Created “${res.name}”`); openDashboard(false); }
-    },
-  }));
+  $("#dash-new").addEventListener("click", promptNewProject);
 
   $("#dash-copy-mcp")?.addEventListener("click", () => {
     copyText(`claude mcp add --transport http weft ${publicOrigin()}/mcp`, "Copied MCP command");

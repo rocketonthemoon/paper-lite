@@ -44,6 +44,44 @@ jobs:
       - name: Run govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./cmd/... ./internal/...
 
+  desktop-test:
+    name: Desktop (Wails) Vet, Tests & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install Linux GTK / WebKitGTK dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
+
+      - name: Run go vet and tests for desktop module
+        working-directory: desktop
+        run: |
+          go vet -tags webkit2_41 ./...
+          go test -tags webkit2_41 -race ./...
+          go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+      - name: Build UI & verify desktop binary compiles with embedded assets
+        run: |
+          npm ci
+          npm run build
+          node desktop/sync-assets.mjs
+          go build -C desktop -tags webkit2_41 -o /tmp/weft-desktop-bin .
+          rm -f /tmp/weft-desktop-bin
+
   ui-and-e2e:
     name: Lint, Audit & Automated Tests
     runs-on: ubuntu-latest

@@ -14,6 +14,7 @@
     "start": "go run ./cmd/weft",
     "prestart": "npm run build",
     "build": "vite build --config ui/vite.config.ts",
+    "build:desktop": "node desktop/build.mjs",
     "dev:ui": "vite --config ui/vite.config.ts",
     "lint": "node test/lint.ts",
     "typecheck": "tsc -p . && tsc -p test && npm run typecheck:ui",

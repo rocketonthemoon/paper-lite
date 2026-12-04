@@ -52,6 +52,14 @@ npm start      # builds the editor UI into public/ first if needed
 
 Open [http://localhost:3000](http://localhost:3000). When running with Node, install Chrome, Chromium, or Edge for screenshots, or set `CHROME_PATH`.
 
+**Native Desktop App (Wails v2)** — bundles the studio UI with an embedded Go HTTP/MCP server (`http://127.0.0.1:3000`, with automatic fallback if busy) and stores projects in your OS user config directory (`~/Library/Application Support/weft` on macOS, `%AppData%/weft` on Windows, `~/.config/weft` on Linux; override via `WEFT_DATA_DIR`):
+
+```bash
+go install github.com/wailsapp/wails/v2/cmd/wails@latest
+npm ci
+npm run build:desktop    # outputs desktop/build/bin/weft.app (macOS) or desktop binary
+```
+
 ## Connect an MCP client
 
 Add this with Claude Code CLI:
@@ -113,6 +121,7 @@ than ignored.
 | Path | Role |
 | --- | --- |
 | [`cmd/weft/`](cmd/weft/) | Standalone Go HTTP, SSE, and Streamable HTTP MCP server entrypoint (`npm start`) |
+| [`desktop/`](desktop/) | Native desktop app shell ([Wails v2](https://wails.io)) embedding the UI alongside the local HTTP/MCP server |
 | [`cmd/weft-stdio/`](cmd/weft-stdio/) | Go stdio ↔ HTTP relay for stdio-only MCP clients |
 | [`cmd/fuzz-undo/`](cmd/fuzz-undo/) | Concurrent agent/user undo & selective-revert black-box fuzzer (`npm run fuzz:undo`) |
 | [`cmd/gen-css-properties/`](cmd/gen-css-properties/) | Regenerates [`internal/model/css_properties.go`](internal/model/css_properties.go) from Chrome (`npm run gen:css-properties`) |
@@ -223,7 +232,8 @@ Each project's checkpoints are commits in a git repo (`DATA_DIR/projects/<id>.gi
 ## Development
 
 ```bash
-npm run build  # build the editor UI: ui/ -> public/ (not committed)
+npm run build          # build the editor UI: ui/ -> public/ (not committed)
+npm run build:desktop  # build ui/ and package the Wails desktop app into desktop/build/bin/
 npm run dev:ui # editor with hot reload on :5173; run `npm start` alongside for the API on :3000
 npm run lint   # syntax, CSS/DOM checks, ESLint
 npm run typecheck  # tsc (root & test/) + svelte-check (ui/). See CONTRIBUTING.md

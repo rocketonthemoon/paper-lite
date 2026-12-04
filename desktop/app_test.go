@@ -146,6 +146,13 @@ func TestDesktopAppLifecycleDualEndpointsAndBindings(t *testing.T) {
 		t.Fatalf("DetectChromeStatus reported Available=true with empty Path")
 	}
 
+	if pid := d.CurrentProjectID(); pid == "" {
+		t.Fatalf("expected non-empty CurrentProjectID after Init")
+	}
+	if m := buildDesktopMenu(d); m == nil || len(m.Items) < 2 {
+		t.Fatalf("expected populated native desktop menu")
+	}
+
 	// Clean shutdown stops the loopback listener.
 	d.Shutdown(t.Context())
 	if _, err := http.Get(info.PublicURL + "/api/runtime"); err == nil {
