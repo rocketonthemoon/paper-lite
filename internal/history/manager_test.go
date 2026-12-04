@@ -877,3 +877,27 @@ func statusOf(err error) int {
 	if err == nil { return 0 }
 	return model.AsHttpError(err).Status
 }
+
+// Git endpoints with no project open answer with an error instead of dereferencing a nil document.
+func TestGitEndpointsWithoutOpenProject(t *testing.T) {
+	m := NewManager(Deps{
+		GetState: func() *types.Doc { return nil },
+		RepoOf:   func(string) *checkpoint.Repo { return nil },
+	})
+	defer m.Close()
+	if _, err := m.GitStatus(); err == nil {
+		t.Error("GitStatus: want error with no project open")
+	}
+	if _, err := m.GitConnect(checkpoint.SetRemoteParams{}); err == nil {
+		t.Error("GitConnect: want error with no project open")
+	}
+	if _, err := m.GitDisconnect(); err == nil {
+		t.Error("GitDisconnect: want error with no project open")
+	}
+	if _, err := m.GitPush(context.Background()); err == nil {
+		t.Error("GitPush: want error with no project open")
+	}
+	if _, err := m.GitPull(context.Background()); err == nil {
+		t.Error("GitPull: want error with no project open")
+	}
+}
