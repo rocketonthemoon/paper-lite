@@ -109,6 +109,7 @@ type Store struct {
 	sortedSessionsCache      map[string][]types.ActivitySession
 	sessionsGen              map[string]int
 	repos                    map[string]*checkpoint.Repo
+	deleted                  map[string]bool // ids deleted this run: RepoOf refuses them
 	pendingWrites            map[string]pendingWrite
 	pendingLogLines          map[string][]string
 	previewCache             map[string]cachedPreview
@@ -138,6 +139,7 @@ func NewStore(deps Deps) *Store {
 		sortedSessionsCache: map[string][]types.ActivitySession{},
 		sessionsGen:         map[string]int{},
 		repos:               map[string]*checkpoint.Repo{},
+		deleted:             map[string]bool{},
 		pendingWrites:       map[string]pendingWrite{},
 		pendingLogLines:     map[string][]string{},
 		previewCache:        map[string]cachedPreview{},
@@ -278,6 +280,9 @@ func (s *Store) RepoOf(id string) (*checkpoint.Repo, error) {
 	defer s.mu.Unlock()
 	if r := s.repos[id]; r != nil {
 		return r, nil
+	}
+	if s.deleted[id] {
+		return nil, checkpoint.ErrClosed // a late checkpoint for a deleted project must not recreate its repo
 	}
 	r := checkpoint.NewRepo(repoDir, remoteFile)
 	s.repos[id] = r
@@ -1502,6 +1507,7 @@ func (s *Store) DeleteProject(ctx context.Context, id, source string) (string, e
 	delete(s.pendingLogLines, id)
 	repo := s.repos[id]
 	delete(s.repos, id)
+	s.deleted[id] = true
 	s.mu.Unlock()
 
 	if s.deps.DropClosedHistory != nil {
@@ -1517,7 +1523,7 @@ func (s *Store) DeleteProject(ctx context.Context, id, source string) (string, e
 
 	if err := s.QueueDisk(func() error {
 		if repo != nil {
-			repo.WaitIdle()
+			repo.Close() // waits for an in-flight commit, then refuses later ones from holders of this *Repo
 		}
 		var errOut error
 		for _, f := range []string{pfile, lfile, remfile, sfile, hfile} {

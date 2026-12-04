@@ -150,8 +150,8 @@ PRs are independent unless a dependency is noted. Land them in the order listed.
 2. **`filePath` imports (fonts and assets via MCP) can read any file the server user can read** and copy it into the served asset library. Restrict to an allow-listed root (`WEFT_IMPORT_ROOT`, default the CWD and home, excluding dotfiles), or require the file to sniff as an image or font before storing.
 3. `http.Server` in `cmd/weft` and `desktop` sets only `ReadHeaderTimeout`. Add `ReadTimeout` (non-SSE routes), `IdleTimeout` and `MaxHeaderBytes`.
 4. `DeleteProject` doesn't cancel or wait for in-flight `CommitCheckpoint` goroutines for that id beyond `repo.WaitIdle()`. A commit queued after the wait can recreate `projects/<id>.git`. Mark the id as deleted in `Store` and have `RepoOf` refuse it.
-5. Remove dead code: `var _ = maps.Clone[...]` in `app.go`.
-6. CI: add `staticcheck` and run the `desktop` module's vet in the main job. Run the Node UI tests (`npm test`) on PRs if they aren't already gated.
+5. ~~Remove dead code: `var _ = maps.Clone[...]` in `app.go`.~~ *Done in PR 7.*
+6. CI: add `staticcheck` and run the `desktop` module's vet in the main job. Run the Node UI tests (`npm test`) on PRs if they aren't already gated. *The desktop vet and `npm test` were already gated, so only staticcheck was added.*
 
 ---
 

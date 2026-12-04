@@ -30,6 +30,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/andybalholm/brotli"
+	"github.com/rocketonthemoon/weft/internal/localpath"
 	"github.com/rocketonthemoon/weft/internal/model"
 	"github.com/rocketonthemoon/weft/internal/types"
 )
@@ -841,6 +842,10 @@ func (l *FontLibrary) AddFromPath(filePath string, opts AddUploadOptions) (types
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(filePath), "."))
 	if _, ok := formats[ext]; !ok {
 		return types.Font{}, model.NewHttpError(400, "Path must point to a .woff2, .woff, .ttf or .otf file")
+	}
+	filePath, err := localpath.Check(filePath)
+	if err != nil {
+		return types.Font{}, err
 	}
 	info, err := os.Stat(filePath)
 	if err != nil || !info.Mode().IsRegular() {
