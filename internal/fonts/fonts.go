@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -94,6 +97,48 @@ var wantedTables = map[string]bool{
 
 // RenameWithRetry renames `from` to `to`, retrying briefly on transient Windows lock errors
 // (EPERM, EBUSY, EACCES). Missing-file and persistent errors fail immediately/normally.
+// WriteFileAtomic writes data to file via a uniquely named temp file in the same directory: the temp file
+// is fsynced before it is renamed over file, and the directory after, so a crash or power loss leaves either
+// the old contents or the new ones, never a truncated file.
+func WriteFileAtomic(file string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(file)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	tmp := fmt.Sprintf("%s.%d.%s.tmp", file, os.Getpid(), hex.EncodeToString(b[:]))
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(data)
+	serr := f.Sync()
+	cerr := f.Close()
+	if err := errors.Join(werr, serr, cerr); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := RenameWithRetry(tmp, file, 8); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	syncDir(dir)
+	return nil
+}
+
+// syncDir fsyncs a directory so a rename into it is durable. Best effort: Windows can't open directories
+// for syncing, and NTFS journals the rename itself.
+func syncDir(dir string) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+}
+
 func RenameWithRetry(from, to string, attempts int) error {
 	if attempts <= 0 {
 		attempts = 8

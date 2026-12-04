@@ -4,11 +4,10 @@ package projects
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"math"
 	"os"
@@ -148,10 +147,7 @@ func (s *Store) Close() error {
 	err := s.FlushWrites()
 	s.mu.Lock()
 	s.closed = true
-	if s.flushTimer != nil {
-		s.flushTimer.Stop()
-		s.flushTimer = nil
-	}
+	s.stopFlushTimerLocked()
 	s.mu.Unlock()
 	s.wg.Wait()
 	return err
@@ -306,20 +302,7 @@ func (s *Store) MetaOf(id string) (types.ProjectMeta, error) {
 
 // WriteAtomic writes data via a unique sibling temp file and renames with retry into place.
 func WriteAtomic(file string, data []byte) error {
-	var b [2]byte
-	_, _ = rand.Read(b[:])
-	tmp := fmt.Sprintf("%s.%d.%s.tmp", file, os.Getpid(), hex.EncodeToString(b[:]))
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	if err := fonts.RenameWithRetry(tmp, file, 8); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return fonts.WriteFileAtomic(file, data, 0o644)
 }
 
 // QueueDisk serializes disk write/delete operations so files are never concurrently modified.
@@ -409,11 +392,24 @@ func (s *Store) armFlushTimerLocked() {
 	if s.closed || s.flushTimer != nil || s.deps.PersistThrottleMs <= 0 {
 		return
 	}
+	// Count the flush when it is scheduled, not when it starts, so Close's wg.Wait can't miss one that is
+	// about to run. stopFlushTimerLocked releases the count when it cancels a flush that never started.
+	s.wg.Add(1)
 	s.flushTimer = time.AfterFunc(time.Duration(s.deps.PersistThrottleMs)*time.Millisecond, func() {
-		s.wg.Add(1)
 		defer s.wg.Done()
 		_ = s.FlushWrites()
 	})
+}
+
+// stopFlushTimerLocked cancels the pending throttled flush, if any. Called with s.mu held.
+func (s *Store) stopFlushTimerLocked() {
+	if s.flushTimer == nil {
+		return
+	}
+	if s.flushTimer.Stop() {
+		s.wg.Done() // the callback will never run
+	}
+	s.flushTimer = nil
 }
 
 // ScheduleWrite coalesces rapid writes to key/file; returns immediately unless throttle <= 0.
@@ -451,11 +447,14 @@ func (s *Store) ScheduleLogAppend(id string, entry map[string]any) error {
 func (s *Store) FlushWrites() error {
 	s.refreshActiveProjectMeta()
 
+	// Hold the disk lock while taking the pending writes and writing them. A flush that has taken writes
+	// therefore still holds the lock when another FlushWrites starts, and that one waits for it to finish.
+	// OpenProject relies on this: its flush must not return (and switch the open project) while a timer
+	// flush that already took the previous project's write is still waiting to run it, or that write's
+	// getText would see the new project and the previous project's last edits would never reach disk.
+	s.diskMu.Lock()
 	s.mu.Lock()
-	if s.flushTimer != nil {
-		s.flushTimer.Stop()
-		s.flushTimer = nil
-	}
+	s.stopFlushTimerLocked()
 	logs := s.pendingLogLines
 	s.pendingLogLines = map[string][]string{}
 	writes := make([]pendingWrite, 0, len(s.pendingWrites))
@@ -469,7 +468,7 @@ func (s *Store) FlushWrites() error {
 
 	var firstErr error
 	if len(logs) > 0 || len(writes) > 0 {
-		err := s.QueueDisk(func() error {
+		err := func() error {
 			var errOut error
 			logIDs := make([]string, 0, len(logs))
 			for id := range logs {
@@ -524,11 +523,12 @@ func (s *Store) FlushWrites() error {
 				}
 			}
 			return errOut
-		})
+		}()
 		if err != nil {
 			firstErr = err
 		}
 	}
+	s.diskMu.Unlock()
 
 	if shouldEmitProjects {
 		s.emitProjects()
@@ -922,6 +922,13 @@ func (s *Store) LoadWorkspace(ctx context.Context) error {
 		if jerr := json.Unmarshal(raw, &ws); jerr == nil {
 			s.workspace = ws
 		} else {
+			// Keep the unreadable file for inspection instead of overwriting it; the project list is
+			// rebuilt below from the project files themselves.
+			backup := fmt.Sprintf("%s.corrupt-%d", s.workspaceFile, time.Now().Unix())
+			if rerr := os.Rename(s.workspaceFile, backup); rerr != nil {
+				return fmt.Errorf("workspace.json is unreadable (%v) and could not be moved aside: %w", jerr, rerr)
+			}
+			log.Printf("[weft] workspace.json was unreadable (%v); moved it to %s and rebuilt the project list from %s", jerr, backup, s.projectsDir)
 			s.workspace = types.Workspace{ActiveProjectID: nil, Projects: []types.ProjectMeta{}}
 		}
 	} else {
@@ -966,6 +973,10 @@ func (s *Store) LoadWorkspace(ctx context.Context) error {
 	s.workspace.Projects = kept
 
 	backfilled := false
+	if adopted := s.adoptOrphanProjects(); adopted > 0 {
+		log.Printf("[weft] added %d project file(s) missing from workspace.json", adopted)
+		backfilled = true
+	}
 	for idx := range s.workspace.Projects {
 		if s.workspace.Projects[idx].AccentColor == "" {
 			s.workspace.Projects[idx].AccentColor = s.deps.ProjectColors[idx%len(s.deps.ProjectColors)]
@@ -1036,6 +1047,67 @@ func (s *Store) LoadWorkspace(ctx context.Context) error {
 	openTrue := true
 	_, err = s.CreateProject(ctx, "Untitled", CreateProjectOpts{Open: &openTrue, Source: "init", Placeholder: true})
 	return err
+}
+
+// adoptOrphanProjects adds every readable projects/<id>.json that the workspace doesn't list (after a corrupt
+// or deleted workspace.json, say), so no project is left unreachable on disk. Returns how many it added.
+func (s *Store) adoptOrphanProjects() int {
+	entries, err := os.ReadDir(s.projectsDir)
+	if err != nil {
+		return 0
+	}
+	known := make(map[string]bool, len(s.workspace.Projects))
+	for _, p := range s.workspace.Projects {
+		known[p.ID] = true
+	}
+	added := 0
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		id := strings.TrimSuffix(name, ".json")
+		// <id>.sessions.json, <id>.remote.json, … contain a dot, which project ids never do.
+		if known[id] || validProjectID(id) != nil {
+			continue
+		}
+		pf := filepath.Join(s.projectsDir, name)
+		rawP, rerr := os.ReadFile(pf)
+		if rerr != nil {
+			continue
+		}
+		var rawMap map[string]any
+		if json.Unmarshal(rawP, &rawMap) != nil {
+			log.Printf("[weft] skipping unreadable project file %s", pf)
+			continue
+		}
+		fallbackName, _ := rawMap["name"].(string)
+		if strings.TrimSpace(fallbackName) == "" {
+			fallbackName = "Recovered project"
+		}
+		warnings := []string{}
+		doc, nerr := model.NormalizeProject(rawMap, model.NormalizeOptions{ID: id, Name: fallbackName, Warnings: &warnings, RawJSON: rawP})
+		if nerr != nil {
+			log.Printf("[weft] skipping project file %s: %v", pf, nerr)
+			continue
+		}
+		stamp := nowISO()
+		if info, ierr := e.Info(); ierr == nil {
+			stamp = info.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
+		}
+		meta := types.ProjectMeta{
+			ID:          id,
+			Name:        doc.Name,
+			AccentColor: s.deps.ProjectColors[len(s.workspace.Projects)%len(s.deps.ProjectColors)],
+			CreatedAt:   stamp,
+			UpdatedAt:   stamp,
+		}
+		applySummary(&meta, &doc)
+		s.workspace.Projects = append(s.workspace.Projects, meta)
+		known[id] = true
+		added++
+	}
+	return added
 }
 
 // ReadProject reads and normalizes project id (or clones the open state if id matches).
@@ -1259,10 +1331,11 @@ func (s *Store) RenameProject(id, name, source string) (ProjectRef, error) {
 	state := s.deps.GetState()
 	if state != nil && state.ID == id {
 		state.Name = newName
-		s.Persist(true)
+		// BroadcastPatch publishes the snapshot the scheduled write serialises, so it goes first.
 		if s.deps.BroadcastPatch != nil {
 			s.deps.BroadcastPatch(source, nil, state.Version)
 		}
+		s.Persist(true)
 	} else {
 		doc, err := s.ReadProject(id)
 		if err != nil {

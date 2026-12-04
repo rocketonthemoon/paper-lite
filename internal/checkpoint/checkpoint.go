@@ -99,20 +99,7 @@ func NewGitError(status int, message string) *GitError {
 }
 
 func writePrivate(file string, data []byte) error {
-	var b [4]byte
-	_, _ = rand.Read(b[:])
-	tmp := fmt.Sprintf("%s.%d.%s.tmp", file, os.Getpid(), hex.EncodeToString(b[:]))
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	if err := fonts.RenameWithRetry(tmp, file, 8); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return fonts.WriteFileAtomic(file, data, 0o600)
 }
 
 func marshalJSONPretty(v any) ([]byte, error) {
