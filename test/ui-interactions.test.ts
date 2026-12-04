@@ -8,6 +8,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveServerBin } from "./helpers.ts";
 
 const WEFT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -59,8 +60,7 @@ async function startServer() {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "pl-ui-int-"));
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
-  const serverBin = process.env.WEFT_SERVER_BIN;
-  const child = spawn(serverBin || process.execPath, serverBin ? [] : ["server/index.ts"], {
+  const child = spawn(resolveServerBin(), [], {
     cwd: WEFT_ROOT,
     env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: baseUrl, DATA_DIR: dataDir, CHROME_PATH: "" },
     stdio: ["ignore", "pipe", "pipe"],

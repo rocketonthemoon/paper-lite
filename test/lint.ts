@@ -9,9 +9,7 @@ const inDir = (dir: string, recursive = false) => fs.readdirSync(path.join(ROOT,
   .filter(isModule).map((f) => path.join(ROOT, dir, f));
 const modules = [
   ...fs.readdirSync(ROOT).filter(isModule).map((f) => path.join(ROOT, f)), // eslint.config.mjs
-  ...inDir("server", true),
   ...inDir("shared"),
-  ...inDir("scripts"),
   ...inDir("test"),
   path.join(ROOT, "ui", "vite.config.ts"),
   ...inDir(path.join("ui", "src"), true),

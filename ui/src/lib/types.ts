@@ -1,5 +1,5 @@
-// Shared types for the canvas document, used by the server and the editor: `import type { Layer } from "./types.ts"`.
-// This module has no runtime code.
+// Shared types for the canvas document, used by the editor UI: `import type { Layer } from "../lib/types.ts"`.
+// Matches the Go backend schema in `internal/types/types.go`. This module has no runtime code.
 
 /** A style or attribute map as stored on a layer: camelCase keys, string values. */
 export type StyleMap = Record<string, string>;

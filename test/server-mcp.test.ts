@@ -6,6 +6,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveServerBin } from "./helpers.ts";
 
 const PAPER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -25,8 +26,7 @@ async function startTestServer() {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "pl-srv-test-"));
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
-  const serverBin = process.env.WEFT_SERVER_BIN;
-  const child = spawn(serverBin || process.execPath, serverBin ? [] : ["server/index.ts"], {
+  const child = spawn(resolveServerBin(), [], {
     cwd: PAPER_ROOT,
     env: {
       ...process.env,

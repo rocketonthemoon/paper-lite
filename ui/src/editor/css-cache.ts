@@ -1,7 +1,7 @@
 // Incremental stylesheet cache for the canvas: preserves parsed root CSS parts and per-artboard
 // layer stylesheets across renders unless the root CSS or an artboard's subtree nodes/styles change.
 import { WeftRootCss } from "../../../shared/root-css.ts";
-import type { Layer, RootCss } from "../../../server/types.ts";
+import type { Layer, RootCss } from "../lib/types.ts";
 
 export type CanvasCssDeps = {
   canvasCssParts: (root: RootCss, scope: string) => { head: string, tail: string },

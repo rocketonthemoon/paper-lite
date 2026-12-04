@@ -809,6 +809,70 @@ func TestManagerConcurrencyRace(t *testing.T) {
 	h.mgr.WaitForPendingCommits()
 }
 
+
+func TestAgentSelectiveUndoRedoRestoredNode(t *testing.T) {
+	h := newTestHarness(t)
+	ctx := context.Background()
+	page1 := h.doc.RootID
+	mcpA := ContextWithMCP(context.Background(), &MCPStore{Agent: &AgentSession{ID: "agentA", Name: "Agent"}, Tool: "write_html"})
+
+	// Setup: artboard ab with children x and u
+	if err := h.mgr.Mutate(ctx, "you", func(d *types.Doc) error {
+		addLayer(h.mgr, d, "ab", page1, "div", "Artboard", "", nil)
+		addLayer(h.mgr, d, "x", "ab", "p", "Target", "old", nil)
+		addLayer(h.mgr, d, "u", "ab", "p", "Sibling", "sib", nil)
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Agent A replaces x with r
+	if err := h.mgr.Mutate(mcpA, "mcp", func(d *types.Doc) error {
+		h.mgr.TouchNode("x")
+		h.mgr.TouchNode("ab")
+		delete(d.Nodes, "x")
+		p := d.Nodes["ab"]
+		p.Children = slices.DeleteFunc(p.Children, func(id string) bool { return id == "x" })
+		addLayer(h.mgr, d, "r", "ab", "section", "r", "", nil)
+		return nil
+	}, &EditMeta{Tool: "write_html", Target: "r"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// User edits u so Agent A step is no longer at the top of the timeline
+	if err := h.mgr.Mutate(ctx, "you", func(d *types.Doc) error {
+		h.mgr.TouchNode("u")
+		d.Nodes["u"].Styles["color"] = "green"
+		return nil
+	}, &EditMeta{Tool: "Edit styles", Target: "Sibling"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Agent A selective undo restores x and removes r
+	undoRes, err := h.mgr.AgentHistoryStep(mcpA, "undo", false, false)
+	if err != nil || undoRes.Mode != "selective" {
+		t.Fatalf("expected selective undo, got res=%+v err=%v", undoRes, err)
+	}
+	if h.doc.Nodes["x"] == nil || h.doc.Nodes["r"] != nil {
+		t.Fatalf("expected x restored and r removed after undo, nodes[x]=%v nodes[r]=%v", h.doc.Nodes["x"], h.doc.Nodes["r"])
+	}
+	if !slices.Contains(h.doc.Nodes["ab"].Children, "x") {
+		t.Fatalf("expected ab.Children to contain x after undo: %v", h.doc.Nodes["ab"].Children)
+	}
+
+	// Agent A selective redo removes x cleanly and restores r without orphaning x
+	redoRes, err := h.mgr.AgentHistoryStep(mcpA, "redo", false, false)
+	if err != nil || redoRes.Mode != "selective" {
+		t.Fatalf("expected selective redo, got res=%+v err=%v", redoRes, err)
+	}
+	if h.doc.Nodes["x"] != nil || h.doc.Nodes["r"] == nil {
+		t.Fatalf("expected x deleted and r restored after redo, nodes[x]=%v nodes[r]=%v", h.doc.Nodes["x"], h.doc.Nodes["r"])
+	}
+	if slices.Contains(h.doc.Nodes["ab"].Children, "x") || !slices.Contains(h.doc.Nodes["ab"].Children, "r") {
+		t.Fatalf("unexpected ab.Children after redo: %v", h.doc.Nodes["ab"].Children)
+	}
+}
+
 func statusOf(err error) int {
 	if err == nil { return 0 }
 	return model.AsHttpError(err).Status

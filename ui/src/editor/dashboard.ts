@@ -5,7 +5,7 @@ import { ed } from "./state.ts";
 import { $, closestTo, $input, api, plural, toast, migrateLSKey } from "./core.ts";
 import { buildNodeEl, layerStyleList } from "./render.ts";
 import { copyText, downloadZip } from "./inspector.ts";
-import type { Layer, RootCss } from "../../../server/types.ts";
+import type { Layer, RootCss } from "../lib/types.ts";
 
 export type PreviewData = { rootIds: string[], nodes: Record<string, Layer>, rootCss?: RootCss };
 

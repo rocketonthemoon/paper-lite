@@ -1,6 +1,6 @@
 import tseslint from "typescript-eslint";
 
-// The code is TypeScript that Node and Vite run without a build step: only erasable syntax (see migration.md).
+// The frontend and test TypeScript files use erasable syntax only so Node and Vite can load them directly.
 // tsc (npm run typecheck) checks types and undefined names; ESLint adds the rules below.
 const rules = {
   "no-redeclare": "off",
@@ -15,7 +15,7 @@ export default [
     ignores: ["node_modules/**", "data/**", "public/**", "**/graft/**"],
   },
   {
-    files: ["server/**/*.ts", "shared/**/*.ts", "scripts/**/*.ts", "test/**/*.ts", "ui/src/**/*.ts", "ui/vite.config.ts"],
+    files: ["shared/**/*.ts", "test/**/*.ts", "ui/src/**/*.ts", "ui/vite.config.ts"],
     ignores: ["**/*.d.ts"],
     languageOptions: {
       ecmaVersion: 2024,

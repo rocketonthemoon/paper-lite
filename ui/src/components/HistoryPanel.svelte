@@ -1,7 +1,7 @@
 <script lang="ts">
   // Right panel → History: checkpoints, the project's git remote, and the labelled undo history.
   // Markup and class names match the panel's CSS in ui/index.html.
-  import type { Checkpoint, HistorySummary, RemoteStatus } from "../../../server/types.ts";
+  import type { Checkpoint, HistorySummary, RemoteStatus } from "../lib/types.ts";
   import { live, api, toast, clock, stamp, fullStamp } from "../lib/bridge.svelte.ts";
   import Bookmark from "./Bookmark.svelte";
   import GitIcon from "./GitIcon.svelte";
