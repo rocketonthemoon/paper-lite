@@ -125,11 +125,11 @@ PRs are independent unless a dependency is noted. Land them in the order listed.
 ## PR 8 — P2 · Other server performance
 
 1. **`ExportProjectZIP` holds `docMu` for the whole archive build** (reads other projects, fonts and assets, then zips). It blocks all edits and MCP calls during export. Snapshot under the lock and build the ZIP outside it.
-2. **`AuditArtboards` audits artboards sequentially.** Run them through a small worker pool (e.g. 3), bounded by the renderer's tab pool.
+2. ~~**`AuditArtboards` audits artboards sequentially.** Run them through a small worker pool (e.g. 3), bounded by the renderer's tab pool.~~ *Not done: the renderer drives a single Chrome page and serialises every job on `jobMu`, so there is no tab pool. A worker pool would only queue on that lock. Parallel audits need a multi-target renderer first.*
 3. **`DeletePage`'s `drop()` is O(nodes × comments)** (it scans all comments for each deleted node) and recursive, so deep trees risk deep stacks. Build `nodeID → []commentIdx` once, and walk iteratively.
-4. **History trimming:** at `HistoryLimit`, every commit runs `slices.Clone(timeline[1:])`, an O(limit) copy per edit. Use a ring buffer or trim in chunks.
+4. ~~**History trimming:** at `HistoryLimit`, every commit runs `slices.Clone(timeline[1:])`, an O(limit) copy per edit. Use a ring buffer or trim in chunks.~~ *Not worth it: `HistoryLimit` is 60, so the trim copies 60 entries. The clone also stops saved closed-project timelines from aliasing the live one.*
 5. **`Persist` re-marshals `workspace.json` (indented) on every edit** even when only `UpdatedAt` changed. That's fine with the throttle, but skip the write when bytes are unchanged.
-6. `ProjectPreview`, `HistoryPayload` and similar read-only getters take the exclusive `docMu`. Serve them from `PublishedState()` where possible so reads don't contend with writes.
+6. `ProjectPreview`, `HistoryPayload` and similar read-only getters take the exclusive `docMu`. Serve them from `PublishedState()` where possible so reads don't contend with writes. *Done for `ProjectPreview`, `ExportProjectZIP` and the open project in `ReadProject`. The history getters read the history manager's own state, not the doc, so they still need `docMu`.*
 
 ---
 

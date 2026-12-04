@@ -381,6 +381,7 @@ func New(cfg Config) (*App, error) {
 
 	a.Export = export.New(export.Deps{
 		GetState:    getState,
+		GetSnapshot: a.PublishedState,
 		GetFonts:    func() *fonts.FontLibrary { return a.Fonts },
 		GetFontsRev: func() int { return int(a.fontsRev.Load()) },
 		PublicURL:   cfg.PublicURL,
@@ -1300,10 +1301,9 @@ func (a *App) LinkedSiblings(doc *types.Doc, artboardID string) []string {
 	return out
 }
 
-// ProjectPreview returns the cached card thumbnail preview data for project id under docMu.
+// ProjectPreview returns the cached card thumbnail preview data for project id.
 func (a *App) ProjectPreview(id string) (projects.PreviewData, error) {
-	a.docMu.Lock()
-	defer a.docMu.Unlock()
+	// No docMu: the store reads the open project from the published snapshot, other projects from disk.
 	return a.Projects.ProjectPreview(id)
 }
 
@@ -1399,12 +1399,14 @@ func (a *App) RenderPageHTML(id string, width *int) (string, error) {
 	return a.Preview.RenderPageHTML(ab, width)
 }
 
-// ExportProjectZIP builds the project ZIP archive under docMu.
+// ExportProjectZIP builds the project ZIP archive from the published snapshot (or, for another project,
+// from disk) without holding docMu: an export of a large project with many assets no longer stalls every
+// edit and MCP call while it zips.
 func (a *App) ExportProjectZIP(ctx context.Context, projectID, format string) (export.ZipResult, error) {
-	a.docMu.Lock()
-	defer a.docMu.Unlock()
-	if projectID == "" && a.state != nil {
-		projectID = a.state.ID
+	if projectID == "" {
+		if doc := a.PublishedState(); doc != nil {
+			projectID = doc.ID
+		}
 	}
 	return a.Export.ExportProjectZIP(ctx, projectID, format)
 }

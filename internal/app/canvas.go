@@ -615,34 +615,39 @@ func (a *App) DeletePage(ctx context.Context, id, source string) (string, error)
 			}
 		}
 
+		// Iterative walk (a deep tree can't blow the stack) with the comments indexed by layer once, instead
+		// of scanning every comment for every deleted layer.
+		commentsByNode := map[string][]int{}
+		for i := range s.Comments {
+			if nid := s.Comments[i].NodeID; nid != "" {
+				commentsByNode[nid] = append(commentsByNode[nid], i)
+			}
+		}
 		seen := map[string]bool{}
-		var drop func(nid string)
-		drop = func(nid string) {
+		stack := []string{id}
+		for len(stack) > 0 {
+			nid := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
 			if seen[nid] {
-				return
+				continue
 			}
 			seen[nid] = true
 			cur := s.Nodes[nid]
 			if cur == nil {
-				return
+				continue
 			}
-			for _, c := range cur.Children {
-				drop(c)
-			}
-			for i := range s.Comments {
-				if s.Comments[i].NodeID == nid {
-					if s.Comments[i].LayerName == "" {
-						s.Comments[i].LayerName = cur.Name
-					}
-					if s.Comments[i].PageID == "" {
-						s.Comments[i].PageID = id
-					}
+			stack = append(stack, cur.Children...)
+			for _, i := range commentsByNode[nid] {
+				if s.Comments[i].LayerName == "" {
+					s.Comments[i].LayerName = cur.Name
+				}
+				if s.Comments[i].PageID == "" {
+					s.Comments[i].PageID = id
 				}
 			}
 			a.History.TouchNode(nid)
 			delete(s.Nodes, nid)
 		}
-		drop(id)
 		s.Pages = slices.DeleteFunc(s.Pages, func(p string) bool { return p == id })
 		if s.RootID == id && len(s.Pages) > 0 {
 			s.RootID = s.Pages[0]
