@@ -9,6 +9,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveServerBin } from "./helpers.ts";
 
+// Server patches update S at once and paint on the next animation frame: a wait that saw S change also lets that
+// frame run, so the assertions after it see the canvas.
+const PAINTED = "new Promise((r) => requestAnimationFrame(() => setTimeout(() => r(true))))";
 const PAPER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function findBrowser() {
@@ -581,7 +584,7 @@ test("browser: History panel (Svelte) shows steps, saves and restores checkpoint
     return res.json();
   };
   const waitFor = async (expr: string, label?: string) => {
-    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) return; await sleep(50); }
+    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) { await cdp.evalJs(PAINTED); return; } await sleep(50); }
     assert.fail(`timed out waiting for ${label}`);
   };
   const click = (sel) => cdp.evalJs(`document.querySelector(${JSON.stringify(sel)}).click()`);
@@ -673,7 +676,7 @@ test("browser: command palette (Svelte): arrows wrap, count, empty state, Esc bu
     return res.json();
   };
   const waitFor = async (expr: string, label?: string) => {
-    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) return; await sleep(50); }
+    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) { await cdp.evalJs(PAINTED); return; } await sleep(50); }
     assert.fail(`timed out waiting for ${label}`);
   };
   const s0 = await rest("GET", "/api/state");
@@ -723,7 +726,7 @@ test("browser: Comments panel (Svelte): open/resolved tabs, rows open threads, l
     return res.json();
   };
   const waitFor = async (expr: string, label?: string) => {
-    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) return; await sleep(50); }
+    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) { await cdp.evalJs(PAINTED); return; } await sleep(50); }
     assert.fail(`timed out waiting for ${label}`);
   };
   const s0 = await rest("GET", "/api/state");
@@ -797,7 +800,7 @@ test("browser: Layers panel (Svelte): rename cancel / live updates / artboard la
     return res.json();
   };
   const waitFor = async (expr: string, label?: string) => {
-    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) return; await sleep(50); }
+    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) { await cdp.evalJs(PAINTED); return; } await sleep(50); }
     assert.fail(`timed out waiting for ${label}`);
   };
   const s0 = await rest("GET", "/api/state");
@@ -873,7 +876,7 @@ test("browser: Inspector (Svelte): updates held while typing, Escape cancels, En
     return res.json();
   };
   const waitFor = async (expr: string, label?: string) => {
-    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) return; await sleep(50); }
+    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) { await cdp.evalJs(PAINTED); return; } await sleep(50); }
     assert.fail(`timed out waiting for ${label}`);
   };
   const node = async (id) => (await rest("GET", "/api/state")).nodes[id];
@@ -953,7 +956,7 @@ test("browser: pages list (Svelte): rename survives live updates, Escape cancels
     return res.json();
   };
   const waitFor = async (expr: string, label?: string) => {
-    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) return; await sleep(50); }
+    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) { await cdp.evalJs(PAINTED); return; } await sleep(50); }
     assert.fail(`timed out waiting for ${label}`);
   };
   const s0 = await rest("GET", "/api/state");
@@ -995,7 +998,7 @@ test("browser: project menu (Svelte): forms, Cancel / Escape back to the list, l
     return res.json();
   };
   const waitFor = async (expr: string, label?: string) => {
-    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) return; await sleep(50); }
+    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) { await cdp.evalJs(PAINTED); return; } await sleep(50); }
     assert.fail(`timed out waiting for ${label}`);
   };
   await cdp.send("Page.navigate", { url: srv.baseUrl });
@@ -1038,7 +1041,7 @@ test("browser: dashboard (Svelte): thumbnails kept across unrelated updates, act
     return res.json();
   };
   const waitFor = async (expr: string, label?: string) => {
-    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) return; await sleep(50); }
+    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) { await cdp.evalJs(PAINTED); return; } await sleep(50); }
     assert.fail(`timed out waiting for ${label}`);
   };
   const a = await rest("GET", "/api/state");
@@ -1090,7 +1093,7 @@ test("browser: canvas overlay (Svelte): artboard labels, context bar, breadcrumb
     return res.json();
   };
   const waitFor = async (expr: string, label?: string) => {
-    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) return; await sleep(50); }
+    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) { await cdp.evalJs(PAINTED); return; } await sleep(50); }
     assert.fail(`timed out waiting for ${label}`);
   };
   const s0 = await rest("GET", "/api/state");
@@ -1154,7 +1157,7 @@ test("browser: toast and dashboard dialog / card menu (Svelte)", { timeout: 120_
   const cdp = await startBrowser(browserBin);
   t.after(() => cdp.stop());
   const waitFor = async (expr: string, label?: string) => {
-    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) return; await sleep(50); }
+    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) { await cdp.evalJs(PAINTED); return; } await sleep(50); }
     assert.fail(`timed out waiting for ${label}`);
   };
   // A fresh install opens on the dashboard by itself, and the blank startup project isn't listed: only "New project".
@@ -1232,7 +1235,7 @@ test("browser: get_computed_styles is measured in the open editor tab, matching 
   const cdp = await startBrowser(browserBin);
   t.after(() => cdp.stop());
   const waitFor = async (expr: string, label?: string) => {
-    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) return; await sleep(50); }
+    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) { await cdp.evalJs(PAINTED); return; } await sleep(50); }
     assert.fail(`timed out waiting for ${label}`);
   };
   const call = (name: string, args?: Record<string, any>) => mcpCall(srv.baseUrl, name, args);
@@ -1309,7 +1312,7 @@ test("browser: UI polish regressions (ellipsis, dark stage contrast, #sel-size c
   const cdp = await startBrowser(browserBin);
   t.after(() => cdp.stop());
   const waitFor = async (expr: string, label?: string) => {
-    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) return; await sleep(50); }
+    for (let i = 0; i < 100; i++) { if (await cdp.evalJs(expr)) { await cdp.evalJs(PAINTED); return; } await sleep(50); }
     assert.fail(`timed out waiting for ${label}`);
   };
   const call = (name: string, args?: Record<string, any>) => mcpCall(srv.baseUrl, name, args);
