@@ -1,6 +1,6 @@
 // Dashboard (all projects): its header (search, sort, view), the card menu and dialog, and project thumbnails.
 // The grid, recent list and activity feed are ../components/dashboard/*.svelte.
-import { WeftRootCss } from "../../../shared/root-css.ts";
+import { WeftRootCss } from "../lib/root-css.ts";
 import { ed } from "./state.ts";
 import { $, closestTo, $input, api, plural, toast, migrateLSKey } from "./core.ts";
 import { buildNodeEl, layerStyleList } from "./render.ts";

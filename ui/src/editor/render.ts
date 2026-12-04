@@ -1,7 +1,7 @@
 // Canvas rendering: the root CSS and per-artboard stylesheets, the keyed DOM sync of the design tree (only
 // changed nodes are rebuilt), the view transform and grid, and the measurements the overlay components draw
 // (labels, context bar, agents; ../components/canvas) plus the layer rows for the Layers panel.
-import { WeftRootCss } from "../../../shared/root-css.ts";
+import { WeftRootCss } from "../lib/root-css.ts";
 import { ed } from "./state.ts";
 import { $, nodeOf, GRID, SVG_NS, SVG_TAGS, VOID_TAGS, app, commentsPanelEl, elOf, expanded, isArtboard, isDarkColor, isTextNode, markSelected, num, px, selectedIds, stage, viewKey, world } from "./core.ts";
 import { renderInspector } from "./inspector.ts";
@@ -25,7 +25,7 @@ export type LayerRow = { id: string, name: string, depth: number, twist: string,
   agent: boolean, icon: string, dim: string | null, comments: { count: number, replied: boolean } | null };
 
 // Root CSS: one project-wide stylesheet (variables, classes, states, @media, nesting), parsed and serialised by
-// shared/root-css.ts exactly like on the server. The canvas renders it as a real stylesheet scoped to the world, with each
+// ui/src/lib/root-css.ts matching internal/rootcss/ on the Go server. The canvas renders it as a real stylesheet scoped to the world, with each
 // layer's own styles as a rule between the base classes and the state / media / nested rules, the same cascade as
 // the exported components.css. Layer classes are prefixed (wc-card) so they can't pick up the editor's own CSS.
 const EMPTY_ROOT: RootCss = { vars: {}, rules: [] };

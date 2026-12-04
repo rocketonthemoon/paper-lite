@@ -474,15 +474,15 @@ func (a *App) Start(ctx context.Context) error {
 	return nil
 }
 
-// Shutdown flushes pending git commits and writes, stops background timers/renderer, and closes SSE streams.
+// Shutdown stops background timers/renderer and SSE streams first, then flushes pending git commits and writes.
 func (a *App) Shutdown(context.Context) error {
+	a.Renderer.Stop()
+	a.SSE.CloseAll()
+	a.Presence.Close()
 	a.History.WaitForPendingCommits()
 	errFlush := a.Projects.FlushWrites()
 	a.History.Close()
 	errProj := a.Projects.Close()
-	a.Presence.Close()
-	a.Renderer.Stop()
-	a.SSE.CloseAll()
 	if errFlush != nil {
 		return errFlush
 	}

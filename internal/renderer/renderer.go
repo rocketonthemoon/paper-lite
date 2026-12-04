@@ -205,7 +205,9 @@ type Renderer struct {
 
 	stateMu   sync.Mutex
 	proc      *exec.Cmd
+	procDone  chan struct{}
 	procAlive bool
+	cleanups  map[chan struct{}]struct{}
 	conn      *websocket.Conn
 	seq       atomic.Int64
 	pending   map[int64]chan cdpResponse
@@ -261,6 +263,7 @@ func New(baseURL string, opts Opts) *Renderer {
 		sendTimeout:  sendTimeout,
 		logWarn:      opts.LogWarn,
 		pending:      map[int64]chan cdpResponse{},
+		cleanups:     map[chan struct{}]struct{}{},
 	}
 }
 
@@ -389,8 +392,10 @@ func (r *Renderer) launch(ctx context.Context, exe string) error {
 		return err
 	}
 
+	procDone := make(chan struct{})
 	r.stateMu.Lock()
 	r.proc = cmd
+	r.procDone = procDone
 	r.procAlive = true
 	r.profile = profile
 	r.shown = nil
@@ -423,10 +428,12 @@ func (r *Renderer) launch(ctx context.Context, exe string) error {
 
 	go func() {
 		waitErr := cmd.Wait()
+		var cleanupDone chan struct{}
 		r.stateMu.Lock()
 		isCurrent := r.proc == cmd
 		if isCurrent {
 			r.proc = nil
+			r.procDone = nil
 			r.procAlive = false
 			if r.conn != nil {
 				_ = r.conn.CloseNow()
@@ -434,9 +441,12 @@ func (r *Renderer) launch(ctx context.Context, exe string) error {
 			}
 			if r.profile == profile {
 				r.profile = ""
+				cleanupDone = make(chan struct{})
+				r.cleanups[cleanupDone] = struct{}{}
 			}
 		}
 		r.stateMu.Unlock()
+		close(procDone)
 
 		if isCurrent {
 			r.failPending(&ConnectionLostError{Msg: "Chrome exited while rendering"})
@@ -445,7 +455,13 @@ func (r *Renderer) launch(ctx context.Context, exe string) error {
 		case errCh <- fmt.Errorf("Chrome exited during startup: %w", waitErr):
 		default:
 		}
-		removeLater(profile)
+		if cleanupDone != nil {
+			removeProfileDir(profile)
+			r.stateMu.Lock()
+			delete(r.cleanups, cleanupDone)
+			r.stateMu.Unlock()
+			close(cleanupDone)
+		}
 	}()
 
 	startTimer := time.NewTimer(r.startTimeout)
@@ -1071,23 +1087,28 @@ func (r *Renderer) Computed(ctx context.Context, opts ComputedOpts) (map[string]
 	return out, err
 }
 
-// Stop terminates Chrome immediately, closes the CDP socket, fails pending RPCs, and schedules temp profile removal.
+// Stop terminates Chrome immediately, closes the CDP socket, fails pending RPCs, and removes temp profiles before returning.
 func (r *Renderer) Stop() {
 	r.stateMu.Lock()
 	conn := r.conn
 	proc := r.proc
+	procDone := r.procDone
 	alive := r.procAlive
 	profile := r.profile
+	var stopCleanup chan struct{}
 	if r.idleTimer != nil {
 		r.idleTimer.Stop()
 		r.idleTimer = nil
 	}
 	r.conn = nil
 	r.proc = nil
+	r.procDone = nil
 	r.procAlive = false
+	r.profile = ""
 	r.shown = nil
-	if proc == nil {
-		r.profile = ""
+	if profile != "" {
+		stopCleanup = make(chan struct{})
+		r.cleanups[stopCleanup] = struct{}{}
 	}
 	r.stateMu.Unlock()
 
@@ -1098,21 +1119,40 @@ func (r *Renderer) Stop() {
 		killProcessTree(proc)
 	}
 	r.failPending(&ConnectionLostError{Msg: "Renderer stopped"})
-	if profile != "" && proc == nil {
-		removeLater(profile)
+	if procDone != nil {
+		select {
+		case <-procDone:
+		case <-time.After(2 * time.Second):
+		}
+	}
+	if stopCleanup != nil {
+		removeProfileDir(profile)
+		r.stateMu.Lock()
+		delete(r.cleanups, stopCleanup)
+		r.stateMu.Unlock()
+		close(stopCleanup)
+	}
+	r.stateMu.Lock()
+	var waits []chan struct{}
+	for ch := range r.cleanups {
+		waits = append(waits, ch)
+	}
+	r.stateMu.Unlock()
+	for _, ch := range waits {
+		<-ch
 	}
 }
 
-func removeLater(dir string) {
+func removeProfileDir(dir string) {
 	if dir == "" {
 		return
 	}
-	go func() {
-		for tries := 0; tries < 5; tries++ {
-			time.Sleep(500 * time.Millisecond)
-			if err := os.RemoveAll(dir); err == nil {
-				return
-			}
+	for _, delay := range []time.Duration{0, 25 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond} {
+		if delay > 0 {
+			time.Sleep(delay)
 		}
-	}()
+		if err := os.RemoveAll(dir); err == nil {
+			return
+		}
+	}
 }

@@ -64,9 +64,10 @@ export async function startServer(dataDir: string, extraEnv: Record<string, stri
     if (Date.now() > deadline) throw new Error(`Server did not start:\n${logs}`);
     await new Promise<void>((r) => setTimeout(r, 60));
   }
-  const stop = (signal: NodeJS.Signals = "SIGKILL") => new Promise<void>((r) => {
+  const stop = (signal: NodeJS.Signals = "SIGTERM") => new Promise<void>((r) => {
     if (child.exitCode !== null) return r();
-    child.once("exit", () => r());
+    const t = signal === "SIGKILL" ? null : setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 5000);
+    child.once("exit", () => { if (t) clearTimeout(t); r(); });
     child.kill(signal);
   });
   return { baseUrl, child, stop };

@@ -79,7 +79,7 @@ async function startTestServer() {
       if (child.exitCode === null) {
         child.kill("SIGTERM");
         await new Promise<void>((r) => {
-          const t = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} r(); }, 1500);
+          const t = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} r(); }, 5000);
           child.once("exit", () => { clearTimeout(t); r(); });
         });
       }

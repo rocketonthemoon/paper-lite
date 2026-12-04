@@ -4,7 +4,7 @@
   // Fields and buttons keep their ids / data-* attributes and are passed by Inspector.svelte to the editor engine.
   import type { FontEntry } from "../../editor/state.ts";
   import type { SingleModel } from "../../editor/inspector.ts";
-  import { WeftRootCss } from "../../../../shared/root-css.ts";
+  import { WeftRootCss } from "../../lib/root-css.ts";
   import { weft } from "../../lib/bridge.svelte.ts";
   import ColorFld from "./ColorFld.svelte";
   import Section from "./Section.svelte";

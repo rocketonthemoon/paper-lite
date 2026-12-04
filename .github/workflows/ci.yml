@@ -73,7 +73,7 @@ jobs:
       - name: Run syntax, CSS/DOM & ESLint checks
         run: npm run lint
 
-      - name: Type-check shared, tests and editor UI
+      - name: Type-check tests and editor UI
         run: npm run typecheck
 
       - name: Ensure headless Chromium/Chrome is available

@@ -124,7 +124,7 @@ than ignored.
 | [`internal/projects/`](internal/projects/) | Workspace JSON, atomic persistence, write queue, `.history.jsonl`, and `.sessions.json` |
 | [`internal/presence/`](internal/presence/) | Agent sessions, ephemeral activity, layer outlines, cursors, and selection sync |
 | [`internal/model/`](internal/model/) | Project/node/comment normalization, CSS and attribute validation |
-| [`internal/rootcss/`](internal/rootcss/) | Go root CSS parser/serializer matching [`shared/root-css.ts`](shared/root-css.ts) |
+| [`internal/rootcss/`](internal/rootcss/) | Go root CSS parser/serializer matching [`ui/src/lib/root-css.ts`](ui/src/lib/root-css.ts) |
 | [`internal/htmlimport/`](internal/htmlimport/) | `golang.org/x/net/html` HTML → node converter used by `write_html` |
 | [`internal/renderer/`](internal/renderer/) | Pure-Go Chrome DevTools Protocol client for screenshots, styles, and DOM audit |
 | [`internal/fonts/`](internal/fonts/) | Uploaded fonts (WOFF2/WOFF/TTF/OTF), Google Fonts, and `/fonts.css` |
@@ -137,7 +137,6 @@ than ignored.
 | [`internal/export/`](internal/export/) | HTML/CSS, JSX component extraction, and ZIP export |
 | [`internal/preview/`](internal/preview/) | Standalone live screen preview (`/preview/:id`) and headless renderer page (`/render/:id`) |
 | [`ui/`](ui/) | Browser canvas UI source (Vite + Svelte 5; `npm run build` writes `public/`). [`ui/index.html`](ui/index.html) is the page (markup and CSS); [`ui/src/editor/`](ui/src/editor/) is the canvas engine, smart guides, alignment, and editor state; panels and menus are Svelte components in [`ui/src/components/`](ui/src/components/) |
-| [`shared/root-css.ts`](shared/root-css.ts) | Root CSS parser/serializer used by the editor (served at `/root-css.ts`) |
 | [`test/`](test/) | `node:test` browser/E2E/UI suites (`npm test`) and the linter (`npm run lint`) |
 
 ## HTTP endpoints
@@ -227,7 +226,7 @@ Each project's checkpoints are commits in a git repo (`DATA_DIR/projects/<id>.gi
 npm run build  # build the editor UI: ui/ -> public/ (not committed)
 npm run dev:ui # editor with hot reload on :5173; run `npm start` alongside for the API on :3000
 npm run lint   # syntax, CSS/DOM checks, ESLint
-npm run typecheck  # tsc for shared code and tests (strict), svelte-check for the editor UI (strict). See CONTRIBUTING.md
+npm run typecheck  # tsc (root & test/) + svelte-check (ui/). See CONTRIBUTING.md
 npm test       # builds the UI, then unit, MCP tool coverage, integration, stdio relay, browser E2E
 npm run fuzz:undo           # random edits by two agents and the user, checking undo / session revert keep the
                             # document consistent (SEEDS=1,2,3 N=500 for longer runs)

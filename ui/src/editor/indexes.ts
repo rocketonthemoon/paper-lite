@@ -1,6 +1,6 @@
 // Memoized lookups for root CSS rules, class usage counts, and per-node open comments
 // used by the Layers panel, canvas icons, and inspector without O(rules) or O(nodes)/O(comments) rescans.
-import { WeftRootCss } from "../../../shared/root-css.ts";
+import { WeftRootCss } from "../lib/root-css.ts";
 import type { Comment, Doc, Layer, RootCss, RootCssRule } from "../lib/types.ts";
 
 const EMPTY_STYLES: Record<string, string> = Object.freeze({});

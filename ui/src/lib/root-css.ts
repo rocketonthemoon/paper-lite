@@ -1,8 +1,7 @@
 // Root CSS: one project-wide stylesheet that every layer shares. Variables, classes, states (:hover, :focus…),
 // @media queries and nesting (&:hover, & .title, &__title, nested @media) are parsed into a flat, ordered rule list:
 //   { vars: { "--name": value }, rules: [{ selector, media?, styles: { camelCase | --var: value } }] }
-// Shared by the server (validation, exports) and the editor (canvas rendering, the Root CSS text editor):
-// Imported as an ES module by both the server and the editor (Vite bundles it for the browser).
+// Browser-side Root CSS engine used by the Svelte canvas and inspector (matches internal/rootcss/ on the Go backend).
 export const WeftRootCss = (function () {
   type Rule = { selector: string, media?: string, styles: Record<string, string> };
   type Root = { vars: Record<string, string>, rules: Rule[] };

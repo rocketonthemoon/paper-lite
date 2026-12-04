@@ -1,7 +1,11 @@
 node_modules
 data
+public
 test
+assets
 .git
 .github
+.DS_Store
 eslint.config.mjs
 *.log
+*.md

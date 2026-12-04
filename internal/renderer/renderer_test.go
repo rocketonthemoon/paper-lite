@@ -411,3 +411,35 @@ func TestRendererAuditDiagnosticsAndGlyphsAndWidthReuse(t *testing.T) {
 		t.Fatalf("expected only 1 Page.navigate across resp width reuse, got %d", loads.Load()-beforeResp)
 	}
 }
+
+func TestRendererStopRemovesTempProfileDir(t *testing.T) {
+	requireChrome(t)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!doctype html><html><body style="margin:0"><div class="layer-board" style="width:120px;height:80px;background:#0000ff"></div></body></html>`))
+	}))
+	defer srv.Close()
+
+	r := New(srv.URL, Opts{})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	if _, err := r.Screenshot(ctx, ScreenshotOpts{ArtboardID: "board", NodeID: "board", Width: 120, Height: 80}); err != nil {
+		t.Fatalf("screenshot: %v", err)
+	}
+	r.stateMu.Lock()
+	profile := r.profile
+	r.stateMu.Unlock()
+	if profile == "" {
+		t.Fatalf("expected non-empty profile dir while renderer is live")
+	}
+	if _, err := os.Stat(profile); err != nil {
+		t.Fatalf("expected profile dir %q to exist: %v", profile, err)
+	}
+
+	r.Stop()
+	if _, err := os.Stat(profile); !os.IsNotExist(err) {
+		t.Fatalf("expected Stop() to remove profile dir %q immediately, stat err=%v", profile, err)
+	}
+}
