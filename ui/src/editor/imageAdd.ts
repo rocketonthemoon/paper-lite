@@ -1,14 +1,14 @@
 // Image uploads from the browser: drop / paste / file-picker / fetch-URL.
 //
 // All paths funnel through addImageFromBlob (or addImageFromUrl, which is just
-// fetch → blob → addImageFromBlob). The browser fetches, so the request can
-// carry the user's cookies (private GitHub repos, signed CDN URLs, anything
-// the user's browser can reach). The bytes are base64-encoded and POSTed to
-// /api/assets, then a new <img> layer is created with the returned URL — so
+// fetch → blob → addImageFromBlob; when the browser can't read the URL because
+// of CORS, the server fetches it instead). The bytes are POSTed to /api/assets
+// as the raw request body, then a new <img> layer is created with the returned URL — so
 // the resulting layer is self-contained (works offline, ships in zip exports)
 // and no longer depends on the original URL.
 import { ed } from "./state.ts";
-import { $, api, elOf, errMsg, toast } from "./core.ts";
+import { $, api, elOf, toast, uploadAsset } from "./core.ts";
+import { uploadFonts } from "./fonts.ts";
 import { promptText } from "./modals.ts";
 import { render } from "./render.ts";
 
@@ -29,13 +29,6 @@ function readImageDimensions(blob: Blob): Promise<{ w: number, h: number }> {
   });
 }
 
-const readAsBase64 = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
-  const r = new FileReader();
-  r.onload = () => resolve(String(r.result).split(",")[1] || "");
-  r.onerror = () => reject(r.error);
-  r.readAsDataURL(blob);
-});
-
 function filenameFromUrl(u: string): string {
   try { const p = new URL(u); const seg = p.pathname.split("/").pop() || ""; return seg.includes(".") ? seg : ""; } catch { return ""; }
 }
@@ -46,11 +39,31 @@ function parentForPoint(clientX: number, clientY: number): { parentId: string, x
   const S = ed.S;
   if (!S) return null;
   const boardEl = (document.elementsFromPoint(clientX, clientY) as HTMLElement[]).find((el) => el.parentElement === $("#world") && el.dataset.nodeId);
-  const boardId = boardEl?.dataset.nodeId;
-  if (!boardId || boardId === S.rootId) return { parentId: S.rootId, x: 0, y: 0 };
+  let boardId = boardEl?.dataset.nodeId;
+  if (!boardId || boardId === S.rootId) boardId = nearestArtboard(clientX, clientY) ?? undefined;
+  if (!boardId) return { parentId: S.rootId, x: 0, y: 0 };
   const br = elOf(boardId)?.getBoundingClientRect();
   if (!br) return { parentId: S.rootId, x: 0, y: 0 };
-  return { parentId: boardId, x: (clientX - br.left) / ed.view.z, y: (clientY - br.top) / ed.view.z };
+  // A point outside the artboard (the nearest one was picked) is pulled inside it.
+  const cx = Math.min(Math.max(clientX, br.left), br.right), cy = Math.min(Math.max(clientY, br.top), br.bottom);
+  return { parentId: boardId, x: (cx - br.left) / ed.view.z, y: (cy - br.top) / ed.view.z };
+}
+
+// The artboard on this page closest to a screen point (0 when the point is inside it), if any is visible: an
+// image pasted or dropped between artboards goes into the nearest one, not the page's first (maybe off-screen).
+function nearestArtboard(clientX: number, clientY: number): string | null {
+  const S = ed.S;
+  if (!S) return null;
+  const view = $("#stage").getBoundingClientRect();
+  let best: string | null = null, bestD = Infinity;
+  for (const id of S.nodes[S.rootId]?.children || []) {
+    const r = elOf(id)?.getBoundingClientRect();
+    if (!r || r.right < view.left || r.left > view.right || r.bottom < view.top || r.top > view.bottom) continue;
+    const dx = Math.max(r.left - clientX, 0, clientX - r.right), dy = Math.max(r.top - clientY, 0, clientY - r.bottom);
+    const d = Math.hypot(dx, dy);
+    if (d < bestD) { bestD = d; best = id; }
+  }
+  return best;
 }
 
 const snap = (v: number) => Math.round(v);
@@ -72,31 +85,48 @@ async function createImageLayer({ url, name, w, h, point, parentId: forcedParent
   }
   const epoch = ed.selEpoch;
   const node = await api("POST", "/api/nodes", { parentId, tag: "img", name, attrs: { src: url, alt: "" }, styles });
-  if (!node || ed.selEpoch !== epoch) return null;
-  ed.pendingSel = node.id;
-  render();
+  if (!node) return null;
+  if (ed.selEpoch === epoch) { ed.pendingSel = node.id; render(); }
   return node.id;
 }
 
-// Upload bytes to /api/assets, returning the public URL.
-async function uploadBlob({ dataBase64, fileName, mime }: { dataBase64: string, fileName: string, mime: string }): Promise<string | null> {
-  const a = await api("POST", "/api/assets", { fileName, dataBase64, mime });
-  return a?.url || null;
-}
-
-// Encode + upload + create layer from a Blob (drag-drop, paste, file picker).
-export async function addImageFromBlob(blob: Blob, point?: ImagePoint): Promise<CreatedImage | null> {
+// Upload + create layer from a Blob (drag-drop, paste, file picker). `quiet` skips the per-image toast (a batch
+// shows its own progress). If the layer can't be created, the just-uploaded asset is removed again instead of
+// being left orphaned in the library.
+export async function addImageFromBlob(blob: Blob, point?: ImagePoint, { quiet = false }: { quiet?: boolean } = {}): Promise<CreatedImage | null> {
   if (!blob.type.startsWith("image/")) return null;
   if (blob.size > MAX_BYTES) { toast(`Image is larger than ${Math.round(MAX_BYTES / 1024 / 1024)} MB`); return null; }
   const dims = await readImageDimensions(blob);
-  const dataBase64 = await readAsBase64(blob);
   const fileName = (blob instanceof File && blob.name) || `image-${Date.now()}.${blob.type.split("/")[1] || "png"}`;
   const name = fileName.replace(/\.[^.]+$/, "").replace(/[^\w.-]+/g, "-").slice(0, 60) || "Image";
-  const url = await uploadBlob({ dataBase64, fileName, mime: blob.type });
-  if (!url) return null;
-  const id = await createImageLayer({ url, name, w: dims.w, h: dims.h, point });
-  if (id) toast(`Added ${name}`);
-  return id ? { id, url, name } : null;
+  const asset = await uploadAsset(blob, fileName);
+  if (!asset?.url) return null;
+  const id = await createImageLayer({ url: asset.url, name, w: dims.w, h: dims.h, point });
+  if (!id) {
+    if (asset.id) await api("DELETE", `/api/assets/${encodeURIComponent(asset.id)}`);
+    return null;
+  }
+  if (!quiet) toast(`Added ${name}${placedIn(id)}`);
+  return { id, url: asset.url, name };
+}
+
+// " to Desktop" when the image went into an artboard, for the toast.
+function placedIn(id: string) {
+  const parent = ed.S?.nodes[ed.S.nodes[id]?.parentId ?? ""];
+  return parent && parent.id !== ed.S?.rootId ? ` to ${parent.name}` : "";
+}
+
+// Several images (a multi-file drop, pick or paste) are added one after another, each 16px below and right of
+// the previous so they don't stack exactly, with progress in a toast.
+export async function addImages(blobs: Blob[], point?: ImagePoint) {
+  const images = blobs.filter((b) => b.type.startsWith("image/"));
+  let added = 0;
+  for (const [i, b] of images.entries()) {
+    if (images.length > 1) toast(`Uploading ${i + 1} of ${images.length}…`, { ms: 60_000 });
+    const at = point ? { clientX: point.clientX + i * 16 * ed.view.z, clientY: point.clientY + i * 16 * ed.view.z } : point;
+    if (await addImageFromBlob(b, at, { quiet: images.length > 1 })) added++;
+  }
+  if (images.length > 1) toast(added === images.length ? `Added ${added} images` : `Added ${added} of ${images.length} images`);
 }
 
 // Browser fetches the URL, then uploads + creates a layer. Works for any URL
@@ -106,10 +136,11 @@ export async function addImageFromUrl(url: string, point?: ImagePoint): Promise<
   if (!trimmed) return null;
   let res: Response;
   try {
-    res = await fetch(trimmed, { mode: "cors", credentials: "include" });
-  } catch (err) {
-    toast(`Couldn't fetch URL: ${errMsg(err)}`);
-    return null;
+    // No cookies: they'd go to an arbitrary third-party host for no benefit.
+    res = await fetch(trimmed, { mode: "cors", credentials: "omit" });
+  } catch {
+    // Usually CORS: the page doesn't let browsers read it. The server can fetch it instead.
+    return addImageViaServer(trimmed, point);
   }
   if (!res.ok) { toast(`URL returned ${res.status} ${res.statusText}`); return null; }
   const blob = await res.blob();
@@ -119,25 +150,46 @@ export async function addImageFromUrl(url: string, point?: ImagePoint): Promise<
   return created;
 }
 
+// The server downloads the URL (with its private-address protection) into the asset library.
+async function addImageViaServer(url: string, point?: ImagePoint): Promise<CreatedImage | null> {
+  const a = await api("POST", "/api/assets", { url });
+  if (!a?.url) return null;
+  const dims = await new Promise<{ w: number, h: number }>((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve({ w: img.naturalWidth || 320, h: img.naturalHeight || 240 });
+    img.onerror = () => resolve({ w: 320, h: 240 });
+    img.src = a.url;
+  });
+  const name = (filenameFromUrl(url) || "Image").replace(/\.[^.]+$/, "").replace(/[^\w.-]+/g, "-").slice(0, 60) || "Image";
+  const id = await createImageLayer({ url: a.url, name, w: dims.w, h: dims.h, point });
+  if (!id) { if (a.id) await api("DELETE", `/api/assets/${encodeURIComponent(a.id)}`); return null; }
+  toast(`Fetched and saved ${name}`);
+  return { id, url: a.url, name };
+}
+
 // Fetch a URL and swap the selected layer's src for the new asset URL — the
 // use case the inspector "Fetch URL → asset" button covers.
 export async function fetchImageToAsset(nodeId: string, url: string): Promise<boolean> {
   const trimmed = String(url || "").trim();
   if (!trimmed) return false;
-  let res: Response;
+  let res: Response | null = null;
   try {
-    res = await fetch(trimmed, { mode: "cors", credentials: "include" });
-  } catch (err) {
-    toast(`Couldn't fetch URL: ${errMsg(err)}`);
-    return false;
+    res = await fetch(trimmed, { mode: "cors", credentials: "omit" });
+  } catch {
+    res = null; // CORS (most likely): let the server fetch it
   }
-  if (!res.ok) { toast(`URL returned ${res.status} ${res.statusText}`); return false; }
-  const blob = await res.blob();
-  if (!blob.type.startsWith("image/")) { toast(`URL did not return an image (Content-Type: ${blob.type || "unknown"})`); return false; }
-  if (blob.size > MAX_BYTES) { toast(`Image is larger than ${Math.round(MAX_BYTES / 1024 / 1024)} MB`); return false; }
-  const dataBase64 = await readAsBase64(blob);
-  const fileName = filenameFromUrl(trimmed) || `image-${Date.now()}.${blob.type.split("/")[1] || "png"}`;
-  const a = await api("POST", "/api/assets", { fileName, dataBase64, mime: blob.type });
+  let a: { id?: string, url?: string } | null;
+  let fileName = filenameFromUrl(trimmed);
+  if (!res) {
+    a = await api("POST", "/api/assets", { url: trimmed });
+  } else {
+    if (!res.ok) { toast(`URL returned ${res.status} ${res.statusText}`); return false; }
+    const blob = await res.blob();
+    if (!blob.type.startsWith("image/")) { toast(`URL did not return an image (Content-Type: ${blob.type || "unknown"})`); return false; }
+    if (blob.size > MAX_BYTES) { toast(`Image is larger than ${Math.round(MAX_BYTES / 1024 / 1024)} MB`); return false; }
+    fileName ||= `image-${Date.now()}.${blob.type.split("/")[1] || "png"}`;
+    a = await uploadAsset(blob, fileName);
+  }
   if (!a?.url) return false;
   const ok = await api("PATCH", `/api/nodes/${encodeURIComponent(nodeId)}`, { attrs: { src: a.url } });
   if (ok) toast(`Saved ${fileName} to asset library`);
@@ -160,8 +212,7 @@ function pickFiles(accept: string, multiple: boolean): Promise<File[]> {
 
 // User picks files, each one becomes a new <img> layer.
 export async function pickAndAddImages(point?: ImagePoint) {
-  const files = await pickFiles("image/*", true);
-  for (const f of files) await addImageFromBlob(f, point);
+  await addImages(await pickFiles("image/*", true), point);
 }
 
 // User pastes a URL, fetches it, creates a new <img> layer.
@@ -189,8 +240,7 @@ export async function replaceImageFromFile(nodeId: string, file?: File) {
   }
   if (!file.type.startsWith("image/")) { toast(`Not an image: ${file.name}`); return; }
   if (file.size > MAX_BYTES) { toast(`Image is larger than ${Math.round(MAX_BYTES / 1024 / 1024)} MB`); return; }
-  const dataBase64 = await readAsBase64(file);
-  const a = await api("POST", "/api/assets", { fileName: file.name, dataBase64, mime: file.type });
+  const a = await uploadAsset(file, file.name);
   if (!a?.url) return;
   const ok = await api("PATCH", `/api/nodes/${encodeURIComponent(nodeId)}`, { attrs: { src: a.url } });
   if (ok) { render(); toast(`Replaced with ${file.name}`); }
@@ -214,16 +264,22 @@ export function setup() {
     e.preventDefault();
     dragDepth = 0;
     showOverlay(false);
-    const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.type.startsWith("image/"));
-    if (!files.length) return;
-    const point = { clientX: e.clientX, clientY: e.clientY };
-    for (const f of files) await addImageFromBlob(f, point);
+    const all = Array.from(e.dataTransfer?.files || []);
+    const images = all.filter((f) => f.type.startsWith("image/"));
+    const fonts = all.filter((f) => FONT_FILE.test(f.name));
+    if (fonts.length) void uploadFonts(fonts);
+    if (all.length > images.length + fonts.length) toast(images.length || fonts.length ? "Skipped files that aren't images or fonts" : "Only images (and fonts) can be dropped on the canvas");
+    if (images.length) await addImages(images, { clientX: e.clientX, clientY: e.clientY });
   });
+  // A file dropped anywhere else (layers panel, inspector, dashboard, top bar) would make the browser navigate
+  // to it, leaving the editor and any open edit.
+  window.addEventListener("dragover", (e) => { if (isFileDrag(e) && !dropZone.contains(e.target as Node)) { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = "none"; } });
+  window.addEventListener("drop", (e) => { if (isFileDrag(e) && !dropZone.contains(e.target as Node)) { e.preventDefault(); toast("Drop images on the canvas to add them"); } });
 
   window.addEventListener("paste", (e) => {
     const t = e.target as HTMLElement | null;
     if (t?.matches?.("input, textarea, select") || t?.isContentEditable) return;
-    if (!ed.S) return;
+    if (!ed.S || !canvasInFront()) return;
     const items = Array.from(e.clipboardData?.items || []);
     const blobs = items.filter((i) => i.type.startsWith("image/")).map((i) => i.getAsFile()).filter((f): f is File => Boolean(f));
     if (!blobs.length) return;
@@ -231,7 +287,10 @@ export function setup() {
     // Place the pasted image at the centre of the visible canvas — the user
     // can't have a meaningful drop point from the clipboard.
     const r = dropZone.getBoundingClientRect();
-    const point = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
-    blobs.forEach((b) => addImageFromBlob(b, point));
+    void addImages(blobs, { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });
   });
 }
+
+const FONT_FILE = /\.(woff2?|ttf|otf)$/i;
+// Pasting adds to the canvas only when nothing covers it (the dashboard, a dialog, the command palette, a menu).
+const canvasInFront = () => ["#dashboard", "#dash-modal", "#cmdk", "#project-menu", "#export-menu"].every((sel) => (document.querySelector(sel) as HTMLElement | null)?.hidden !== false);

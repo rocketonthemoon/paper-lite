@@ -227,6 +227,8 @@ The server has **one global open project**. Every tab, every agent and the deskt
 8. **"Fetch image from URL"** uses `credentials: "include"`, which sends the user's cookies to arbitrary third-party hosts for no benefit. Use `credentials: "omit"`. A CORS failure gives a cryptic error; suggest the server-side `url` import (it already exists for MCP) as the fallback.
 9. A dragged SVG is accepted as `image/svg+xml`. It's safe in `<img>`, but fix the serving side as in PR 2.
 
+> **Done notes:** item 1 sends the file as the raw request body (`POST /api/assets?fileName=…`, `Content-Type` = the image type), which the server already accepts and which needs no multipart encoding on the client. Item 7 deletes the orphaned asset. Item 9 was already handled by PR 2 (`setUntrustedFileHeaders`: `nosniff` and a sandboxing CSP on every inline asset except PDFs); PR 15 adds a test for a raw-uploaded SVG.
+
 ---
 
 ## PR 16 — P1 · Connection loss and desktop workspace mishaps
