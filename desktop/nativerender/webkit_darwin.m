@@ -6,8 +6,8 @@
 #include "weft_native.h"
 #include "_cgo_export.h"
 
-static void done(uintptr_t id, const void *data, int len, const char *err, void *page) {
-  weftNativeDone(id, (void *)data, len, (char *)err, page);
+static void done(uintptr_t rid, const void *data, int len, const char *err, void *page) {
+  weftNativeDone(rid, (void *)data, len, (char *)err, page);
 }
 
 @interface WeftPage : NSObject <WKNavigationDelegate>
@@ -21,10 +21,10 @@ static void done(uintptr_t id, const void *data, int len, const char *err, void 
 @implementation WeftPage
 - (void)finish:(WKNavigation *)navigation {
   if (self.navID && navigation == self.nav) {
-    uintptr_t id = self.navID;
+    uintptr_t rid = self.navID;
     self.navID = 0;
     self.nav = nil;
-    done(id, NULL, 0, NULL, NULL);
+    done(rid, NULL, 0, NULL, NULL);
   }
 }
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
@@ -40,10 +40,10 @@ static void done(uintptr_t id, const void *data, int len, const char *err, void 
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
   self.crashed = YES;
   if (self.navID) {
-    uintptr_t id = self.navID;
+    uintptr_t rid = self.navID;
     self.navID = 0;
     self.nav = nil;
-    done(id, NULL, 0, WEFT_ERR_CRASHED, NULL);
+    done(rid, NULL, 0, WEFT_ERR_CRASHED, NULL);
   }
 }
 - (void)resizeTo:(NSSize)size {
@@ -55,13 +55,13 @@ static void done(uintptr_t id, const void *data, int len, const char *err, void 
 // Pages are handed to Go as retained pointers and released by weft_page_close.
 static WeftPage *pageOf(void *p) { return (__bridge WeftPage *)p; }
 
-static BOOL crashed(WeftPage *p, uintptr_t id) {
+static BOOL crashed(WeftPage *p, uintptr_t rid) {
   if (!p.crashed) return NO;
-  done(id, NULL, 0, WEFT_ERR_CRASHED, NULL);
+  done(rid, NULL, 0, WEFT_ERR_CRASHED, NULL);
   return YES;
 }
 
-void weft_page_new(uintptr_t id, int width, int height) {
+void weft_page_new(uintptr_t rid, int width, int height) {
   dispatch_async(dispatch_get_main_queue(), ^{
     WeftPage *p = [WeftPage new];
     WKWebViewConfiguration *cfg = [WKWebViewConfiguration new];
@@ -90,42 +90,42 @@ void weft_page_new(uintptr_t id, int width, int height) {
     p.window.contentView = p.view;
     [p.window setFrameOrigin:NSMakePoint(-30000, -30000)];
     [p.window orderBack:nil];
-    done(id, NULL, 0, NULL, (__bridge_retained void *)p);
+    done(rid, NULL, 0, NULL, (__bridge_retained void *)p);
   });
 }
 
-void weft_page_set_size(void *page, uintptr_t id, int width, int height) {
+void weft_page_set_size(void *page, uintptr_t rid, int width, int height) {
   WeftPage *p = pageOf(page);
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (crashed(p, id)) return;
+    if (crashed(p, rid)) return;
     [p resizeTo:NSMakeSize(width, height)];
-    done(id, NULL, 0, NULL, NULL);
+    done(rid, NULL, 0, NULL, NULL);
   });
 }
 
-void weft_page_navigate(void *page, uintptr_t id, const char *url) {
+void weft_page_navigate(void *page, uintptr_t rid, const char *url) {
   WeftPage *p = pageOf(page);
   NSString *u = [NSString stringWithUTF8String:url];
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (crashed(p, id)) return;
+    if (crashed(p, rid)) return;
     if (p.navID) { // the previous one timed out on the Go side; let it go
       done(p.navID, NULL, 0, NULL, NULL);
       p.navID = 0;
     }
-    p.navID = id;
+    p.navID = rid;
     p.nav = [p.view loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:u]]];
     if (!p.nav) { // nothing to load: done at once
       p.navID = 0;
-      done(id, NULL, 0, NULL, NULL);
+      done(rid, NULL, 0, NULL, NULL);
     }
   });
 }
 
-void weft_page_eval(void *page, uintptr_t id, const char *body) {
+void weft_page_eval(void *page, uintptr_t rid, const char *body) {
   WeftPage *p = pageOf(page);
   NSString *js = [NSString stringWithUTF8String:body];
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (crashed(p, id)) return;
+    if (crashed(p, rid)) return;
     if (@available(macOS 11.0, *)) {
       [p.view callAsyncJavaScript:js
                         arguments:@{}
@@ -134,23 +134,23 @@ void weft_page_eval(void *page, uintptr_t id, const char *body) {
                 completionHandler:^(id result, NSError *error) {
                   if (error) {
                     NSString *msg = error.userInfo[@"WKJavaScriptExceptionMessage"] ?: error.localizedDescription;
-                    done(id, NULL, 0, p.crashed ? WEFT_ERR_CRASHED : msg.UTF8String, NULL);
+                    done(rid, NULL, 0, p.crashed ? WEFT_ERR_CRASHED : msg.UTF8String, NULL);
                     return;
                   }
                   NSString *s = [result isKindOfClass:[NSString class]] ? result : @"null";
                   const char *c = s.UTF8String;
-                  done(id, c, (int)strlen(c), NULL, NULL);
+                  done(rid, c, (int)strlen(c), NULL, NULL);
                 }];
     } else {
-      done(id, NULL, 0, "the built-in renderer needs macOS 11 or later", NULL);
+      done(rid, NULL, 0, "the built-in renderer needs macOS 11 or later", NULL);
     }
   });
 }
 
-void weft_page_capture(void *page, uintptr_t id, double x, double y, double w, double h, double scale) {
+void weft_page_capture(void *page, uintptr_t rid, double x, double y, double w, double h, double scale) {
   WeftPage *p = pageOf(page);
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (crashed(p, id)) return;
+    if (crashed(p, rid)) return;
     CGFloat backing = p.window.backingScaleFactor > 0 ? p.window.backingScaleFactor : 1;
     WKSnapshotConfiguration *cfg = [WKSnapshotConfiguration new];
     cfg.rect = NSMakeRect(x, y, w, h); // WKWebView is flipped: y counts down from the top, like the page
@@ -160,7 +160,7 @@ void weft_page_capture(void *page, uintptr_t id, double x, double y, double w, d
                         completionHandler:^(NSImage *image, NSError *error) {
                           if (!image) {
                             const char *msg = error ? error.localizedDescription.UTF8String : "snapshot failed";
-                            done(id, NULL, 0, p.crashed ? WEFT_ERR_CRASHED : msg, NULL);
+                            done(rid, NULL, 0, p.crashed ? WEFT_ERR_CRASHED : msg, NULL);
                             return;
                           }
                           NSInteger pw = MAX(1, (NSInteger)lround(w * scale)), ph = MAX(1, (NSInteger)lround(h * scale));
@@ -181,10 +181,10 @@ void weft_page_capture(void *page, uintptr_t id, double x, double y, double w, d
                           [NSGraphicsContext restoreGraphicsState];
                           NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
                           if (!png) {
-                            done(id, NULL, 0, "PNG encoding failed", NULL);
+                            done(rid, NULL, 0, "PNG encoding failed", NULL);
                             return;
                           }
-                          done(id, png.bytes, (int)png.length, NULL, NULL);
+                          done(rid, png.bytes, (int)png.length, NULL, NULL);
                         }];
   });
 }
