@@ -129,13 +129,21 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 	}))
 
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
-		flusher, ok := w.(http.Flusher)
+		_, ok := w.(http.Flusher)
 		if !ok {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "Streaming unsupported"})
 			return
 		}
 		rc := http.NewResponseController(w)
-		_ = rc.SetWriteDeadline(time.Time{})
+
+		// Subscribe before taking the initial snapshot: an event fired while the snapshot is being built and
+		// written is then queued for this client instead of lost. comments, history, projects, fonts,
+		// presence and activity are whole-state pushes that never resync on their own, so losing one left
+		// the tab stale until the next change of that kind. A queued event that the snapshot already
+		// includes is harmless (patches at or below the snapshot's version are ignored by the editor).
+		isEditor := r.URL.Query().Get("role") == "editor"
+		client := a.SSE.AddClient(isEditor)
+		defer client.Close()
 
 		doc := a.StateSnapshot()
 		commentsList := []types.Comment{}
@@ -153,6 +161,12 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 		w.Header().Set("X-Accel-Buffering", "no")
 		w.WriteHeader(http.StatusOK)
 
+		// A stalled peer (half-open TCP, a suspended laptop) must not pin this goroutine forever: every
+		// write gets a deadline, refreshed before each frame.
+		const frameDeadline = 30 * time.Second
+		_ = rc.SetWriteDeadline(time.Now().Add(frameDeadline))
+		// If the server ends the stream (a lagging client is dropped, see SSEHub.dispatch), reconnect soon.
+		_, _ = io.WriteString(w, "retry: 1000\n\n")
 		_ = writeSSE(w, "state", map[string]any{"source": "init", "state": doc})
 		_ = writeSSE(w, "projects", map[string]any{"projects": a.Projects.ProjectList()})
 		_ = writeSSE(w, "fonts", map[string]any{"fonts": a.Fonts.List(), "v": 0, "rev": a.FontsRev()})
@@ -160,15 +174,9 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 		_ = writeSSE(w, "history", a.HistoryPayload())
 		_ = writeSSE(w, "comments", map[string]any{"comments": commentsList})
 		_ = writeSSE(w, "activity", map[string]any{"sessions": sessions})
-		flusher.Flush()
-
-		if r.Context().Err() != nil {
+		if err := rc.Flush(); err != nil {
 			return
 		}
-
-		isEditor := r.URL.Query().Get("role") == "editor"
-		client := a.SSE.AddClient(isEditor)
-		defer client.Close()
 
 		ping := time.NewTicker(25 * time.Second)
 		defer ping.Stop()
@@ -179,17 +187,23 @@ func registerSystemRoutes(mux *http.ServeMux, a *app.App) {
 				return
 			case msg, open := <-client.Messages():
 				if !open {
-					return
+					return // dropped (fell too far behind) or server shutdown: the browser reconnects and resyncs
 				}
+				_ = rc.SetWriteDeadline(time.Now().Add(frameDeadline))
 				if _, err := w.Write(msg.FormatFrame()); err != nil {
 					return
 				}
-				flusher.Flush()
+				if err := rc.Flush(); err != nil {
+					return
+				}
 			case <-ping.C:
+				_ = rc.SetWriteDeadline(time.Now().Add(frameDeadline))
 				if _, err := w.Write([]byte(": ping\n\n")); err != nil {
 					return
 				}
-				flusher.Flush()
+				if err := rc.Flush(); err != nil {
+					return
+				}
 			}
 		}
 	})

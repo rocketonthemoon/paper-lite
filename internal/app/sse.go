@@ -44,6 +44,10 @@ func (c *SSEClient) Close() {
 }
 
 // SSEHub manages active SSE subscribers and tracks diff baseline for state/patch events.
+//
+// The rootCss/components baseline is shared by all clients, so it is only correct if every connected
+// client has received every patch. dispatch guarantees that by disconnecting (rather than skipping) a client
+// whose queue overflows; a client that reconnects starts from a full "state" snapshot.
 type SSEHub struct {
 	onEvent func(event string, data any)
 
@@ -115,17 +119,25 @@ func (h *SSEHub) dispatch(event string, data any, editorsOnly bool) {
 	}
 	msg := SSEMessage{Event: event, Data: payload}
 
+	var lagged []*SSEClient
 	h.mu.Lock()
 	for c := range h.clients {
 		if !editorsOnly || c.Editor {
 			select {
 			case c.ch <- msg:
 			default:
-				// Drop slow/disconnected subscriber rather than stalling document edits.
+				// The client's queue is full: it is too slow or stalled. Silently skipping this one event
+				// would leave it permanently out of date (a missed comments/history/projects push is never
+				// re-sent, and a missed final patch is only noticed at the next edit), so end its stream
+				// instead. The browser's EventSource reconnects and receives a fresh full snapshot.
+				lagged = append(lagged, c)
 			}
 		}
 	}
 	h.mu.Unlock()
+	for _, c := range lagged {
+		h.RemoveClient(c)
+	}
 
 	if !editorsOnly && h.onEvent != nil {
 		h.onEvent(event, data)
