@@ -148,6 +148,10 @@ func (d *DesktopApp) Handler() http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Add("Vary", "Origin")
 		}
+		if status, msg := httpapi.CrossSiteStatus(r); status != 0 {
+			writeDesktopJSON(w, status, map[string]any{"error": msg})
+			return
+		}
 
 		if r.Method == http.MethodGet && r.URL.Path == "/api/runtime" {
 			writeDesktopJSON(w, http.StatusOK, map[string]any{
