@@ -183,9 +183,17 @@ func run() error {
 		_ = a.Shutdown(shutCtx)
 		return serveErr
 	case <-ctx.Done():
+		// Stop headless Chrome and close SSE streams first so in-flight renders/streams and
+		// browser sockets close immediately, letting srv.Shutdown return before external SIGKILL timers.
+		a.SSE.CloseAll()
+		a.Renderer.Stop()
+		httpShutCtx, httpCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer httpCancel()
+		if err := srv.Shutdown(httpShutCtx); err != nil {
+			_ = srv.Close()
+		}
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(shutCtx)
 		if err := a.Shutdown(shutCtx); err != nil {
 			log.Printf("[weft] flush on signal failed: %v", err)
 		}

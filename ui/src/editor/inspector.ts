@@ -1,7 +1,7 @@
 // Inspector (right panel, Design tab): the models its Svelte components render (../components/inspector)
 // and what their fields and buttons do: Inspector.svelte and RightHead.svelte pass their events to the functions
 // below (inspectorChange, inspectorKeydown, inspectorAction, …).
-import { WeftRootCss } from "../../../shared/root-css.ts";
+import { WeftRootCss } from "../lib/root-css.ts";
 import { ed } from "./state.ts";
 import { $, errMsg, api, elOf, inspector, inspectorFoot, num, patch, patchStyles, px, setSmartGuides, toast } from "./core.ts";
 import { alignContextModel, alignScopeEffective, runAlignAction, wrapSelectionInFlex } from "./guides.ts";

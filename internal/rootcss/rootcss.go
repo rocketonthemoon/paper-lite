@@ -1,5 +1,5 @@
 // Package rootcss parses, validates, canonicalizes, and serializes weft's
-// project-wide Root CSS stylesheet, matching shared/root-css.ts.
+// project-wide Root CSS stylesheet, matching ui/src/lib/root-css.ts.
 package rootcss
 
 import (

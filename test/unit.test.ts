@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-test("shared root-css: parse, serialize, definedClasses, and baseStyles round-trip", async () => {
-  const { WeftRootCss } = await import("../shared/root-css.ts");
+test("ui root-css: parse, serialize, definedClasses, and baseStyles round-trip", async () => {
+  const { WeftRootCss } = await import("../ui/src/lib/root-css.ts");
   const css = `
     :root { --brand: #0000ff; --pad: 16px; }
     .card {
@@ -165,7 +165,7 @@ test("auto-alignment math: page-center priority, sibling edges, equal gaps, hyst
 
 test("ui css-cache: caches rootParts and untouched artboards across subtree edits, reorders, and prunes", async () => {
   const { createCanvasCssCache } = await import("../ui/src/editor/css-cache.ts");
-  const { WeftRootCss } = await import("../shared/root-css.ts");
+  const { WeftRootCss } = await import("../ui/src/lib/root-css.ts");
 
   let rootCalls = 0;
   const layerCalls: string[] = [];

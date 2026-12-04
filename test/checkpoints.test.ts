@@ -33,7 +33,7 @@ test("checkpoints are git commits that survive restarts and restore exactly", { 
 
   srv = await startServer(dataDir);
   call = api(srv.baseUrl);
-  // The MCP layer (server/history.ts publicCheckpoints) now sorts newest-first, so the list comes back reversed
+  // The history/MCP layer (internal/history) sorts newest-first, so the list comes back reversed
   // from the chronological order in which these were created.
   const list = await call("GET", "/api/checkpoints");
   assert.deepEqual(list.map((c) => c.name), ["Renamed", "Thirty rows", "Project created"]);
