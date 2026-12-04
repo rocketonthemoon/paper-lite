@@ -1,6 +1,6 @@
 // Live sync and the right panel: the SSE connection (state patches, history, projects, presence, comments,
 // fonts, focus), the right panel tabs, and window.weft, the bridge the Svelte components read.
-import { publicOrigin } from "../lib/desktop.ts";
+import { isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { answerMeasure } from "./measure.ts";
 import { $, closestTo, GENERIC_FONTS, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, toast, viewKey, world } from "./core.ts";
@@ -45,7 +45,8 @@ export function setRightTab(tab: string) {
 }
 
 export function connect() {
-  const es = new EventSource("/events?role=editor"); // editor tabs also measure layers for get_computed_styles
+  const eventsUrl = isDesktop() ? `${publicOrigin()}/events?role=editor` : "/events?role=editor";
+  const es = new EventSource(eventsUrl); // editor tabs also measure layers for get_computed_styles
   const live = $("#live");
   es.addEventListener("open", () => { live.classList.add("live"); $("#live-text").textContent = "Live · synced"; if (ed.S) shareSelection(); });
   es.addEventListener("error", () => { live.classList.remove("live"); $("#live-text").textContent = "Reconnecting…"; });
