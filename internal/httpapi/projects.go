@@ -185,10 +185,9 @@ func registerProjectRoutes(mux *http.ServeMux, a *app.App) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		mime := "font/" + f.Format
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Content-Type", mime)
+		setUntrustedFileHeaders(w, "font/"+f.Format, "")
 		http.ServeFile(w, r, f.Path)
 	})
 
@@ -298,7 +297,7 @@ func registerProjectRoutes(mux *http.ServeMux, a *app.App) {
 		}
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Content-Type", assets.AssetMime(*f))
+		setUntrustedFileHeaders(w, assets.AssetMime(*f), f.Name)
 		http.ServeFile(w, r, a.Assets.PathFor(f.File))
 	})
 }
