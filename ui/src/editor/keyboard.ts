@@ -27,7 +27,13 @@ async function historyStep(kind: "undo" | "redo") {
   if (historyBusy) { historyQueued = kind; return; }
   historyBusy = true;
   try {
-    await api("POST", `/api/${kind}`);
+    // Undo is shared with agents: say so when the step being undone (or redone) is an agent's, not yours.
+    const h = window.weft?.history;
+    const entry = h ? h.entries[kind === "undo" ? h.cursor : h.cursor + 1] : undefined;
+    const res = await api("POST", `/api/${kind}`);
+    if (res?.ok && entry && entry.source === "mcp") {
+      toast(`${kind === "undo" ? "Undid" : "Redid"} ${entry.agentName || "an agent"}'s “${entry.label}”`, { agent: true });
+    }
   } finally {
     historyBusy = false;
     const next = historyQueued;

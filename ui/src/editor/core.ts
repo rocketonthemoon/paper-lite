@@ -122,14 +122,16 @@ export function toast(msg: unknown, { agent = false, action = null, onAction = n
 // `onError(status, data)`: handle an error response yourself (return true) instead of the default toast.
 export async function api(method: string, url: string, body?: unknown, { onError }: { onError?: (status: number, data: { error?: string, needsRestore?: boolean, othersEdits?: number, othersWho?: string[] }) => boolean | undefined | void } = {}) {
   try {
-    const res = await fetch(url, {
-      method,
-      headers: { "content-type": "application/json", "x-client-id": CLIENT },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    // Changes say which project they were made for: the server has one open project shared by every tab and
+    // window, and refuses (409, projectChanged) a change meant for a project another window has since left.
+    const headers: Record<string, string> = { "content-type": "application/json", "x-client-id": CLIENT };
+    if (method !== "GET" && ed.S?.id) headers["x-project-id"] = ed.S.id;
+    const res = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     const ct = res.headers.get("content-type") || "";
     const data = ct.includes("json") ? await res.json() : await res.text();
     if (!res.ok && onError?.(res.status, data)) return null;
+    // Background requests (selection sharing, measurements) caught by a switch aren't worth a toast.
+    if (res.status === 409 && data?.projectChanged && /^\/api\/(selection|measure)\b/.test(url)) return null;
     if (!res.ok) throw new Error(data.error || res.statusText);
     return data;
   } catch (err) {

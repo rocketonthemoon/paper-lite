@@ -40,7 +40,7 @@ func NewHandler(a *app.App) http.Handler {
 		log.Println("[weft] the editor UI isn't built yet (public/index.html is missing): run `npm run build`. The API and MCP work without it.")
 	}
 
-	return hostGuardMiddleware(a, mux)
+	return hostGuardMiddleware(a, projectGuard(a, mux))
 }
 
 func hostGuardMiddleware(a *app.App, next http.Handler) http.Handler {

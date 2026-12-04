@@ -1530,6 +1530,50 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await ui.evalJs(`document.activeElement?.blur(); true`);
   });
 
+  await t.test("one open project: stale-project writes are refused; text edits don't silently overwrite; agent undo is named", async () => {
+    const ab = await mcp(B, "create_artboard", { name: "Two windows", width: 600, height: 300 });
+    await mcp(B, "write_html", { parentId: ab.id, html: `<p data-name="Shared text" style="position:absolute;left:40px;top:40px;font-size:24px">Original</p>` });
+    const p = (await nodeBy((n) => n.name === "Shared text")).id;
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id="${p}"]'))`), "text on the canvas");
+
+    // A change sent for a project this tab no longer shows (another window switched) is refused, with a toast.
+    const v0 = (await state()).version;
+    const realId = await ui.evalJs("S.id");
+    await ui.evalJs(`S.id = "someone-elses-project"; true`);
+    await ui.evalJs(`api("PATCH", "/api/nodes/${p}", { name: "Should not land" }).then(() => true)`);
+    await ui.evalJs(`S.id = ${JSON.stringify(realId)}; true`);
+    assert.match(await ui.evalJs(`document.getElementById("toast").textContent`), /switched in another window/);
+    assert.equal((await state()).version, v0, "nothing changed on the server");
+
+    // Typing into a text layer while an agent rewrites it asks before replacing the agent's text.
+    await pick(ab.id);
+    await ui.key("2", 8);
+    await settle();
+    const r = await nodeRect(p);
+    await ui.click(r.cx, r.cy);
+    await ui.click(r.cx, r.cy, 2);
+    await waitFor(() => ui.evalJs("editingId"), "editing");
+    await ui.type("Mine");
+    await mcp(B, "set_text_content", { updates: [{ nodeId: p, text: "Theirs" }] });
+    await waitFor(async () => (await nodeBy((n) => n.id === p)).text === "Theirs", "agent's text on the server");
+    await waitFor(() => ui.evalJs(`S.nodes[${JSON.stringify(p)}].text === "Theirs"`), "agent's text reached the tab");
+    await ui.evalJs(`window.__confirms = []; window.confirm = (m) => { window.__confirms.push(m); return false; }; true`);
+    await ui.key("Enter");
+    await waitFor(() => ui.evalJs("window.__confirms.length === 1"), "asked before overwriting");
+    assert.match(await ui.evalJs("window.__confirms[0]"), /Someone else changed this text/);
+    await sleep(300);
+    assert.equal((await nodeBy((n) => n.id === p)).text, "Theirs", "declining keeps the other edit");
+    await ui.evalJs("delete window.confirm; true");
+
+    // Ctrl+Z right after an agent's edit says whose edit it undid.
+    await mcp(B, "rename_nodes", { updates: [{ nodeId: p, name: "Agent renamed" }] });
+    await waitFor(() => ui.evalJs(`window.weft.history.entries[window.weft.history.cursor]?.source === "mcp"`), "agent step is the latest");
+    await ui.evalJs("select(null)");
+    await ui.key("z", 2);
+    await waitFor(() => ui.evalJs(`/^Undid .*'s “/.test(document.getElementById("toast").textContent)`), "undo names the agent's step");
+    await waitFor(async () => (await nodeBy((n) => n.id === p)).name === "Shared text", "agent rename undone");
+  });
+
   await t.test("no runtime errors in the UI and none logged by the server", () => {
     assert.deepEqual(ui.errors, []);
     assert.doesNotMatch(srv.logs(), /TypeError|ReferenceError|\[weft\] (?!MCP)/);
