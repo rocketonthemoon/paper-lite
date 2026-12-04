@@ -60,6 +60,8 @@ npm ci
 npm run build:desktop    # outputs desktop/build/bin/weft.app (macOS) or desktop binary
 ```
 
+The desktop app needs no Chrome: MCP screenshots, audits and computed styles render in the operating system's built-in web engine, in a hidden window (WebKit on macOS 11+ and Linux, the same engine that draws your canvas). Set `WEFT_RENDERER=chrome` to render with headless Chrome instead.
+
 Installers come with every release: push a `v*` tag (or publish a GitHub release) and the [Release workflow](.github/workflows/release.yml) attaches a macOS `.dmg` (universal), a Windows `.msi` (x64) and a Linux `.deb` (amd64). Packaging sources are in [`desktop/packaging/`](desktop/packaging/). The installers are unsigned, so macOS Gatekeeper and Windows SmartScreen will warn on first launch.
 
 ## Connect an MCP client
@@ -227,7 +229,7 @@ Each project's checkpoints are commits in a git repo (`DATA_DIR/projects/<id>.gi
 | `CHROME_PATH` | auto-detected | Chrome/Chromium/`chrome-headless-shell` binary |
 | `RENDER_IDLE_MS` | `900000` (15 min) | How long headless Chrome stays running after the last screenshot / computed-styles call; starting it again takes ~0.5–1 s |
 | `CHROME_FLAGS` | empty (`--no-sandbox --disable-dev-shm-usage --disable-gpu` in Docker) | Extra Chrome flags, space-separated |
-| `WEFT_RENDERER` | on | `off` never starts headless Chrome. Screenshots then fail; `get_computed_styles`, layer boxes and `audit_artboard` are answered by an open editor tab when it shows the artboard |
+| `WEFT_RENDERER` | on | `off` never starts headless Chrome. Screenshots then fail; `get_computed_styles`, layer boxes and `audit_artboard` are answered by an open editor tab when it shows the artboard. In the desktop app, `chrome` renders with headless Chrome instead of the built-in web engine |
 | `TAB_MEASURE_MS` | `500` | `get_computed_styles` first asks open editor tabs, which already have the artboard laid out (a few ms, and no headless Chrome start). A tab answers only if it shows that artboard at the current version; otherwise, or after this long, headless Chrome measures. `0` always uses headless Chrome |
 | `PERSIST_THROTTLE_MS` | `300` | Edits apply in memory at once; disk writes are coalesced to at most one per this interval (`0` writes immediately). Pending writes are flushed on shutdown |
 | `WEFT_URL` | `http://localhost:3000/mcp` | Server URL used by `cmd/weft-stdio` |

@@ -68,13 +68,14 @@ jobs:
           cache: npm
 
       - name: Install Linux GTK / WebKitGTK dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config xvfb
 
       - name: Run go vet and tests for desktop module
         working-directory: desktop
         run: |
           go vet -tags webkit2_41 ./...
-          go test -tags webkit2_41 -race ./...
+          # Under a virtual display, so the built-in WebKitGTK renderer tests render for real.
+          xvfb-run -a go test -tags webkit2_41 -race ./...
           go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
       - name: Build UI & verify desktop binary compiles with embedded assets
@@ -84,6 +85,27 @@ jobs:
           node desktop/sync-assets.mjs
           go build -C desktop -tags webkit2_41 -o /tmp/weft-desktop-bin .
           rm -f /tmp/weft-desktop-bin
+
+  desktop-macos:
+    name: Desktop built-in WebKit renderer (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Vet and test the desktop module (WKWebView screenshots, audits, scripts)
+        working-directory: desktop
+        run: |
+          go vet ./...
+          go test -v ./nativerender/
+          go test ./...
 
   ui-and-e2e:
     name: Lint, Audit & Automated Tests

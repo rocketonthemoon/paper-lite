@@ -11,6 +11,7 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - "desktop/packaging/**"
+      - "desktop/nativerender/**"
       - "desktop/build/**"
       - "desktop/wails.json"
   workflow_dispatch:

@@ -54,6 +54,9 @@ type Config struct {
 	ChromePath        string
 	ChromeFlags       []string
 	RenderIdle        time.Duration
+	// NewRenderPage, when set, renders screenshots, audits and computed styles in this page instead of
+	// headless Chrome (the desktop app's built-in web engine). See renderer.Opts.NewPage.
+	NewRenderPage func(context.Context) (renderer.Page, error)
 	StaticFS          fs.FS
 	OnEvent           func(event string, data any)
 	// VerifySnapshots compares every incrementally published snapshot with a full deep clone and panics on
@@ -401,6 +404,7 @@ func New(cfg Config) (*App, error) {
 		ChromePath:   cfg.ChromePath,
 		ChromeFlags:  cfg.ChromeFlags,
 		IdleDuration: cfg.RenderIdle,
+		NewPage:      cfg.NewRenderPage,
 		ContentKey: func(ab string) (string, bool) {
 			doc := a.PublishedState()
 			if doc == nil {
