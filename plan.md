@@ -252,6 +252,8 @@ The server has **one global open project**. Every tab, every agent and the deskt
 11. **A recent workspace on an unplugged drive** (or a deleted one) fails only after the click. Mark missing entries in the picker (stat on open) and offer "Remove from list".
 12. The picker's Escape is blocked while `needsWorkspace` is set, which is correct. But if the default folder is not creatable on first run, the user is stuck with no escape. Show the error inline and keep "Choose another folder" enabled.
 
+> **Done notes:** item 4 shows one "Can't reach weft" notice (and "Connection is back") instead of a toast per failed edit; edits made while offline aren't queued for later, because replaying them blindly over whatever changed in the meantime could do more harm than the failed edit. Item 8 starts the new workspace before closing the open one, so the open one never goes away on a failed switch. Item 9 refuses the folder with a message that suggests a `weft` folder inside it, instead of a second dialog. Item 10's lock lives in `internal/wslock` and is taken by `App.Start`, so it also covers `npm start` and the CLI. Item 12 shows the error inside the picker.
+
 ---
 
 ## Order and dependencies

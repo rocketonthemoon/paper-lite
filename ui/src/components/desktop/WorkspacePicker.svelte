@@ -18,6 +18,7 @@
   const recents = $derived(settings?.recentWorkspaces ?? []);
   const defaultDir = $derived(settings?.defaultWorkspaceDir || "");
   const isRequired = $derived(Boolean(info?.needsWorkspace));
+  const missing = $derived(new Set(settings?.missingWorkspaces ?? []));
 
   async function pickFolder() {
     if (busy) return;
@@ -65,6 +66,10 @@
       </div>
     </div>
 
+    {#if ds.error}
+      <div class="ws-error" id="ws-error" role="alert">{ds.error}</div>
+    {/if}
+
     <div class="ws-actions-row">
       <button type="button" class="btn primary" id="ws-browse-btn" disabled={busy} onclick={pickFolder}>
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -98,8 +103,9 @@
         <div class="ws-recent-list">
           {#each recents as dir (dir)}
             {@const isCurrent = !isRequired && info.dataDir === dir}
-            <div class="ws-recent-item {isCurrent ? 'active' : ''}">
-              <button type="button" class="ws-recent-open" disabled={busy} onclick={() => openRecent(dir)} title={dir}>
+            {@const isMissing = !isCurrent && missing.has(dir)}
+            <div class="ws-recent-item {isCurrent ? 'active' : ''} {isMissing ? 'missing' : ''}">
+              <button type="button" class="ws-recent-open" disabled={busy || isMissing} onclick={() => openRecent(dir)} title={isMissing ? `${dir} can't be found. Reconnect its drive, or remove it from the list.` : dir}>
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                   <path d="M2.5 4.5A1.5 1.5 0 014 3h2.5l1.5 1.5H12A1.5 1.5 0 0113.5 6v6A1.5 1.5 0 0112 13.5H4A1.5 1.5 0 012.5 12V4.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
                 </svg>
@@ -109,6 +115,8 @@
                 </span>
                 {#if isCurrent}
                   <span class="ws-active-pill">Active</span>
+                {:else if isMissing}
+                  <span class="ws-missing-pill">Not found</span>
                 {/if}
               </button>
               {#if !isCurrent}

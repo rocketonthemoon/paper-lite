@@ -10,6 +10,8 @@ export type DesktopSettings = {
   lastWorkspaceDir?: string;
   recentWorkspaces: string[];
   autoOpenDefault: boolean;
+  // Recent folders that can't be found right now (an unplugged drive, a deleted folder); shown, never saved.
+  missingWorkspaces?: string[];
 };
 
 export type DesktopServerInfo = {
@@ -112,6 +114,7 @@ export function normalizeDesktopSettings(raw?: Partial<DesktopSettings> | null):
     ...(raw?.lastWorkspaceDir ? { lastWorkspaceDir: String(raw.lastWorkspaceDir) } : {}),
     recentWorkspaces: Array.isArray(raw?.recentWorkspaces) ? raw.recentWorkspaces.map(String).filter(Boolean) : [],
     autoOpenDefault: Boolean(raw?.autoOpenDefault),
+    ...(Array.isArray(raw?.missingWorkspaces) && raw.missingWorkspaces.length ? { missingWorkspaces: raw.missingWorkspaces.map(String) } : {}),
   };
 }
 

@@ -7,10 +7,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/rocketonthemoon/weft/internal/wslock"
 )
 
 func TestResolveDataDirPriority(t *testing.T) {
@@ -392,5 +395,74 @@ func TestDesktopAppGetSyncSnapshotLoadsMultiProjectWorkspace(t *testing.T) {
 	joined := strings.Join(names, ",")
 	if !strings.Contains(joined, "Alpha Landing") || !strings.Contains(joined, "Beta Portfolio") {
 		t.Fatalf("expected both seeded projects in snapshot, got %v", names)
+	}
+}
+
+// A switch to a folder that can't be opened (another weft window has it, or it's full of other files) leaves the
+// open workspace open and working, instead of closing it first and ending up with none.
+func TestFailedWorkspaceSwitchKeepsTheOpenOne(t *testing.T) {
+	staticFS := fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<!doctype html><title>weft</title>")}}
+	ws1 := filepath.Join(t.TempDir(), "ws1")
+	ws2 := filepath.Join(t.TempDir(), "ws2")
+	busy := t.TempDir()
+	if err := os.WriteFile(filepath.Join(busy, "report.docx"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d := NewDesktopApp(staticFS)
+	port := 0
+	if err := d.InitWithOptions(BackendOptions{SettingsPath: filepath.Join(t.TempDir(), "s.json"), PreferredPort: &port}); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Shutdown(t.Context())
+	info, err := d.SelectWorkspace(ws1)
+	if err != nil {
+		t.Fatalf("SelectWorkspace(ws1): %v", err)
+	}
+	stillOnWS1 := func(when string) {
+		t.Helper()
+		if got := d.GetServerInfo(); got.NeedsWorkspace || got.DataDir != ws1 {
+			t.Fatalf("%s: workspace = %+v, want ws1 still open", when, got)
+		}
+		resp, err := http.Get(info.PublicURL + "/api/state")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: GET /api/state = %d", when, resp.StatusCode)
+		}
+	}
+
+	// ws2 is open in another weft process.
+	if err := os.MkdirAll(ws2, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other, err := wslock.Acquire(ws2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.SelectWorkspace(ws2); err == nil || !strings.Contains(err.Error(), "another weft window") {
+		t.Fatalf("switch to a workspace open elsewhere: err = %v", err)
+	}
+	stillOnWS1("after a locked folder")
+	other.Release()
+
+	if _, err := d.SelectWorkspace(busy); err == nil || !strings.Contains(err.Error(), "other files") {
+		t.Fatalf("switch to a folder full of other files: err = %v", err)
+	}
+	stillOnWS1("after a folder with other files")
+
+	// The same process can't open ws1 a second time either (two desktop windows on one folder).
+	if _, err := wslock.Acquire(ws1); err == nil {
+		t.Fatal("the open workspace isn't locked")
+	}
+	if _, err := d.SelectWorkspace(ws2); err != nil {
+		t.Fatalf("switch to ws2 once it's free: %v", err)
+	}
+	if l, err := wslock.Acquire(ws1); err != nil {
+		t.Fatalf("ws1 still locked after switching away: %v", err)
+	} else {
+		l.Release()
 	}
 }

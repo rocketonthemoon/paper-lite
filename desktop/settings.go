@@ -17,6 +17,9 @@ type DesktopSettings struct {
 	LastWorkspaceDir    string   `json:"lastWorkspaceDir,omitempty"`
 	RecentWorkspaces    []string `json:"recentWorkspaces"`
 	AutoOpenDefault     bool     `json:"autoOpenDefault"`
+	// MissingWorkspaces lists the recent folders that can't be found right now (an unplugged drive, a deleted
+	// folder), so the picker can mark them. Worked out when settings are handed to the UI; never saved.
+	MissingWorkspaces []string `json:"missingWorkspaces,omitempty"`
 }
 
 func defaultSettingsPath() string {
@@ -152,7 +155,85 @@ func normalizeDesktopSettings(s DesktopSettings) DesktopSettings {
 		}
 	}
 	s.RecentWorkspaces = cleanRecent
+	s.MissingWorkspaces = nil
 	return s
+}
+
+// withMissing returns s with MissingWorkspaces filled in. It stats each recent folder, so call it without locks held.
+func withMissing(s DesktopSettings) DesktopSettings {
+	s.MissingWorkspaces = nil
+	for _, dir := range s.RecentWorkspaces {
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			s.MissingWorkspaces = append(s.MissingWorkspaces, dir)
+		}
+	}
+	return s
+}
+
+// checkWorkspaceChoice refuses folders that would make a poor workspace when the user picks one: the top of a
+// drive, the home folder itself, a folder inside another workspace, or a folder that already holds other files
+// (weft would scatter projects/, fonts/, assets/ and workspace.json among them). An empty or missing folder, or
+// an existing workspace, is fine.
+func checkWorkspaceChoice(dir string) error {
+	if filepath.Dir(dir) == dir {
+		return fmt.Errorf("%s is the top of a drive. Choose or create a folder for weft inside it", dir)
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" && sameDir(home, dir) {
+		return fmt.Errorf("Choose a folder inside your home folder, such as %s, not the home folder itself", filepath.Join(home, "weft"))
+	}
+	for p := filepath.Dir(dir); filepath.Dir(p) != p; p = filepath.Dir(p) {
+		if fileExists(filepath.Join(p, "workspace.json")) {
+			return fmt.Errorf("%s is inside the weft workspace %s. Open that folder instead", dir, p)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("can't read %s: %w", dir, err)
+	}
+	others := 0
+	for _, e := range entries {
+		switch name := e.Name(); {
+		case name == "workspace.json", name == "projects" && e.IsDir():
+			return nil // already a workspace
+		case strings.HasPrefix(name, "."), name == "desktop.ini", name == "Thumbs.db":
+			// hidden and system files don't count
+		default:
+			others++
+		}
+	}
+	if others > 0 {
+		return fmt.Errorf("%s already has other files in it. Choose an empty folder or a weft workspace, or make a new folder such as %s", dir, filepath.Join(dir, "weft"))
+	}
+	return nil
+}
+
+func sameDir(a, b string) bool {
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	if errA == nil && errB == nil {
+		return os.SameFile(ia, ib)
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+func fileExists(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && !info.IsDir()
+}
+
+// checkWritable creates and removes a file in dir: a read-only folder (a mounted disk image, a locked network
+// share) fails here, before the open workspace is closed, instead of halfway through the switch.
+func checkWritable(dir string) error {
+	f, err := os.CreateTemp(dir, ".weft-write-test-*")
+	if err != nil {
+		return fmt.Errorf("can't save in %s: %w", dir, err)
+	}
+	name := f.Name()
+	_ = f.Close()
+	return os.Remove(name)
 }
 
 func cloneDesktopSettings(s DesktopSettings) DesktopSettings {

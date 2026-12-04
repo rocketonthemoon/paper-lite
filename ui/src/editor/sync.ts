@@ -1,9 +1,10 @@
 // Live sync and the right panel: the SSE connection (state patches, history, projects, presence, comments,
 // fonts, focus), the right panel tabs, and window.weft, the bridge the Svelte components read.
+import { store } from "../lib/storage.ts";
 import { desktopAppBindings, folderDisplayName, isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { answerMeasure } from "./measure.ts";
-import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, toast, viewKey, world } from "./core.ts";
+import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, setOnline, toast, viewKey, world } from "./core.ts";
 import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, render, renderLayers, resolveVars, rootOf, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel } from "./inspector.ts";
 import { createNode, select, shareSelection, toggleSelected } from "./selection.ts";
@@ -34,6 +35,7 @@ import {
 // The undo history and checkpoints as the server sends them (GET /api/history and the "history" event).
 let hist: import("../lib/types.ts").HistoryState = { entries: [], cursor: -1, limit: 60, checkpoints: [] };
 let activeES: EventSource | null = null;
+export const currentEventSource = () => activeES;
 let syncGen = 0;
 let firstProjects = true;
 let fontsCssLoaded = false;
@@ -59,7 +61,7 @@ function applyState(source: string, state: import("./state.ts").Doc) {
   flushViewSave();
   if (prevProject && prevProject !== ed.S.id) expanded.clear();
   ed.sel = null; ed.hoverId = null; ed.pendingSel = ed.pendingSel && ed.S.nodes[ed.pendingSel] ? ed.pendingSel : null;
-  const saved = parseStored(localStorage.getItem(viewKey() ?? ""), isSavedView);
+  const saved = parseStored(store.get(viewKey() ?? ""), isSavedView);
   if (saved) ed.view = saved;
   applyView();
   render();
@@ -283,7 +285,7 @@ export function resetSyncState() {
 export function setRightTab(tab: string) {
   if (!$("#right-tabs").querySelector(`[data-tab="${CSS.escape(tab)}"]`)) tab = "design";
   ed.rightTab = tab;
-  localStorage.setItem("weft:right-tab", tab);
+  store.set("weft:right-tab", tab);
   for (const b of ($("#right-tabs").children as HTMLCollectionOf<HTMLElement>)) {
     b.classList.toggle("on", b.dataset.tab === tab);
     b.setAttribute("aria-selected", String(b.dataset.tab === tab));
@@ -351,14 +353,38 @@ export function connect() {
   const eventsUrl = isDesktop() ? `${publicOrigin()}/events?role=editor` : "/events?role=editor";
   const es = new EventSource(eventsUrl); // editor tabs also measure layers for get_computed_styles
   activeES = es;
-  es.addEventListener("open", () => { live.classList.add("live"); $("#live-text").textContent = "Live · synced"; if (ed.S) shareSelection(); });
-  es.addEventListener("error", () => { live.classList.remove("live"); $("#live-text").textContent = "Reconnecting…"; });
+  clearTimeout(reconnectTimer);
+  es.addEventListener("open", () => {
+    reconnectDelay = RECONNECT_MIN_MS;
+    live.classList.add("live"); $("#live-text").textContent = "Live · synced";
+    setOnline(true);
+    if (ed.S) shareSelection();
+  });
+  es.addEventListener("error", () => {
+    if (myGen !== syncGen) return;
+    live.classList.remove("live");
+    if (es.readyState !== EventSource.CLOSED) { $("#live-text").textContent = "Reconnecting…"; return; }
+    // The browser gives up for good when /events answers with an error status (a 403 after the address
+    // changed, a restarted server mid-upgrade). Start a new connection ourselves, backing off up to 30s.
+    const wait = reconnectDelay;
+    reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS);
+    $("#live-text").textContent = `Disconnected · retrying in ${Math.round(wait / 1000)}s`;
+    reconnectTimer = setTimeout(() => { if (myGen === syncGen) connect(); }, wait);
+  });
   for (const name of ["state", "patch", "history", "projects", "activity", "fonts", "measure", "presence", "comments", "focus"]) {
     es.addEventListener(name, (ev) => {
-      handleServerEvent(name, JSON.parse(ev.data), myGen);
+      let data: unknown;
+      try { data = JSON.parse(ev.data); } catch (err) {
+        console.warn(`[weft] ignored a malformed "${name}" event`, err); // one bad frame mustn't stop the rest
+        return;
+      }
+      handleServerEvent(name, data, myGen);
     });
   }
 }
+const RECONNECT_MIN_MS = 1000, RECONNECT_MAX_MS = 30_000;
+let reconnectDelay = RECONNECT_MIN_MS;
+let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
 // Listeners and initial state; ./index.ts runs each module's setup() once, in startup order.
 // Bridge to the Svelte components in ui/src (loaded after this script): helpers they call and live data they

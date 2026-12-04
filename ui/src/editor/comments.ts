@@ -1,5 +1,6 @@
 // Comments on the canvas: pins and the thread popover (../components/comments), the Comments tab's rows, and
 // following the agent (Follow agent button, clicking an agent's cursor).
+import { store } from "../lib/storage.ts";
 import { ed } from "./state.ts";
 import { $, nodeOf, ago, api, clock, commentThreadEl, commentsPanelEl, elOf, plural, stage, toast } from "./core.ts";
 import { commentPageId, commentPinMap, iconFor, pageCommentsList, rectOnStage, render, renderLayers } from "./render.ts";
@@ -17,7 +18,7 @@ let activePinSnapshot: CommentPinItem[] | null = null;
 const followBtn = $("#follow-agent-btn");
 export function setFollowAgent(on: boolean, notify: boolean = false) {
   ed.followAgent = Boolean(on);
-  localStorage.setItem("weft:follow-agent", ed.followAgent ? "1" : "0");
+  store.set("weft:follow-agent", ed.followAgent ? "1" : "0");
   followBtn.classList.toggle("follow-on", ed.followAgent);
   followBtn.setAttribute("aria-pressed", String(ed.followAgent));
   if (notify && !ed.followAgent) toast("Follow agent paused");

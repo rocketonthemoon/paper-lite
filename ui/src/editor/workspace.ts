@@ -31,8 +31,13 @@ export function desktopStateModel() {
     pickerOpen: ed.workspacePickerOpen,
     settingsOpen: ed.desktopSettingsOpen,
     pickerBusy: false,
+    error: pickerError,
   };
 }
+
+// Why the last folder couldn't be opened, shown in the picker itself: on first run there's no editor behind it
+// for a toast to explain anything, and the user needs to pick another folder.
+let pickerError = "";
 
 export function syncWorkspaceUI() {
   workspacePickerEl.hidden = !ed.workspacePickerOpen;
@@ -186,6 +191,7 @@ export async function chooseWorkspaceFolder(dir: string): Promise<boolean> {
   if (!isDesktop()) return false;
   const clean = String(dir || "").trim();
   if (!clean) return false;
+  pickerError = "";
   try {
     const info = await desktopAppBindings()?.SelectWorkspace?.(clean);
     if (!info) return false;
@@ -193,7 +199,9 @@ export async function chooseWorkspaceFolder(dir: string): Promise<boolean> {
     await refreshDesktopSettings();
     return true;
   } catch (err) {
-    toast(errMsg(err), { ms: 4500 });
+    pickerError = errMsg(err);
+    toast(pickerError, { ms: 4500 });
+    syncWorkspaceUI();
     return false;
   }
 }

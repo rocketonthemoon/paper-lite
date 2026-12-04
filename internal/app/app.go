@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -33,6 +34,7 @@ import (
 	"github.com/rocketonthemoon/weft/internal/projects"
 	"github.com/rocketonthemoon/weft/internal/renderer"
 	"github.com/rocketonthemoon/weft/internal/types"
+	"github.com/rocketonthemoon/weft/internal/wslock"
 )
 
 // DefaultProjectColors matches PROJECT_COLORS in server/index.ts.
@@ -69,6 +71,7 @@ type tabMeasureWaiter struct {
 // components, comments, export/preview pipelines, headless renderer, and SSE hub.
 type App struct {
 	cfg          Config
+	wsLock       *wslock.Lock // held from Start to Shutdown: one process per workspace folder
 	allowedHosts map[string]struct{}
 
 	SSE           *SSEHub
@@ -463,7 +466,23 @@ func (a *App) OriginAllowed(origin string) (allowed bool, badOrigin bool) {
 }
 
 // Start loads fonts, assets, and workspace from DataDir and starts the presence expiry loop.
-func (a *App) Start(ctx context.Context) error {
+func (a *App) Start(ctx context.Context) (err error) {
+	if a.cfg.DataDir != "" {
+		if err := os.MkdirAll(a.cfg.DataDir, 0o755); err != nil {
+			return err
+		}
+		lock, err := wslock.Acquire(a.cfg.DataDir)
+		if err != nil {
+			return err
+		}
+		a.wsLock = lock
+		defer func() {
+			if err != nil {
+				a.wsLock.Release()
+				a.wsLock = nil
+			}
+		}()
+	}
 	if err := a.Fonts.Load(); err != nil {
 		return err
 	}
@@ -471,7 +490,7 @@ func (a *App) Start(ctx context.Context) error {
 		return err
 	}
 	a.docMu.Lock()
-	err := a.Projects.LoadWorkspace(ctx)
+	err = a.Projects.LoadWorkspace(ctx)
 	if err == nil {
 		var firstReal string
 		for _, p := range a.Projects.GetWorkspaceProjects() {
@@ -502,6 +521,8 @@ func (a *App) Shutdown(context.Context) error {
 	errFlush := a.Projects.FlushWrites()
 	a.History.Close()
 	errProj := a.Projects.Close()
+	a.wsLock.Release() // after the last write
+	a.wsLock = nil
 	if errFlush != nil {
 		return errFlush
 	}

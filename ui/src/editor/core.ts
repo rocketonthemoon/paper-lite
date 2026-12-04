@@ -1,5 +1,6 @@
 // Shared basics: tag sets, DOM handles and helpers ($, px, num, elOf…), formatting (clock, ago, plural), the
 // server API wrapper (api, patch) with its error toasts, and the snap-to-grid / smart-guides toggles.
+import { store } from "../lib/storage.ts";
 import { ed } from "./state.ts";
 
 const CLIENT = Math.random().toString(36).slice(2);
@@ -10,12 +11,12 @@ export const GRID = 8;
 // removes `oldKey`, and returns the new value. After the first run per key
 // `oldKey` is gone, so subsequent calls are plain reads.
 export function migrateLSKey(newKey: string, oldKey: string): string | null {
-  const cur = localStorage.getItem(newKey);
+  const cur = store.get(newKey);
   if (cur !== null) return cur;
-  const old = localStorage.getItem(oldKey);
+  const old = store.get(oldKey);
   if (old === null) return null;
-  localStorage.setItem(newKey, old);
-  localStorage.removeItem(oldKey);
+  store.set(newKey, old);
+  store.remove(oldKey);
   return old;
 }
 export const TEXT_TAGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "span", "strong", "em", "small", "label", "a", "button", "li", "figcaption"]);
@@ -40,7 +41,7 @@ export function parseStored<T>(raw: string | null, valid: (v: unknown) => v is T
 }
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 export const expanded: Set<string> = new Set(parseStored(migrateLSKey("weft:expanded", "paper-lite:expanded"), isStringArray) ?? []);
-export const saveExpanded = () => localStorage.setItem("weft:expanded", JSON.stringify([...expanded].slice(-400)));
+export const saveExpanded = () => store.set("weft:expanded", JSON.stringify([...expanded].slice(-400)));
 export { clock, stamp, fullStamp } from "./time.ts";
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -137,7 +138,25 @@ let leaving = false;
 export function setLeaving(on: boolean) { leaving = on; }
 
 // `onError(status, data)`: handle an error response yourself (return true) instead of the default toast.
-export async function api(method: string, url: string, body?: unknown, { onError }: { onError?: (status: number, data: { error?: string, needsRestore?: boolean, othersEdits?: number, othersWho?: string[] }) => boolean | undefined | void } = {}) {
+// Requests that do real work on the server (exports, git, checkpoints, imports, fetching fonts or images) get
+// longer than ordinary edits before they're given up on.
+const SLOW_ROUTE = /^\/api\/(export|git|checkpoints|fonts\/google|projects|assets|audit)\b/;
+export const API_TIMEOUT_MS = 30_000, SLOW_API_TIMEOUT_MS = 300_000;
+// The last error api() reported, for callers that add context to it ("Move not saved: …").
+export let lastApiError = "";
+
+// Connection state: while the server can't be reached, failed requests say so once instead of toasting per edit.
+let offline = false;
+export function setOnline(up: boolean) {
+  if (up === !offline) return;
+  offline = !up;
+  if (offline) toast("Can't reach weft. Changes aren't being saved until the connection is back.", { ms: 8000 });
+  else toast("Connection is back");
+}
+export const isOffline = () => offline;
+
+export async function api(method: string, url: string, body?: unknown, { onError, timeoutMs }: { onError?: (status: number, data: { error?: string, needsRestore?: boolean, othersEdits?: number, othersWho?: string[] }) => boolean | undefined | void, timeoutMs?: number } = {}) {
+  lastApiError = "";
   try {
     // Changes say which project they were made for: the server has one open project shared by every tab and
     // window, and refuses (409, projectChanged) a change meant for a project another window has since left.
@@ -146,9 +165,19 @@ export async function api(method: string, url: string, body?: unknown, { onError
     const write = method !== "GET";
     if (write) pendingWrites++;
     let res: Response;
+    // A request the server never answers (paused in a debugger, a sleeping laptop, a stuck proxy) would leave
+    // its button and every in-flight guard waiting forever.
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs ?? (SLOW_ROUTE.test(url) ? SLOW_API_TIMEOUT_MS : API_TIMEOUT_MS));
     try {
-      res = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), keepalive: leaving && write });
+      res = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), keepalive: leaving && write, signal: ctl.signal });
+    } catch (err) {
+      if (ctl.signal.aborted) throw new Error("weft didn't answer in time. Try again.", { cause: err });
+      // fetch rejects (TypeError) only when the request never got an answer: the server is down or unreachable.
+      if (!navigator.onLine || offline) { setOnline(false); lastApiError = "offline"; return null; }
+      throw new Error("Can't reach weft. Is it still running?", { cause: err });
     } finally {
+      clearTimeout(timer);
       if (write) pendingWrites--;
     }
     const ct = res.headers.get("content-type") || "";
@@ -159,7 +188,8 @@ export async function api(method: string, url: string, body?: unknown, { onError
     if (!res.ok) throw new Error(data.error || res.statusText);
     return data;
   } catch (err) {
-    toast(errMsg(err));
+    lastApiError = errMsg(err);
+    toast(lastApiError);
     return null;
   }
 }
@@ -190,7 +220,7 @@ export function setSnap(on: boolean) {
   snapBtn.classList.toggle("snap-on", snapInput.checked);
   snapBtn.setAttribute("aria-pressed", String(snapInput.checked));
   app.classList.toggle("grid-on", snapInput.checked);
-  localStorage.setItem("weft:snap", snapInput.checked ? "1" : "0");
+  store.set("weft:snap", snapInput.checked ? "1" : "0");
 }
 
 export const smartGuidesInput = $input("#smart-guides"), guidesBtn = $("#guides-btn");
@@ -199,14 +229,16 @@ export function setSmartGuides(on: boolean) {
   ed.smartGuides = smartGuidesInput.checked;
   guidesBtn.classList.toggle("snap-on", ed.smartGuides);
   guidesBtn.setAttribute("aria-pressed", String(ed.smartGuides));
-  localStorage.setItem("weft:smart-guides", ed.smartGuides ? "1" : "0");
+  store.set("weft:smart-guides", ed.smartGuides ? "1" : "0");
   if (ed.S) window.weft?.events.dispatchEvent(new CustomEvent("inspector", { detail: { force: false } }));
 }
 
 // Listeners and initial state; ./index.ts runs each module's setup() once, in startup order.
 export function setup() {
+  window.addEventListener("offline", () => setOnline(false));
+  window.addEventListener("online", () => setOnline(true));
   setSnap(migrateLSKey("weft:snap", "paper-lite:snap") === "1");
   snapBtn.addEventListener("click", () => { setSnap(!snapInput.checked); toast(snapInput.checked ? "Snap 8px on" : "Snap 8px off"); });
-  setSmartGuides(localStorage.getItem("weft:smart-guides") !== "0");
+  setSmartGuides(store.get("weft:smart-guides") !== "0");
   guidesBtn.addEventListener("click", () => { setSmartGuides(!ed.smartGuides); toast(ed.smartGuides ? "Smart guides on" : "Smart guides off"); });
 }

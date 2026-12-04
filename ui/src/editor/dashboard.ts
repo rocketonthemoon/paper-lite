@@ -1,5 +1,6 @@
 // Dashboard (all projects): its header (search, sort, view), the card menu and dialog, and project thumbnails.
 // The grid, recent list and activity feed are ../components/dashboard/*.svelte.
+import { store } from "../lib/storage.ts";
 import { WeftRootCss } from "../lib/root-css.ts";
 import { publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
@@ -259,7 +260,7 @@ export function setup() {
   $("#dash-sort").addEventListener("change", (e) => { dashSort = (e.target as HTMLSelectElement).value; renderDashboard(); });
   (document.querySelectorAll("[data-dash-view]") as NodeListOf<HTMLElement>).forEach((b) => b.addEventListener("click", () => {
     dashView = b.dataset.dashView ?? dashView;
-    localStorage.setItem("weft:dash-view", dashView);
+    store.set("weft:dash-view", dashView);
     applyDashViewSeg();
     renderDashboard();
   }));
