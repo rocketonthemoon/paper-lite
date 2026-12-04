@@ -25,6 +25,8 @@ import Toast from "./components/Toast.svelte";
 import RootVars from "./components/RootVars.svelte";
 import DashMenu from "./components/dashboard/DashMenu.svelte";
 import DashDialog from "./components/dashboard/DashDialog.svelte";
+import WorkspacePicker from "./components/desktop/WorkspacePicker.svelte";
+import DesktopSettingsModal from "./components/desktop/DesktopSettingsModal.svelte";
 
 // Every mount point is in ui/index.html (test/lint.ts checks the ids exist).
 const byId = (id: string) => (document.getElementById(id) as HTMLElement);
@@ -52,6 +54,8 @@ mount(Toast, { target: byId("toast") });
 mount(RootVars, { target: byId("root-vars") });
 mount(DashMenu, { target: byId("dash-menu") });
 mount(DashDialog, { target: byId("dash-modal") });
+mount(WorkspacePicker, { target: byId("workspace-picker") });
+mount(DesktopSettingsModal, { target: byId("desktop-settings-modal") });
 
 // The editor engine (src/editor) starts first (this module loads after it), so it may already have sent data, or the user may
 // have opened the palette, before these components listened. Replay the current state now.
@@ -73,3 +77,4 @@ if (!byId("export-menu").hidden) replay("export-menu");
 replay("comment-pins");
 replay("comment-thread");
 if (!byId("cmdk").hidden) replay("cmdk-open");
+replay("desktop-state");

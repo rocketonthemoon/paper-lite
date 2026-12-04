@@ -103,6 +103,79 @@
   #app.ui-hidden #stage { border-radius: 0; }
   #app.ui-hidden .panel, #app.ui-hidden #topbar { visibility: hidden; overflow: hidden; padding: 0; border-width: 0; }
   @media (max-width: 1180px) { #app { grid-template-columns: 224px minmax(0, 1fr) 268px; } }
+  .dash-workspace-card {
+    display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 12px; flex-shrink: 0;
+  }
+  .dash-ws-top { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+  .dash-ws-top svg { color: var(--muted); }
+  .dash-ws-top strong { margin-left: auto; color: var(--ink); font-size: 12px; max-width: 128px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dash-ws-path { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; word-break: normal; }
+  .dash-ws-acts { display: flex; gap: 6px; }
+  .dash-ws-acts .btn { flex: 1; min-width: 0; height: 28px; padding: 0 8px; font-size: 11.5px; }
+  #workspace-picker, #desktop-settings-modal {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.36); backdrop-filter: blur(4px);
+    display: grid; place-items: center; padding: 16px;
+  }
+  #workspace-picker { z-index: 51; }
+  #desktop-settings-modal { z-index: 53; }
+  .desktop-dialog {
+    width: 100%; max-width: 500px; background: var(--pop); border: 1px solid var(--line-2);
+    border-radius: 16px; padding: 22px; box-shadow: var(--shadow-float);
+    display: flex; flex-direction: column; gap: 16px; max-height: calc(100vh - 32px); overflow: auto;
+  }
+  .desktop-dialog-head { display: flex; align-items: flex-start; gap: 12px; }
+  .desktop-dialog-logo { flex-shrink: 0; border-radius: 9px; }
+  .desktop-dialog-copy { flex: 1; min-width: 0; }
+  .desktop-dialog-copy h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--text); }
+  .desktop-dialog-copy p { margin: 4px 0 0; font-size: 13px; color: var(--text-3); line-height: 1.5; }
+  .ws-actions-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ws-actions-row .btn { flex: 1 1 180px; height: 36px; border-radius: 10px; font-size: 13px; }
+  .ws-default-bar {
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px;
+    background: var(--surface-2); border: 1px solid var(--line);
+  }
+  .ws-default-label { font-size: 11px; font-weight: 600; color: var(--muted); flex-shrink: 0; }
+  .ws-default-path {
+    flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 11px; color: var(--text-2);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .ws-recent-wrap { display: flex; flex-direction: column; gap: 6px; }
+  .ws-recent-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .ws-recent-list { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow: auto; }
+  .ws-recent-item {
+    display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 4px;
+    border-radius: 10px; border: 1px solid var(--line); background: var(--panel);
+  }
+  .ws-recent-item.active { border-color: var(--accent); background: var(--accent-fill); }
+  .ws-recent-open {
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 6px;
+    border: 0; background: none; text-align: left; cursor: pointer; border-radius: 7px;
+  }
+  .ws-recent-open:hover:not(:disabled) { background: var(--fill); }
+  .ws-recent-item.active .ws-recent-open:hover:not(:disabled) { background: transparent; }
+  .ws-recent-open svg { color: var(--muted); flex-shrink: 0; }
+  .ws-recent-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .ws-recent-text strong { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ws-recent-text span { font-family: var(--font-mono); font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ws-active-pill { font-size: 11px; font-weight: 600; color: var(--accent-text); background: #fff; border-radius: 999px; padding: 2px 8px; flex-shrink: 0; }
+  .ws-recent-remove { flex-shrink: 0; }
+  .ws-recent-empty { padding: 14px 12px; border-radius: 10px; border: 1px dashed var(--line-3); background: var(--surface-2); font-size: 12px; color: var(--muted); line-height: 1.45; }
+  .desktop-dialog-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+  .desktop-dialog-foot .btn { height: 34px; padding: 0 14px; border-radius: 10px; font-size: 13px; }
+  .desktop-dialog-foot .btn.subtle { margin-right: auto; }
+  .settings-section { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .settings-label { font-size: 12px; font-weight: 600; color: var(--text); }
+  .settings-path-row { display: flex; gap: 8px; align-items: center; }
+  .settings-path-fld { flex: 1; min-width: 0; height: 36px; background: var(--panel); border: 1px solid var(--line-2); }
+  .settings-path-fld input { font-family: var(--font-mono); font-size: 12px; }
+  .settings-path-row .btn { height: 36px; border-radius: 8px; flex-shrink: 0; }
+  .settings-sub-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .settings-check { align-items: flex-start; gap: 10px; color: var(--text); }
+  .settings-check input { margin-top: 2px; }
+  .settings-check strong { display: block; font-size: 13px; font-weight: 600; color: var(--text); }
+  .settings-current-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .settings-current-links { display: inline-flex; align-items: center; gap: 10px; }
   @media (max-width: 900px) { #app { grid-template-columns: 196px minmax(0, 1fr) 236px; gap: 8px; padding: 8px; } }
 
   .panel {
@@ -644,7 +717,7 @@
   #zoom-menu kbd { border: 0; padding: 0; background: none; }
 
   #toast {
-    position: fixed; right: 312px; top: 72px; z-index: 54; display: flex; align-items: center; gap: 10px;
+    position: fixed; right: 312px; top: 72px; z-index: 60; display: flex; align-items: center; gap: 10px;
     background: var(--ink); color: #fff; padding: 10px 14px; border-radius: 12px;
     box-shadow: var(--shadow-float); font-size: 13px; font-weight: 500;
     opacity: 0; transform: translateY(-4px); transition: opacity 0.18s, transform 0.18s; pointer-events: none; white-space: nowrap;
@@ -1494,6 +1567,19 @@
       <div class="dash-recent-h" id="dash-recent-h">Recent</div>
       <div id="dash-recent-list"></div>
     </div>
+    <div class="dash-workspace-card" id="dash-workspace-card" hidden>
+      <div class="dash-ws-top">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 4.5A1.5 1.5 0 014 3h2.5l1.5 1.5H12A1.5 1.5 0 0113.5 6v6A1.5 1.5 0 0112 13.5H4A1.5 1.5 0 012.5 12V4.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+        <span>Workspace</span>
+        <strong id="dash-workspace-name"></strong>
+      </div>
+      <div class="mono dash-ws-path" id="dash-workspace-path"></div>
+      <div class="dash-ws-acts">
+        <button type="button" class="btn" id="dash-switch-workspace">Switch…</button>
+        <button type="button" class="btn" id="dash-open-workspace">Reveal</button>
+        <button type="button" class="btn" id="dash-workspace-settings">Settings</button>
+      </div>
+    </div>
     <div class="dash-mcp-card">
       <div class="dash-mcp-top"><span class="live-dot"></span><span>MCP server</span><span class="st">Connected</span></div>
       <div class="mono" id="dash-mcp-url"></div>
@@ -1528,6 +1614,8 @@
 </section>
 <div id="dash-menu" class="menu" role="menu" hidden></div>
 <div id="dash-modal" role="dialog" aria-modal="true" hidden></div>
+<div id="workspace-picker" role="dialog" aria-modal="true" aria-label="Choose workspace folder" hidden></div>
+<div id="desktop-settings-modal" role="dialog" aria-modal="true" aria-label="Desktop settings" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script type="module" src="/src/main.ts"></script>

@@ -1,6 +1,6 @@
 // Startup: the editor's initial state, the live connection, drag and resize (interact.js), and the read-only
 // handles the browser tests and the devtools console use.
-import { initRuntime, isDesktop } from "../lib/desktop.ts";
+import { initRuntime, isDesktop, normalizeDesktopSettings, type DesktopServerInfo, type DesktopSettings } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { api, app, stage, toast } from "./core.ts";
 import { applyView, flushViewSave, render, updateOverlay } from "./render.ts";
@@ -10,6 +10,14 @@ import { setupInteract } from "./drag.ts";
 import { dashEl, openDashboard, promptNewProject, renderDashboard } from "./dashboard.ts";
 import { connect, setRightTab } from "./sync.ts";
 import { openNewComment, renderCommentPins } from "./comments.ts";
+import {
+  handleSettingsChanged,
+  handleWorkspaceChanged,
+  markInitialWorkspaceConnected,
+  openDesktopSettings,
+  openWorkspacePicker,
+  syncWorkspaceUI,
+} from "./workspace.ts";
 
 // Listeners and initial state; ./index.ts runs each module's setup() once, in startup order.
 export function setup() {
@@ -20,11 +28,43 @@ export function setup() {
     window.runtime?.EventsOn?.("desktop:toast", (msg) => {
       if (typeof msg === "string" && msg) toast(msg, { ms: 5000 });
     });
-    window.runtime?.EventsOn?.("desktop:open-dashboard", () => openDashboard(true));
-    window.runtime?.EventsOn?.("desktop:new-project", () => promptNewProject());
+    window.runtime?.EventsOn?.("desktop:open-dashboard", () => {
+      if (!ed.desktopInfo.needsWorkspace) openDashboard(true);
+    });
+    window.runtime?.EventsOn?.("desktop:new-project", () => {
+      if (!ed.desktopInfo.needsWorkspace) promptNewProject();
+    });
+    window.runtime?.EventsOn?.("desktop:open-workspace-picker", () => openWorkspacePicker(true));
+    window.runtime?.EventsOn?.("desktop:open-settings", () => openDesktopSettings(true));
+    window.runtime?.EventsOn?.("desktop:workspace-changed", (payload) => {
+      if (!payload || typeof payload !== "object") return;
+      const p = payload as { server?: Partial<DesktopServerInfo>, settings?: Partial<DesktopSettings> };
+      handleWorkspaceChanged(p.server ?? (payload as Partial<DesktopServerInfo>), p.settings ?? null);
+    });
+    window.runtime?.EventsOn?.("desktop:settings-changed", (payload) => {
+      if (!payload || typeof payload !== "object") return;
+      handleSettingsChanged(payload as Partial<DesktopSettings>);
+    });
     void initRuntime().then((info) => {
+      if (info) {
+        ed.desktopInfo = {
+          publicUrl: info.publicUrl,
+          mcpUrl: info.mcpUrl,
+          dataDir: info.dataDir || "",
+          needsWorkspace: Boolean(info.needsWorkspace),
+        };
+        if (info.settings) {
+          ed.desktopSettings = normalizeDesktopSettings(info.settings);
+        }
+      }
+      if (info?.needsWorkspace) {
+        ed.workspacePickerOpen = true;
+        syncWorkspaceUI();
+        return;
+      }
+      markInitialWorkspaceConnected(ed.desktopInfo.dataDir);
+      syncWorkspaceUI();
       connect();
-      if (!info) return;
       if (ed.S) render();
       if (!dashEl.hidden) renderDashboard();
     });
@@ -32,7 +72,7 @@ export function setup() {
     connect();
   }
   // Opened at /#dashboard: show it once everything above (including window.weft) is set up.
-  if (location.hash === "#dashboard") openDashboard(true);
+  if (location.hash === "#dashboard" && !isDesktop()) openDashboard(true);
   document.fonts?.ready.then(updateOverlay);
   window.addEventListener("pagehide", flushViewSave);
   setupInteract();

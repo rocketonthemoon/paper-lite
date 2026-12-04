@@ -16,6 +16,10 @@ export const dashEl = $("#dashboard"), dashContent = $("#dash-content"), dashMen
 let dashQuery = "", dashSort = "updated", dashView = migrateLSKey("weft:dash-view", "paper-lite:dash-view") || "grid";
 const dashPreviews: Map<string, { key: string, data: PreviewData }> = new Map();
 
+export function clearDashPreviews() {
+  dashPreviews.clear();
+}
+
 const applyDashViewSeg = () => (document.querySelectorAll("[data-dash-view]") as NodeListOf<HTMLElement>).forEach((b) => b.classList.toggle("on", b.dataset.dashView === dashView));
 
 function closeDashMenu() {

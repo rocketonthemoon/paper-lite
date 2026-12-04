@@ -1,6 +1,7 @@
 // Editor state shared by the modules in this folder: one object, so any module can update it (an imported `let`
 // can't be assigned). State only one module uses stays in that module.
 import type { Doc, Comment, Font as FontEntry } from "../lib/types.ts";
+import type { DesktopServerInfo, DesktopSettings } from "../lib/desktop.ts";
 import type { DistanceGuide, GapGuide, SnapLine } from "./align.ts";
 export type { Doc, Comment, FontEntry };
 export type ProjectRow = import("../lib/types.ts").ProjectMeta & { active?: boolean, agentEditing?: boolean };
@@ -70,4 +71,9 @@ export const ed = {
   dashModalOpts: (null) as DashModalOpts | null,
   rightTab: localStorage.getItem("weft:right-tab") || "design",
   renderRightPanels: (null) as (() => void) | null, // extended by later tabs (comments)
+  // Desktop-only workspace/settings state (ignored when !isDesktop()).
+  desktopInfo: ({ publicUrl: "", mcpUrl: "", dataDir: "", needsWorkspace: false }) as DesktopServerInfo,
+  desktopSettings: (null) as DesktopSettings | null,
+  workspacePickerOpen: false,
+  desktopSettingsOpen: false,
 };

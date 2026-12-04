@@ -338,3 +338,64 @@ test("ui desktop bridge: detects Wails environment and resolves public origin cl
   assert.equal(publicOrigin(wailsHostWin), "http://127.0.0.1:4001");
   setRuntimePublicUrl("");
 });
+
+test("ui desktop helpers: parses workspace names, normalizes settings, and handles needsWorkspace runtime", async () => {
+  const { folderDisplayName, normalizeDesktopSettings, desktopAppBindings, initRuntime, setRuntimePublicUrl } = await import("../ui/src/lib/desktop.ts");
+
+  assert.equal(folderDisplayName("/Users/alex/Documents/Weft"), "Weft");
+  assert.equal(folderDisplayName("C:\\Users\\alex\\DesignWork\\"), "DesignWork");
+  assert.equal(folderDisplayName(""), "");
+
+  assert.deepEqual(normalizeDesktopSettings({
+    defaultWorkspaceDir: "/tmp/ws",
+    recentWorkspaces: ["/tmp/a", "", "/tmp/b"],
+    autoOpenDefault: true,
+  }), {
+    defaultWorkspaceDir: "/tmp/ws",
+    recentWorkspaces: ["/tmp/a", "/tmp/b"],
+    autoOpenDefault: true,
+  });
+
+  const fakeWin = {
+    location: { hostname: "wails.localhost", origin: "wails://wails.localhost" },
+    go: {
+      main: {
+        DesktopApp: {
+          SelectWorkspace: async () => ({ publicUrl: "http://127.0.0.1:4100", mcpUrl: "http://127.0.0.1:4100/mcp", dataDir: "/tmp/ws", needsWorkspace: false }),
+          GetSyncSnapshot: async () => ({ state: { source: "init", state: null }, projects: { projects: [] } }),
+        },
+      },
+    },
+  };
+  assert.ok(desktopAppBindings(fakeWin)?.SelectWorkspace);
+  assert.ok(desktopAppBindings(fakeWin)?.GetSyncSnapshot);
+
+  setRuntimePublicUrl("");
+  const info = await initRuntime((async () => ({
+    ok: true,
+    json: async () => ({
+      publicUrl: "http://127.0.0.1:4100",
+      mcpUrl: "http://127.0.0.1:4100/mcp",
+      version: "0.3.0",
+      desktop: true,
+      needsWorkspace: true,
+      dataDir: "",
+      settings: { defaultWorkspaceDir: "/Users/alex/Documents/Weft", recentWorkspaces: ["/Users/alex/Work"], autoOpenDefault: false },
+    }),
+  })) as unknown as typeof fetch, fakeWin);
+
+  assert.deepEqual(info, {
+    publicUrl: "http://127.0.0.1:4100",
+    mcpUrl: "http://127.0.0.1:4100/mcp",
+    version: "0.3.0",
+    desktop: true,
+    needsWorkspace: true,
+    dataDir: "",
+    settings: {
+      defaultWorkspaceDir: "/Users/alex/Documents/Weft",
+      recentWorkspaces: ["/Users/alex/Work"],
+      autoOpenDefault: false,
+    },
+  });
+  setRuntimePublicUrl("");
+});

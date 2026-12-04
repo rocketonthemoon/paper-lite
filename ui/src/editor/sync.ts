@@ -1,9 +1,9 @@
 // Live sync and the right panel: the SSE connection (state patches, history, projects, presence, comments,
 // fonts, focus), the right panel tabs, and window.weft, the bridge the Svelte components read.
-import { isDesktop, publicOrigin } from "../lib/desktop.ts";
+import { desktopAppBindings, folderDisplayName, isDesktop, publicOrigin } from "../lib/desktop.ts";
 import { ed } from "./state.ts";
 import { answerMeasure } from "./measure.ts";
-import { $, closestTo, GENERIC_FONTS, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, toast, viewKey, world } from "./core.ts";
+import { $, closestTo, GENERIC_FONTS, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, toast, viewKey, world } from "./core.ts";
 import { applyView, baseStylesOf, flushViewSave, kebabCss, layerRows, render, renderLayers, resolveVars, rootOf, rulesUsing, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel } from "./inspector.ts";
 import { createNode, select, shareSelection, toggleSelected } from "./selection.ts";
@@ -18,13 +18,252 @@ import { clearDashSearch, dashEl, dashMenuAction, dashModel, loadThumb, openDash
 import { closeDashModal, confirmAction } from "./modals.ts";
 import { exportAction, exportMenuModel, openExportMenu } from "./chrome.ts";
 import { closeCommentThread, commentPins, commentRows, commentThread, focusAgentNode, openCommentThread, renderCommentPins, renderCommentThread, renderCommentsPanel, submitComment, updateCommentsBadge } from "./comments.ts";
+import {
+  browseAndSelectWorkspace,
+  browseDesktopFolder,
+  chooseWorkspaceFolder,
+  desktopStateModel,
+  openDesktopSettings,
+  openFolderInOS,
+  openWorkspacePicker,
+  removeRecentWorkspace,
+  saveDesktopSettings,
+  useDefaultWorkspace,
+} from "./workspace.ts";
 
 // The undo history and checkpoints as the server sends them (GET /api/history and the "history" event).
 let hist: import("../lib/types.ts").HistoryState = { entries: [], cursor: -1, limit: 60, checkpoints: [] };
+let activeES: EventSource | null = null;
+let syncGen = 0;
+let firstProjects = true;
+let fontsCssLoaded = false;
+let desktopEventsRegistered = false;
+let desktopSnapshotPending = false;
+// Events that change S are applied one at a time, so a resync (below) can't interleave with a patch.
+let syncChain: Promise<unknown> = Promise.resolve();
+const serially = (fn: () => unknown) => { syncChain = syncChain.then(fn).catch((err) => console.error("[weft] sync", err)); };
 const historyEl = $("#history-panel");
 function renderHistory() {
   window.weft.history = hist;
   window.weft.events.dispatchEvent(new Event("history"));
+}
+
+function applyState(source: string, state: import("./state.ts").Doc) {
+  const prevProject = ed.S?.id, prevKey = viewKey();
+  ed.S = state;
+  if (!dashEl.hidden) $("#dash-back-label").textContent = "Back to canvas";
+  if (source === "mcp") toast("Updated by agent (MCP)");
+  if (viewKey() === prevKey) return render();
+  flushViewSave();
+  if (prevProject && prevProject !== ed.S.id) expanded.clear();
+  ed.sel = null; ed.hoverId = null; ed.pendingSel = ed.pendingSel && ed.S.nodes[ed.pendingSel] ? ed.pendingSel : null;
+  const saved = localStorage.getItem(viewKey() ?? "");
+  if (saved) ed.view = JSON.parse(saved);
+  applyView();
+  render();
+  if (!saved) requestAnimationFrame(() => { const b = worldBounds([...world.children]); if (b) fitTo(b, 1); });
+  shareSelection();
+}
+
+function handleServerEvent(eventName: string, data: any, gen: number) {
+  if (gen !== syncGen) return;
+  switch (eventName) {
+    case "state":
+      serially(() => {
+        if (gen !== syncGen || !data) return;
+        const { source, state } = data;
+        if (state) applyState(source, state);
+      });
+      break;
+    // Edits arrive as patches of changed nodes on top of a known version. If this tab missed one (or is on another
+    // project), it reloads the whole document instead.
+    case "patch":
+      serially(async () => {
+        if (gen !== syncGen || !data) return;
+        const p = data;
+        if (!ed.S || ed.S.id !== p.id || ed.S.version !== p.baseVersion) {
+          if (ed.S && ed.S.id === p.id && p.version <= ed.S.version) return; // already have this (e.g. after a resync)
+          const full = await api("GET", "/api/state");
+          if (gen !== syncGen) return;
+          if (full) applyState(p.source, full);
+          return;
+        }
+        for (const [id, n] of Object.entries<import("../lib/types.ts").Layer | null>(p.nodes)) {
+          if (n) ed.S.nodes[id] = n;
+          else delete ed.S.nodes[id];
+        }
+        applyState(p.source, { ...ed.S, version: p.version, name: p.name, pages: p.pages, rootId: p.rootId, rootCss: p.rootCss || ed.S.rootCss, components: p.components || ed.S.components });
+      });
+      break;
+    case "history":
+      hist = data || { entries: [], cursor: -1, limit: 60, checkpoints: [] };
+      renderHistory();
+      break;
+    case "projects":
+      ed.projects = data?.projects || [];
+      // A fresh install (only the blank startup project, never edited) opens on the dashboard, like Figma's file
+      // browser, instead of an empty canvas. Once per page load, and not when the URL asks for something.
+      if (firstProjects) {
+        firstProjects = false;
+        if (!location.hash && dashEl.hidden && ed.projects.length === 1 && ed.projects[0].placeholder) openDashboard(true);
+      }
+      window.weft.events.dispatchEvent(new Event("projects"));
+      if (!dashEl.hidden) renderDashboard();
+      break;
+    case "activity":
+      ed.activitySessions = data?.sessions || [];
+      if (!dashEl.hidden) renderDashActivity();
+      break;
+    case "fonts": {
+      const { fonts, v, rev } = data || {};
+      ed.fontLib = fonts || [];
+      ed.fontsRev = rev ?? 0;
+      renderFontList();
+      if (v || (!fontsCssLoaded && isDesktop())) {
+        fontsCssLoaded = true;
+        ($("#fonts-css") as HTMLLinkElement).href = `/fonts.css?v=${v || rev || Date.now()}`;
+        document.fonts?.ready.then(updateOverlay);
+      }
+      if (ed.S && !ed.sel) renderInspector();
+      break;
+    }
+    // After any patches already received, so the answer reflects the version the server asked about.
+    case "measure":
+      serially(() => { if (gen === syncGen && data) answerMeasure(data); });
+      break;
+    case "presence": {
+      if (!data) break;
+      ed.agentNodes = data.nodes || [];
+      ed.agentCursors = data.agents || [];
+      ed.agentActive = data.active || [];
+      const hasAgent = ed.agentNodes.length > 0 || ed.agentActive.length > 0;
+      const st = $("#agent-status");
+      st.textContent = ed.agentNodes.length ? `MCP · ${ed.agentNodes.length}` : ed.agentActive.length ? "MCP · active" : "MCP · ready";
+      st.classList.toggle("on", hasAgent);
+      const chip = $("#top-agent-chip");
+      if (chip) {
+        chip.hidden = !hasAgent;
+        if (hasAgent) {
+          const byAgent = new Map<string, { id: string, name: string, color: string, live: boolean, title: string }>();
+          for (const a of ed.agentActive) {
+            byAgent.set(a.id, {
+              id: "",
+              name: a.name || "Agent",
+              color: a.color || "",
+              live: a.mode !== "look",
+              title: [a.name || "Agent", a.phase || a.tool].filter(Boolean).join(" · "),
+            });
+          }
+          for (const c of ed.agentCursors) {
+            const prev = byAgent.get(c.id);
+            const nodeId = c.nodeIds?.[0] || ed.agentNodes[0]?.id || "";
+            const title = [c.name || prev?.name || "Agent", c.tool, c.detail].filter(Boolean).join(" · ");
+            byAgent.set(c.id, {
+              id: nodeId,
+              name: c.name || prev?.name || "Agent",
+              color: c.color || prev?.color || "",
+              live: c.mode !== "look",
+              title,
+            });
+          }
+          const items = byAgent.size
+            ? [...byAgent.values()]
+            : [{
+                id: ed.agentNodes[0]?.id || "",
+                name: "Agent",
+                color: ed.agentNodes[0]?.color || "",
+                live: true,
+                title: `Agent editing ${plural(ed.agentNodes.length, "layer")}`,
+              }];
+          const els: HTMLElement[] = items.map((item) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = `agent-avatar${item.live ? " live" : ""}`;
+            if (item.color) btn.style.background = item.color;
+            btn.title = item.title;
+            btn.setAttribute("aria-label", item.title);
+            btn.textContent = item.name.trim()[0]?.toUpperCase() || "A";
+            btn.onclick = () => { if (item.id) focusAgentNode(item.id); };
+            return btn;
+          });
+          const lead = [...ed.agentActive].sort((a, b) => (a.mode === "look" ? 1 : 0) - (b.mode === "look" ? 1 : 0) || b.at - a.at)[0];
+          if (lead) {
+            const pill = document.createElement("span");
+            pill.className = `agent-live-pill${lead.mode === "look" ? " look" : ""}`;
+            const dot = document.createElement("i");
+            if (lead.color) dot.style.background = lead.color;
+            const label = document.createElement("span");
+            label.textContent = `${lead.name} · ${lead.phase}`;
+            pill.append(dot, label);
+            els.push(pill);
+          }
+          chip.replaceChildren(...els);
+        } else {
+          chip.replaceChildren();
+        }
+      }
+      renderLayers();
+      if (ed.S) renderRightHead();
+      if (!commentsPanelEl.hidden) renderCommentsPanel();
+      updateOverlay();
+      if (ed.followAgent && ed.agentNodes.length && ed.S) {
+        const now = Date.now();
+        if (now - ed.followTimer > 600) {
+          ed.followTimer = now;
+          const els = ed.agentNodes.flatMap((a) => { const el = elOf(a.id); return el ? [el] : []; });
+          if (els.length) requestAnimationFrame(() => fitTo(worldBounds(els), 2));
+        }
+      }
+      break;
+    }
+    case "comments": {
+      if (!data) break;
+      ed.comments = data.comments || [];
+      updateCommentsBadge();
+      renderLayers();
+      renderCommentPins();
+      if (!commentsPanelEl.hidden) renderCommentsPanel();
+      if (ed.activeThreadId) renderCommentThread();
+      if (data.replyNotification) {
+        const rn = data.replyNotification;
+        toast(`${rn.author || "Agent"} replied to your comment`, {
+          agent: true,
+          action: "View",
+          onAction: () => openCommentThread(rn.commentId),
+        });
+      }
+      break;
+    }
+    case "focus": {
+      const { ids, zoom }: { ids?: string[], zoom?: boolean } = data || {};
+      if (!ed.S) return;
+      if (!ids || !ids.length) { ed.pendingSel = null; ed.sel = null; render(); return; }
+      const id = ids[0];
+      if (!id || !ed.S.nodes[id]) return;
+      ed.pendingSel = id;
+      render();
+      if (zoom) {
+        const els = ids.flatMap((nid) => { const el = elOf(nid); return el ? [el] : []; });
+        requestAnimationFrame(() => fitTo(worldBounds(els), 2));
+      }
+      toast("Agent selected a layer");
+      break;
+    }
+  }
+}
+
+export function resetSyncState() {
+  syncGen += 1;
+  desktopSnapshotPending = false;
+  fontsCssLoaded = false;
+  firstProjects = true;
+  if (activeES) {
+    activeES.close();
+    activeES = null;
+  }
+  hist = { entries: [], cursor: -1, limit: 60, checkpoints: [] };
+  renderHistory();
+  window.weft.events.dispatchEvent(new Event("projects"));
 }
 
 export function setRightTab(tab: string) {
@@ -45,192 +284,66 @@ export function setRightTab(tab: string) {
 }
 
 export function connect() {
-  const eventsUrl = isDesktop() ? `${publicOrigin()}/events?role=editor` : "/events?role=editor";
-  const es = new EventSource(eventsUrl); // editor tabs also measure layers for get_computed_styles
-  const live = $("#live");
-  es.addEventListener("open", () => { live.classList.add("live"); $("#live-text").textContent = "Live · synced"; if (ed.S) shareSelection(); });
-  es.addEventListener("error", () => { live.classList.remove("live"); $("#live-text").textContent = "Reconnecting…"; });
-  // Events that change S are applied one at a time, so a resync (below) can't interleave with a patch.
-  let syncChain: Promise<unknown> = Promise.resolve();
-  const serially = (fn: () => unknown) => { syncChain = syncChain.then(fn).catch((err) => console.error("[weft] sync", err)); };
-  es.addEventListener("state", (ev) => serially(() => { const { source, state } = JSON.parse(ev.data); applyState(source, state); }));
-  // Edits arrive as patches of changed nodes on top of a known version. If this tab missed one (or is on another
-  // project), it reloads the whole document instead.
-  es.addEventListener("patch", (ev) => serially(async () => {
-    const p = JSON.parse(ev.data);
-    if (!ed.S || ed.S.id !== p.id || ed.S.version !== p.baseVersion) {
-      if (ed.S && ed.S.id === p.id && p.version <= ed.S.version) return; // already have this (e.g. after a resync)
-      const full = await api("GET", "/api/state");
-      if (full) applyState(p.source, full);
-      return;
-    }
-    for (const [id, n] of Object.entries<import("../lib/types.ts").Layer | null>(p.nodes)) {
-      if (n) ed.S.nodes[id] = n;
-      else delete ed.S.nodes[id];
-    }
-    applyState(p.source, { ...ed.S, version: p.version, name: p.name, pages: p.pages, rootId: p.rootId, rootCss: p.rootCss || ed.S.rootCss, components: p.components || ed.S.components });
-  }));
-  function applyState(source: string, state: import("./state.ts").Doc) {
-    const prevProject = ed.S?.id, prevKey = viewKey();
-    ed.S = state;
-    if (!dashEl.hidden) $("#dash-back-label").textContent = "Back to canvas";
-    if (source === "mcp") toast("Updated by agent (MCP)");
-    if (viewKey() === prevKey) return render();
-    flushViewSave();
-    if (prevProject && prevProject !== ed.S.id) expanded.clear();
-    ed.sel = null; ed.hoverId = null; ed.pendingSel = ed.pendingSel && ed.S.nodes[ed.pendingSel] ? ed.pendingSel : null;
-    const saved = localStorage.getItem(viewKey() ?? "");
-    if (saved) ed.view = JSON.parse(saved);
-    applyView();
-    render();
-    if (!saved) requestAnimationFrame(() => { const b = worldBounds([...world.children]); if (b) fitTo(b, 1); });
-    shareSelection();
+  if (activeES) {
+    activeES.close();
+    activeES = null;
   }
-  es.addEventListener("history", (ev) => {
-    hist = JSON.parse(ev.data);
-    renderHistory();
-  });
-  let firstProjects = true;
-  es.addEventListener("projects", (ev) => {
-    ed.projects = JSON.parse(ev.data).projects || [];
-    // A fresh install (only the blank startup project, never edited) opens on the dashboard, like Figma's file
-    // browser, instead of an empty canvas. Once per page load, and not when the URL asks for something.
-    if (firstProjects) {
-      firstProjects = false;
-      if (!location.hash && dashEl.hidden && ed.projects.length === 1 && ed.projects[0].placeholder) openDashboard(true);
-    }
-    window.weft.events.dispatchEvent(new Event("projects"));
-    if (!dashEl.hidden) renderDashboard();
-  });
-  es.addEventListener("activity", (ev) => {
-    ed.activitySessions = JSON.parse(ev.data).sessions || [];
-    if (!dashEl.hidden) renderDashActivity();
-  });
-  es.addEventListener("fonts", (ev) => {
-    const { fonts, v, rev } = JSON.parse(ev.data);
-    ed.fontLib = fonts || [];
-    ed.fontsRev = rev ?? 0;
-    renderFontList();
-    if (v) { ($("#fonts-css") as HTMLLinkElement).href = `/fonts.css?v=${v}`; document.fonts?.ready.then(updateOverlay); }
-    if (ed.S && !ed.sel) renderInspector();
-  });
-  // After any patches already received, so the answer reflects the version the server asked about.
-  es.addEventListener("measure", (ev) => serially(() => { answerMeasure(JSON.parse(ev.data)); }));
-  es.addEventListener("presence", (ev) => {
-    const data = JSON.parse(ev.data);
-    ed.agentNodes = data.nodes || [];
-    ed.agentCursors = data.agents || [];
-    ed.agentActive = data.active || [];
-    const hasAgent = ed.agentNodes.length > 0 || ed.agentActive.length > 0;
-    const st = $("#agent-status");
-    st.textContent = ed.agentNodes.length ? `MCP · ${ed.agentNodes.length}` : ed.agentActive.length ? "MCP · active" : "MCP · ready";
-    st.classList.toggle("on", hasAgent);
-    const chip = $("#top-agent-chip");
-    if (chip) {
-      chip.hidden = !hasAgent;
-      if (hasAgent) {
-        const byAgent = new Map<string, { id: string, name: string, color: string, live: boolean, title: string }>();
-        for (const a of ed.agentActive) {
-          byAgent.set(a.id, {
-            id: "",
-            name: a.name || "Agent",
-            color: a.color || "",
-            live: a.mode !== "look",
-            title: [a.name || "Agent", a.phase || a.tool].filter(Boolean).join(" · "),
-          });
-        }
-        for (const c of ed.agentCursors) {
-          const prev = byAgent.get(c.id);
-          const nodeId = c.nodeIds?.[0] || ed.agentNodes[0]?.id || "";
-          const title = [c.name || prev?.name || "Agent", c.tool, c.detail].filter(Boolean).join(" · ");
-          byAgent.set(c.id, {
-            id: nodeId,
-            name: c.name || prev?.name || "Agent",
-            color: c.color || prev?.color || "",
-            live: c.mode !== "look",
-            title,
-          });
-        }
-        const items = byAgent.size
-          ? [...byAgent.values()]
-          : [{
-              id: ed.agentNodes[0]?.id || "",
-              name: "Agent",
-              color: ed.agentNodes[0]?.color || "",
-              live: true,
-              title: `Agent editing ${plural(ed.agentNodes.length, "layer")}`,
-            }];
-        const els: HTMLElement[] = items.map((item) => {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = `agent-avatar${item.live ? " live" : ""}`;
-          if (item.color) btn.style.background = item.color;
-          btn.title = item.title;
-          btn.setAttribute("aria-label", item.title);
-          btn.textContent = item.name.trim()[0]?.toUpperCase() || "A";
-          btn.onclick = () => { if (item.id) focusAgentNode(item.id); };
-          return btn;
-        });
-        const lead = [...ed.agentActive].sort((a, b) => (a.mode === "look" ? 1 : 0) - (b.mode === "look" ? 1 : 0) || b.at - a.at)[0];
-        if (lead) {
-          const pill = document.createElement("span");
-          pill.className = `agent-live-pill${lead.mode === "look" ? " look" : ""}`;
-          const dot = document.createElement("i");
-          if (lead.color) dot.style.background = lead.color;
-          const label = document.createElement("span");
-          label.textContent = `${lead.name} · ${lead.phase}`;
-          pill.append(dot, label);
-          els.push(pill);
-        }
-        chip.replaceChildren(...els);
-      } else {
-        chip.replaceChildren();
-      }
-    }
-    renderLayers();
-    if (ed.S) renderRightHead();
-    if (!commentsPanelEl.hidden) renderCommentsPanel();
-    updateOverlay();
-    if (ed.followAgent && ed.agentNodes.length && ed.S) {
-      const now = Date.now();
-      if (now - ed.followTimer > 600) {
-        ed.followTimer = now;
-        const els = ed.agentNodes.flatMap((a) => { const el = elOf(a.id); return el ? [el] : []; });
-        if (els.length) requestAnimationFrame(() => fitTo(worldBounds(els), 2));
-      }
-    }
-  });
-  es.addEventListener("comments", (ev) => {
-    const data = JSON.parse(ev.data);
-    ed.comments = data.comments || [];
-    updateCommentsBadge();
-    renderLayers();
-    renderCommentPins();
-    if (!commentsPanelEl.hidden) renderCommentsPanel();
-    if (ed.activeThreadId) renderCommentThread();
-    if (data.replyNotification) {
-      const rn = data.replyNotification;
-      toast(`${rn.author || "Agent"} replied to your comment`, {
-        agent: true,
-        action: "View",
-        onAction: () => openCommentThread(rn.commentId),
+  syncGen += 1;
+  const myGen = syncGen;
+  firstProjects = true;
+  const live = $("#live");
+  const bindings = isDesktop() ? desktopAppBindings() : undefined;
+  if (bindings?.GetSyncSnapshot) {
+    if (!desktopEventsRegistered) {
+      desktopEventsRegistered = true;
+      window.runtime?.EventsOn?.("desktop:sse", (payload) => {
+        if (ed.desktopInfo.needsWorkspace || desktopSnapshotPending) return;
+        if (!payload || typeof payload !== "object") return;
+        const { event, data } = payload as { event?: string, data?: unknown };
+        if (typeof event === "string" && event) handleServerEvent(event, data, syncGen);
       });
     }
-  });
-  es.addEventListener("focus", (ev) => {
-    const { ids, zoom }: { ids?: string[], zoom?: boolean } = JSON.parse(ev.data);
-    if (!ed.S) return;
-    if (!ids || !ids.length) { ed.pendingSel = null; ed.sel = null; render(); return; }
-    const id = ids[0];
-    if (!id || !ed.S.nodes[id]) return;
-    ed.pendingSel = id;
-    render();
-    if (zoom) {
-      const els = ids.flatMap((nid) => { const el = elOf(nid); return el ? [el] : []; });
-      requestAnimationFrame(() => fitTo(worldBounds(els), 2));
-    }
-    toast("Agent selected a layer");
-  });
+    desktopSnapshotPending = true;
+    live.classList.remove("live");
+    $("#live-text").textContent = "Syncing…";
+    void bindings.GetSyncSnapshot().then((snapshot) => {
+      if (myGen !== syncGen || ed.desktopInfo.needsWorkspace) return;
+      desktopSnapshotPending = false;
+      if (!snapshot || typeof snapshot !== "object") {
+        live.classList.remove("live");
+        $("#live-text").textContent = "Offline";
+        return;
+      }
+      handleServerEvent("state", snapshot.state, myGen);
+      handleServerEvent("projects", snapshot.projects, myGen);
+      handleServerEvent("fonts", snapshot.fonts, myGen);
+      handleServerEvent("presence", snapshot.presence, myGen);
+      handleServerEvent("history", snapshot.history, myGen);
+      handleServerEvent("comments", snapshot.comments, myGen);
+      handleServerEvent("activity", snapshot.activity, myGen);
+      live.classList.add("live");
+      $("#live-text").textContent = "Live · synced";
+      serially(() => { if (myGen === syncGen && ed.S) shareSelection(); });
+    }).catch((err) => {
+      if (myGen !== syncGen) return;
+      desktopSnapshotPending = false;
+      live.classList.remove("live");
+      $("#live-text").textContent = "Offline";
+      toast(errMsg(err), { ms: 4000 });
+    });
+    return;
+  }
+
+  const eventsUrl = isDesktop() ? `${publicOrigin()}/events?role=editor` : "/events?role=editor";
+  const es = new EventSource(eventsUrl); // editor tabs also measure layers for get_computed_styles
+  activeES = es;
+  es.addEventListener("open", () => { live.classList.add("live"); $("#live-text").textContent = "Live · synced"; if (ed.S) shareSelection(); });
+  es.addEventListener("error", () => { live.classList.remove("live"); $("#live-text").textContent = "Reconnecting…"; });
+  for (const name of ["state", "patch", "history", "projects", "activity", "fonts", "measure", "presence", "comments", "focus"]) {
+    es.addEventListener(name, (ev) => {
+      handleServerEvent(name, JSON.parse(ev.data), myGen);
+    });
+  }
 }
 
 // Listeners and initial state; ./index.ts runs each module's setup() once, in startup order.
@@ -253,6 +366,19 @@ export function weftBridge() {
     closeProjectMenu: () => openProjectMenu(false),
     openDashboard: () => openDashboard(true),
     downloadZip: (id: string | undefined) => downloadZip(id),
+    // Desktop workspace & settings (WorkspacePicker.svelte, DesktopSettingsModal.svelte)
+    isDesktop: () => isDesktop(),
+    desktopState: () => desktopStateModel(),
+    openWorkspacePicker: (open?: boolean) => openWorkspacePicker(open),
+    openDesktopSettings: (open?: boolean) => openDesktopSettings(open),
+    browseFolder: (title?: string, defaultDir?: string) => browseDesktopFolder(title, defaultDir),
+    chooseWorkspace: (dir: string) => chooseWorkspaceFolder(dir),
+    browseAndSelectWorkspace: () => browseAndSelectWorkspace(),
+    useDefaultWorkspace: () => useDefaultWorkspace(),
+    saveDesktopSettings: (next: import("../lib/desktop.ts").DesktopSettings) => saveDesktopSettings(next),
+    removeRecentWorkspace: (dir: string) => removeRecentWorkspace(dir),
+    openFolderInOS: (dir?: string) => openFolderInOS(dir),
+    folderDisplayName: (dir: string) => folderDisplayName(dir),
     // Dashboard (dashboard/*.svelte)
     dashboard: () => dashModel(),
     loadThumb: (el: HTMLElement, p: import("./state.ts").ProjectRow) => loadThumb(el, p),
