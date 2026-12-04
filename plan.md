@@ -155,6 +155,103 @@ PRs are independent unless a dependency is noted. Land them in the order listed.
 
 ---
 
+## UI and user-mishap cases (PRs 11–16)
+
+Second pass over `ui/src/editor/*` and `desktop/` for what happens when someone uses the app "wrong": holding keys, double-clicking, acting mid-gesture, bad input, two tabs, no network, and odd folders. Same rule as above: reproduce each one first (Playwright in `test/ui-*.test.ts`, or a Go test for desktop).
+
+---
+
+## PR 11 — P0 · Holding or repeating destructive keys
+
+**Files:** `ui/src/editor/keyboard.ts`, `ui/src/editor/selection.ts`
+
+1. **Holding Delete/Backspace can wipe a whole branch.** Key auto-repeat fires `removeSelected()` about every 30 ms. Each call sends `DELETE` for the *still-selected* id (the first request hasn't returned yet), so the repeats get 404 toasts. Once the first one resolves, the selection moves to the parent (`select(parent)`), and the next repeat deletes the **parent**, then the grandparent, up to the artboard. **Fix:** ignore `e.repeat` for Delete, Backspace, Ctrl/Cmd+D and Enter. Add an in-flight lock (`ed.deleting`) so a second delete waits until the first resolves. After deleting, don't select the parent while the key is still held.
+2. **Holding Ctrl/Cmd+D** creates one duplicate per repeat (dozens). Ignore `e.repeat`, or allow at most one in flight.
+3. **Holding Ctrl/Cmd+Z / Y** fires many parallel `/api/undo` POSTs that race. That's fine server-side but it overshoots what the user meant. Serialise them: queue, max one in flight.
+4. **Arrow-key nudges are lost while held.** Each repeat computes `left = num(n.styles.left) + 1` from `ed.S`, which hasn't been updated by the SSE patch yet. Ten presses send `left: 101` ten times instead of reaching 110. The multi-select path (`batchEdit`) has the same problem. **Fix:** keep a local pending offset per node (or apply the nudge optimistically to `ed.S` and the DOM), send the accumulated value debounced to about 100 ms, then clear it when the patch arrives.
+5. **Keys during an active gesture:** Ctrl+Z, Delete, Ctrl+D and the arrows aren't blocked while `ed.busy`/`ed.pointerHeld` (dragging, resizing or drawing). Undoing in the middle of a drag, then releasing, writes the dragged position on top of the undone state. **Fix:** ignore those keys while a gesture is active, or make Escape **cancel** the gesture (restore `x0/y0` and send nothing). Escape currently does nothing during a drag.
+6. **Stale selection crashes:** `S.nodes[ed.sel]` is dereferenced (`n.parentId`, `n.styles`, and `S.nodes[id].styles` in the multi-nudge path) without a guard. If an agent deletes the selected layer and the deferred render hasn't run yet (for example while `pendingRender` is set), pressing Enter, Escape or an arrow throws. Guard with `nodeOf()` and drop missing ids.
+7. Delete/Backspace with a comment thread open (focus not in its textarea) deletes the layer behind it. Treat an open thread like a modal for destructive keys.
+
+---
+
+## PR 12 — P1 · Inspector writes to the wrong layer, and focus edge cases
+
+**Files:** `ui/src/editor/inspector.ts`, `ui/src/components/inspector/*.svelte`
+
+1. **A half-typed field is applied to the newly selected layer.** `inspectorChange` reads `ed.sel` *when `change` fires*. Type `240` in W, then click another layer on the canvas: the canvas `pointerdown` handler runs `select(newId)` before the input blurs, so the blur's `change` patches the **new** layer. Same with the Tab key into the layers panel, and with Ctrl/Cmd+K → selecting a node. **Fix:** stamp each field with `data-node-id` at render time and patch that id, ignoring the change if the node no longer exists. Add a Playwright test.
+2. **Switching project or page while a field is focused:** the same mechanism sends the value to a node id that doesn't exist (404 toast) or, worse, to a matching id after a checkpoint restore. Covered by the fix in item 1, plus a project-id check (see PR 13).
+3. **The position → absolute switch** uses `el.offsetLeft/offsetTop`, which are relative to the `offsetParent`, not the layer's parent node. The layer jumps when the parent isn't positioned. Compute the position relative to the parent's rect.
+4. Arrow-stepping clamps only `percent` fields. W, H, font-size and border-radius can go negative. The CSS validity check rejects some values but not all (negative `fontSize` → toast, but negative `borderRadius` is silently invalid). Clamp at 0 for size properties.
+5. **The class-add field** accepts an empty, duplicate or whitespace-containing class name (`"a b"` becomes one class token). Trim, split on whitespace, and drop duplicates.
+6. Escape on a *textarea* (CSS JSON, root CSS) discards a long edit with no confirmation. Ask first when the content differs from the saved value.
+
+---
+
+## PR 13 — P1 · Two tabs, two windows, and "who am I editing?"
+
+**Files:** `internal/httpapi/*`, `internal/app/app.go`, `ui/src/editor/core.ts` (`api`), `ui/src/editor/sync.ts`
+
+The server has **one global open project**. Every tab, every agent and the desktop window share it.
+1. **Opening project B in tab 2 drags tab 1 (and all agents) to B.** In-flight requests from tab 1 (a PATCH, a drag end, **Ctrl+Z**) then land on B: undo is not project-scoped, so tab 1's Ctrl+Z undoes B's last edit. **Fix:** the client sends `X-Project-Id` (and the page id where relevant) on every mutating request. The server returns `409 project changed` on a mismatch, and the client toasts "This project was switched in another window" and resyncs. Undo/redo/jump must carry the project id.
+2. **Undo is shared** between you and agents (`/api/undo` steps the global timeline). Pressing Ctrl+Z right after an agent edit undoes the *agent's* step, not your own. Decide the product rule and make it explicit: per-author undo via the existing selective-revert path, or a toast naming whose edit was undone ("Undid Claude's 'Add header'").
+3. **Rapid project switching** (click A, then B before A loads) sends two `open` requests. That's fine server-side, but the dashboard and menus close after the first. Disable project rows while an open is in flight.
+4. Inline text edits and focused fields in tab 1 are deferred (`pendingRender`) while tab 2 edits the same layer. On commit, tab 1 overwrites tab 2's text with no conflict signal. Send `baseVersion` with text and field patches, and return 409 or warn when the node changed since the edit started.
+
+---
+
+## PR 14 — P1 · Double-submits, lost input and closing the tab
+
+**Files:** `ui/src/components/comments/CommentThread.svelte`, `ui/src/components/dashboard/DashDialog.svelte`, `ui/src/components/ProjectMenu.svelte`, `ui/src/editor/startup.ts`, `ui/src/editor/selection.ts`
+
+1. **Duplicate comments:** `send()` clears the text only *after* `await submitComment`. Double-clicking Send or pressing Ctrl+Enter twice posts the same comment twice. Add a `sending` flag and disable the button while the request runs.
+2. **Dialogs close before the request:** `DashDialog.submit` and `ProjectMenu.submit` close the dialog, then `await` the request. If rename or create fails (duplicate name, server down), the toast shows but the typed name is gone. Keep the dialog open with a spinner, and close it only on success.
+3. **Duplicate / Export ZIP / Restore / Revert session** have no in-flight guard. Double-clicking duplicates the project twice or starts two exports. Disable the control while the promise is pending (a small `once()` helper in `core.ts`).
+4. **Closing or reloading mid-edit loses text.** There's no `beforeunload`, and `pagehide` only flushes the view. An open inline text edit or a focused inspector field is never committed (no blur fires on unload). **Fix:** on `pagehide`/`visibilitychange → hidden`, call `finishEdit(true)` and blur the active field, sending the patch with `fetch(..., { keepalive: true })`. Show `beforeunload` only while a request or edit is actually pending.
+5. **IME composition:** in inline text edits, `Enter` commits even during composition. Japanese, Chinese and Korean users lose the word they're composing. Check `k.isComposing || k.keyCode === 229` in `startEdit`'s keydown, the inspector's `Enter → blur`, the comment Ctrl+Enter and the dialogs' Enter.
+6. An inline edit of a layer an agent deleted meanwhile ends silently (`el` missing, so the text is dropped). Toast "This layer was deleted while you were editing" and offer to copy the text.
+
+---
+
+## PR 15 — P1 · Paste, drop and upload mishaps
+
+**Files:** `ui/src/editor/imageAdd.ts`, `internal/httpapi/projects.go`
+
+1. **Images between ~18.75 MB and 25 MB always fail.** The client allows up to 25 MB, then base64-encodes into JSON (≈ +33%), which exceeds the server's 25 MB `maxJSONBodyBytes` → 413. Upload the raw `File` as `multipart/form-data` (the server already supports it at `POST /api/assets`). This also saves the base64 CPU and memory cost.
+2. **Dropping a file outside `#stage`** (layers panel, inspector, dashboard, top bar) falls through to the browser default: it **navigates away** to the image or downloads it, and loses any open edit. Add window-level `dragover`/`drop` `preventDefault()` for file drags.
+3. **Non-image drops are silently ignored** (PDF, ZIP, a folder, a font). Toast "Only images can be dropped on the canvas". Route `.woff2/.ttf/.otf` to the font upload instead.
+4. **Pasting an image while the dashboard is open** (or a modal or menu) adds it to the hidden canvas. Ignore paste unless the canvas is visible.
+5. **Paste or drop on a page with no artboard visible:** `createImageLayer` falls back to `S.nodes[S.rootId].children[0]`, the *first* artboard, which may be off-screen. Place the image in the artboard under the viewport centre, or create one; tell the user where it went.
+6. **Multiple images** are pasted in parallel at the same point (stacked exactly on top of each other) and dropped serially with no progress. Cascade them (offset 16 px each) and show "Uploading 3 of 7…".
+7. **Upload succeeds but layer creation fails** (parent deleted meanwhile, server error): the asset is orphaned in the library. Retry with the page as parent, or delete the asset.
+8. **"Fetch image from URL"** uses `credentials: "include"`, which sends the user's cookies to arbitrary third-party hosts for no benefit. Use `credentials: "omit"`. A CORS failure gives a cryptic error; suggest the server-side `url` import (it already exists for MCP) as the fallback.
+9. A dragged SVG is accepted as `image/svg+xml`. It's safe in `<img>`, but fix the serving side as in PR 2.
+
+---
+
+## PR 16 — P1 · Connection loss and desktop workspace mishaps
+
+**Files:** `ui/src/editor/sync.ts`, `ui/src/editor/drag.ts`, `ui/src/editor/core.ts`, `desktop/app.go`, `desktop/settings.go`
+
+**Connection**
+1. **Edits look saved when they weren't.** After a drag or resize, the element keeps its inline `left/top` (`markStale`) even when the `PATCH` fails (server down, 4xx). The user sees the layer moved, but it isn't saved. On failure, `render()` from `ed.S` to snap it back, and say so in the toast.
+2. **A permanent "Reconnecting…".** If `/events` returns a non-200 (e.g. 403 after a host change, or a server upgrade with a different origin), `EventSource` stops for good, but the badge says "Reconnecting…" forever. Check `es.readyState === CLOSED`, show "Disconnected — Reload", and retry with backoff by creating a new `EventSource`.
+3. **`api()` has no timeout.** A hung request (server paused in a debugger, sleeping laptop, proxy) leaves buttons and promises pending forever, and the in-flight guards from PRs 11/14 would then lock the UI. Add an `AbortController` timeout (e.g. 30 s, longer for export and audit).
+4. **While offline** (`navigator.onLine === false` or the SSE is down), every edit produces its own error toast. Show one banner, and disable or queue edits.
+5. **A gesture interrupted by alt-tab or a system dialog** can leave `ed.busy = true` if interact.js never fires `end`. `pointer.ts` resets `pointerHeld` on blur but not `busy`, and `render()` keeps deferring (`pendingRender`), so the canvas freezes until the next click. On `window.blur`, end any active drag or resize op (cancel it and clear `busy`), then render.
+6. `JSON.parse(ev.data)` in the SSE listeners isn't wrapped in try/catch. One malformed frame throws inside the listener. Wrap it and log.
+7. Every `localStorage.setItem` (snap, smart guides, view, expanded layers) can throw: quota exceeded, Safari private mode, or storage disabled by policy. Today that breaks the toggle that called it. Wrap reads and writes in a safe helper (this also covers the `JSON.parse(localStorage…)` boot crash from PR 6).
+
+**Desktop workspace picker**
+
+8. **Switching to a bad folder leaves no workspace open.** `selectWorkspaceLocked` shuts down the old app *before* starting the new one. If the new folder is read-only (a mounted DMG, `/`, a network drive) or `Start` fails, `d.app` stays nil and the user is left with nothing open. **Fix:** start the new app first (or test writability by creating and removing a temp file). Only then swap and shut down the old one. If that fails, remount the previous folder.
+9. **Any folder is accepted** — home, `/`, Desktop, a repo checkout, or a weft subfolder like `.../projects` — and the app scatters `projects/`, `fonts/`, `assets/` and `workspace.json` into it. **Fix:** accept an empty folder or one with `workspace.json`. Otherwise offer "Create a `weft` folder inside it?" Reject the system root, the home folder itself, and folders nested inside another workspace.
+10. **The same workspace open twice** (two desktop windows, or desktop plus `npm start` with the same `DATA_DIR`): both processes write `workspace.json` and project files, and the last writer wins, which corrupts data. Take an exclusive lock file (`.weft.lock` with PID, via flock or `LockFileEx`) at `App.Start`. On conflict, fail with "This workspace is open in another weft window".
+11. **A recent workspace on an unplugged drive** (or a deleted one) fails only after the click. Mark missing entries in the picker (stat on open) and offer "Remove from list".
+12. The picker's Escape is blocked while `needsWorkspace` is set, which is correct. But if the default folder is not creatable on first run, the user is stuck with no escape. Show the error inline and keep "Choose another folder" enabled.
+
+---
+
 ## Order and dependencies
 
 | PR | Priority | Depends on | Size |
@@ -169,5 +266,11 @@ PRs are independent unless a dependency is noted. Land them in the order listed.
 | 8 Other server perf | P2 | 7 for the `PublishedState` reads | M |
 | 9 UI render perf | P2 | 5 (resync semantics) | M |
 | 10 Hardening / cleanup | P3 | — | S each, can split |
+| 11 Key repeat / mid-gesture keys | P0 | — | S |
+| 12 Inspector wrong-layer writes | P1 | — | S–M |
+| 13 Multi-tab project scoping | P1 | 1 (header checks live in the same middleware) | M |
+| 14 Double-submits / lost input / IME | P1 | — | M |
+| 15 Paste / drop / upload | P1 | 2 | M |
+| 16 Connection loss + desktop workspace | P1 | 3c (workspace recovery) | M–L |
 
-Each PR needs: a regression test that fails on `main`; `go vet ./... && go test -race ./...`; `npm run typecheck && npm test` for UI-touching PRs; and the undo fuzzer (`SEEDS=1,2,3,4,5 N=300 go run ./cmd/fuzz-undo`) for PRs 3, 6 and 7.
+Each PR needs: a regression test that fails on `main`; `go vet ./... && go test -race ./...`; `npm run typecheck && npm test` for UI-touching PRs; and the undo fuzzer (`SEEDS=1,2,3,4,5 N=300 go run ./cmd/fuzz-undo`) for PRs 3, 6 and 7. UI PRs (9, 11–16) add Playwright cases under `test/ui-*.test.ts` that act out the mishap: holding a key, double-clicking, a mid-drag shortcut, dropping a file outside the stage, two tabs, or a killed server.
