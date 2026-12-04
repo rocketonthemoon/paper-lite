@@ -3,3 +3,9 @@ data/
 .DS_Store
 # Built editor UI (npm run build: ui/ -> public/)
 public/
+# Wails desktop build outputs & generated assets/bindings
+desktop/assets/*
+!desktop/assets/.gitkeep
+desktop/build/bin/
+desktop/wailsjs/
+package.json.md5

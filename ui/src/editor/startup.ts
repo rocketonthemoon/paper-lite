@@ -16,12 +16,16 @@ export function setup() {
   setTool("select");
   applyView();
   setRightTab(ed.rightTab);
-  connect();
-  void initRuntime().then((info) => {
-    if (!info || !isDesktop()) return;
-    if (ed.S) render();
-    if (!dashEl.hidden) renderDashboard();
-  });
+  if (isDesktop()) {
+    void initRuntime().then((info) => {
+      connect();
+      if (!info) return;
+      if (ed.S) render();
+      if (!dashEl.hidden) renderDashboard();
+    });
+  } else {
+    connect();
+  }
   // Opened at /#dashboard: show it once everything above (including window.weft) is set up.
   if (location.hash === "#dashboard") openDashboard(true);
   document.fonts?.ready.then(updateOverlay);

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "weft",
+  "outputfilename": "weft",
+  "frontend:dir": "..",
+  "frontend:install": "npm ci",
+  "frontend:build": "node desktop/sync-assets.mjs --build",
+  "wailsjsdir": "./wailsjs",
+  "author": {
+    "name": "Weft"
+  },
+  "info": {
+    "companyName": "Weft",
+    "productName": "Weft",
+    "productVersion": "0.3.0",
+    "copyright": "Apache-2.0",
+    "comments": "Self-hosted HTML/CSS design canvas with a live MCP server"
+  }
+}

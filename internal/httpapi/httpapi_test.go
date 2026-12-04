@@ -402,3 +402,51 @@ func TestRuntimeEndpoint(t *testing.T) {
 		t.Fatalf("version=%v want %q", info["version"], cfg.Version)
 	}
 }
+
+func TestCORSHeaderForAllowedOrigin(t *testing.T) {
+	a, err := app.New(app.Config{
+		DataDir:      t.TempDir(),
+		AllowedHosts: []string{"wails.localhost"},
+	})
+	if err != nil {
+		t.Fatalf("app.New: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	if err := a.Start(ctx); err != nil {
+		t.Fatalf("a.Start: %v", err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		_ = a.Shutdown(context.Background())
+	})
+	ts := httptest.NewServer(NewHandler(a))
+	t.Cleanup(ts.Close)
+
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/runtime", nil)
+	req.Header.Set("Origin", "wails://wails.localhost")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/runtime: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for allowed Wails origin, got %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "wails://wails.localhost" {
+		t.Fatalf("Access-Control-Allow-Origin=%q, want wails://wails.localhost", got)
+	}
+
+	badReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/runtime", nil)
+	badReq.Header.Set("Origin", "https://evil.example")
+	badResp, err := http.DefaultClient.Do(badReq)
+	if err != nil {
+		t.Fatalf("GET /api/runtime bad origin: %v", err)
+	}
+	badResp.Body.Close()
+	if badResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for disallowed origin, got %d", badResp.StatusCode)
+	}
+	if got := badResp.Header.Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("unexpected Access-Control-Allow-Origin %q on rejected request", got)
+	}
+}

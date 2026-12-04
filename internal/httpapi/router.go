@@ -59,6 +59,10 @@ func hostGuardMiddleware(a *app.App, next http.Handler) http.Handler {
 				writeJSON(w, http.StatusForbidden, map[string]any{"error": "Origin not allowed"})
 				return
 			}
+			// Allow verified WebView origins (e.g. wails://wails.localhost) to connect directly
+			// to the loopback server for SSE (/events) while rejecting all untrusted origins above.
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Add("Vary", "Origin")
 		}
 		next.ServeHTTP(w, r)
 	})
