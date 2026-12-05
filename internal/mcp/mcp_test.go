@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -189,6 +190,15 @@ func TestToolsListMetadataAndStrictValidation(t *testing.T) {
 	if !strings.Contains(guideAll, "write_html") {
 		t.Fatalf("get_guide missing write_html content")
 	}
+	// The guide teaches building a screen section by section; "few-calls", the section's old name, still works.
+	for _, topic := range []string{"sections", "few-calls"} {
+		if _, sec := callToolRaw(t, cs, "get_guide", map[string]any{"topic": topic}); !strings.Contains(sec, "## Build section by section") {
+			t.Fatalf("get_guide(%s) = %s", topic, sec)
+		}
+	}
+	if strings.Contains(guideAll, "whole section or screen per") || strings.Contains(guideAll, "get_screenshot each section") {
+		t.Fatalf("get_guide still tells agents to write whole screens per call")
+	}
 	_, guideTopic := callToolRaw(t, cs, "get_guide", map[string]any{"topic": "html-rules"})
 	if !strings.Contains(guideTopic, "register_icons") {
 		t.Fatalf("get_guide(html-rules) missing register_icons")
@@ -329,6 +339,10 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 	if len(wh["created"].([]any)) != 50 || wh["createdTotal"].(float64) != 120 {
 		t.Fatalf("unexpected write_html capping: %v", wh)
 	}
+	// A write that big comes back asking the agent to work in sections; a section-sized one doesn't.
+	if ws := fmt.Sprint(wh["warnings"]); !strings.Contains(ws, "created 120 layers") || !strings.Contains(ws, "one section per write_html") {
+		t.Fatalf("big write_html should warn about sections: %v", wh["warnings"])
+	}
 	kids := callToolJSON(t, cs, "get_children", map[string]any{"nodeId": boxID, "limit": 100})
 	if kids["total"].(float64) != 120 || kids["nextOffset"].(float64) != 100 {
 		t.Fatalf("unexpected get_children page 1: %v", kids)
@@ -340,6 +354,10 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 	_, tree := callToolRaw(t, cs, "get_tree_summary", map[string]any{"nodeId": boxID})
 	if !strings.Contains(tree, "more children of Box") {
 		t.Fatalf("expected truncated tree summary, got: %s", tree)
+	}
+	small := callToolJSON(t, cs, "write_html", map[string]any{"parentId": boxID, "html": "<section><h2>Title</h2><p>Body</p></section>"})
+	if strings.Contains(fmt.Sprint(small["warnings"]), "one section per write_html") {
+		t.Fatalf("small write_html shouldn't warn: %v", small["warnings"])
 	}
 	found := callToolJSON(t, cs, "find_nodes", map[string]any{"query": "r1", "limit": 5})
 	if found["more"] != true {

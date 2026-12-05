@@ -32,9 +32,9 @@ var (
 
 func registerReadTools(srv *sdkmcp.Server, a *app.App) {
 	// 1. get_guide
-	guideTopics := []string{"workspace", "root-css", "few-calls", "workflow", "html-rules", "styling", "quality"}
+	guideTopics := []string{"workspace", "root-css", "sections", "few-calls", "workflow", "html-rules", "styling", "quality"}
 	registerTool(srv, "get_guide",
-		`weft MCP usage guide: workflow, write_html rules, comments, checkpoints, styling and quality tips. Call once per session before other tools — or pass topic to fetch just one section (~1–2 KB instead of ~9 KB): "workspace" | "root-css" | "few-calls" | "workflow" | "html-rules" | "styling" | "quality". Omit topic for the whole guide.`,
+		`weft MCP usage guide: workflow, write_html rules, comments, checkpoints, styling and quality tips. Call once per session before other tools — or pass topic to fetch just one section (~1–2 KB instead of ~9 KB): "workspace" | "root-css" | "sections" | "workflow" | "html-rules" | "styling" | "quality". Omit topic for the whole guide.`,
 		objSchema(map[string]any{
 			"topic": enumProp(guideTopics, "Section to return; omit for the whole guide."),
 		}),
