@@ -23,6 +23,11 @@ typedef struct {
   double x, y, cw, ch, scale;
 } Req;
 
+// post queues fn to run on the GTK main thread. Not g_main_context_invoke: while no thread owns the default
+// context (before gtk_main starts, as when RunLoop's tests begin), that runs fn at once on the calling thread,
+// and WebKit created off its main thread later aborts on RELEASE_ASSERT(RunLoop::isMain()).
+static void post(GSourceFunc fn, gpointer data) { g_idle_add_full(G_PRIORITY_DEFAULT, fn, data, NULL); }
+
 static Req *req_new(uintptr_t id, void *page) {
   Req *r = g_new0(Req, 1);
   r->id = id;
@@ -98,7 +103,7 @@ void weft_page_new(uintptr_t id, int width, int height) {
   Req *r = req_new(id, NULL);
   r->w = width;
   r->h = height;
-  g_main_context_invoke(NULL, do_new, r);
+  post(do_new, r);
 }
 
 static gboolean do_set_size(gpointer data) {
@@ -114,7 +119,7 @@ void weft_page_set_size(void *page, uintptr_t id, int width, int height) {
   Req *r = req_new(id, page);
   r->w = width;
   r->h = height;
-  g_main_context_invoke(NULL, do_set_size, r);
+  post(do_set_size, r);
 }
 
 static gboolean do_navigate(gpointer data) {
@@ -135,7 +140,7 @@ static gboolean do_navigate(gpointer data) {
 void weft_page_navigate(void *page, uintptr_t id, const char *url) {
   Req *r = req_new(id, page);
   r->str = g_strdup(url);
-  g_main_context_invoke(NULL, do_navigate, r);
+  post(do_navigate, r);
 }
 
 static void eval_done(GObject *src, GAsyncResult *res, gpointer data) {
@@ -164,7 +169,7 @@ static gboolean do_eval(gpointer data) {
 void weft_page_eval(void *page, uintptr_t id, const char *body) {
   Req *r = req_new(id, page);
   r->str = g_strdup(body);
-  g_main_context_invoke(NULL, do_eval, r);
+  post(do_eval, r);
 }
 
 static cairo_status_t png_write(void *closure, const unsigned char *data, unsigned int len) {
@@ -217,7 +222,7 @@ void weft_page_capture(void *page, uintptr_t id, double x, double y, double w, d
   r->cw = w;
   r->ch = h;
   r->scale = scale;
-  g_main_context_invoke(NULL, do_capture, r);
+  post(do_capture, r);
 }
 
 static gboolean do_close(gpointer data) {
@@ -228,7 +233,7 @@ static gboolean do_close(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
-void weft_page_close(void *page) { g_main_context_invoke(NULL, do_close, page); }
+void weft_page_close(void *page) { post(do_close, page); }
 
 int weft_loop_init(void) { return gtk_init_check(NULL, NULL) ? 1 : 0; }
 void weft_loop_run(void) { gtk_main(); }
@@ -236,4 +241,4 @@ static gboolean do_quit(gpointer data) {
   gtk_main_quit();
   return G_SOURCE_REMOVE;
 }
-void weft_loop_quit(void) { g_main_context_invoke(NULL, do_quit, NULL); }
+void weft_loop_quit(void) { post(do_quit, NULL); }

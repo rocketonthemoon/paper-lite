@@ -202,6 +202,9 @@ func RunLoop(fn func() int) int {
 		code <- fn()
 		C.weft_loop_quit()
 	}()
+	if beforeLoop != nil {
+		beforeLoop()
+	}
 	C.weft_loop_run()
 	return <-code
 }

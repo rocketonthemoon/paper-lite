@@ -22,7 +22,13 @@ import (
 // The web view lives on the UI thread, which must be the main one.
 func init() { runtime.LockOSThread() }
 
-func TestMain(m *testing.M) { os.Exit(RunLoop(m.Run)) }
+// The tests start before the UI loop runs (RunLoop starts them first); hold the loop back a moment so the first
+// page is always created before it does. WebKit calls made then must still run on the UI thread: run at once on
+// a test goroutine instead, WebKitGTK aborted on its first load about one run in ten.
+func TestMain(m *testing.M) {
+	beforeLoop = func() { time.Sleep(300 * time.Millisecond) }
+	os.Exit(RunLoop(m.Run))
+}
 
 // A page with a red 100×50 box at (10, 20) on white, and a blue box below the 200×100 viewport.
 const testHTML = `<!doctype html><html><head><style>

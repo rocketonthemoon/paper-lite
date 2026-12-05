@@ -12,3 +12,7 @@ func Engine() string { return engine }
 func Available() bool { return engine != "" && engineInstalled() }
 
 var _ renderer.Page = (*page)(nil)
+
+// beforeLoop, when set (by tests), runs in RunLoop after fn has started and before the UI loop does, so tests can
+// make sure pages created before the loop runs still work. Unused where there is no UI loop.
+var beforeLoop func()
