@@ -28,6 +28,8 @@ Most design tools store vectors that your coding agent has to guess how to rebui
 - **One root CSS per project.** Variables, classes, states (`:hover`, `:focus-visible`, …), `@media` and nesting (`&:hover`, `& .title`, `&--primary`) live in one shared stylesheet. Layers use `class="card"` and `var(--color-primary)` and keep only their own overrides. On the canvas, width `@media` queries follow each artboard's width; the ZIP export links every screen to `tokens.css` (fonts and variables) and `components.css` (classes and layer styles), with the same tokens in `tokens.json` (W3C Design Tokens format) for design tools, and adds `icons.svg`, a sprite with every icon in the project (registered icons under their names).
 - **Live collaboration & progressive agent loading.** Pre-layer MCP activity updates the top bar immediately, blank pages display a centered planning card, and empty artboards scaffolded via `create_artboard` render a shimmer skeleton overlay while content is being generated. Active edits, live cursors, selections, comments, checkpoints, and labelled undo history sync to the browser over SSE.
 
+- **Comments for your agent.** Press C and click a layer to pin a note. Agents read and reply to threads over MCP, but only you resolve them. When an agent rebuilds a commented layer (`write_html` with `mode: "replace"`) the thread moves to the new layer, and when an agent deletes one the thread moves to its parent; undo moves it back.
+
 ![A comment thread pinned to a layer: threaded user feedback, live MCP agent reply with View/Undo step link, and Resolve toggle](assets/images/weft-comment-thread.png)
 
 - **Screenshots & design audits.** Headless Chrome renders artboards for `get_screenshot` (multi-viewport captures with a compact one-line diagnostic summary by default, or full JSON on request), `get_computed_styles`, and `audit_artboard` (overflow, broken images, missing fonts and `.notdef` glyphs, contrast, tap targets, and sibling overlap/stacking checks).
@@ -112,7 +114,7 @@ Browse the interactive tool reference and guides at [weftdesign.vercel.app](http
 | Root CSS & design tokens | `get_root_css`, `update_root_css`, `import_root_css`, `export_design_tokens`, `import_design_tokens` |
 | Icons | `register_icons`, `list_icons`, `delete_icon` |
 | Assets | `list_assets`, `upload_asset` (`url`, `filePath`, or `<= 4 KB` `dataBase64`; larger local files via `POST /api/assets` multipart/binary), `remove_asset` |
-| Comments & collaboration | `get_comments`, `reply_to_comment`, `resolve_comment`, `finish_working_on_nodes`, `set_session_title` |
+| Comments & collaboration | `get_comments`, `reply_to_comment`, `finish_working_on_nodes`, `set_session_title` |
 | Checkpoints & history | `save_checkpoint`, `list_checkpoints`, `restore_checkpoint`, `list_history`, `undo`, `redo` |
 | Git remote | `git_status`, `git_push`, `git_pull` |
 | Fonts & export | `list_fonts`, `add_font`, `remove_font`, `get_jsx` |

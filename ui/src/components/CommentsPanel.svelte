@@ -42,6 +42,6 @@
 </div>
 <div class="cmts-foot">
   <div style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600"><span style="width:6px;height:6px;border-radius:99px;background:var(--agent)"></span>Agents read comments over MCP</div>
-  <code>get_comments · reply_to_comment · resolve_comment</code>
+  <code>get_comments · reply_to_comment</code>
   <label class="cmt-check"><input type="checkbox" id="show-resolved-pins" bind:checked={showResolvedPins} onchange={() => (weft.showResolvedPins = showResolvedPins)}><span class="cmt-check-box" aria-hidden="true"><svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2l2.3 2.3 4.7-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg></span><span>Show resolved pins on canvas</span></label>
 </div>

@@ -19,7 +19,7 @@ const EXPECTED_TOOLS = [
   "delete_project", "duplicate_nodes", "duplicate_project", "export_design_tokens", "find_nodes", "finish_working_on_nodes", "get_basic_info", "get_children", "get_comments", "get_computed_styles",
   "get_guide", "get_jsx", "get_last_step", "get_node_info", "get_root_css", "get_screenshot", "get_selection", "get_tree_summary", "git_pull", "git_push", "git_status",
   "import_design_tokens", "import_root_css", "instantiate_component", "list_assets", "list_checkpoints", "list_components", "list_fonts", "list_history", "list_icons", "list_projects", "move_nodes", "open_project",
-  "redo", "register_icons", "remove_asset", "remove_font", "rename_nodes", "rename_project", "reply_to_comment", "resolve_comment", "restore_checkpoint", "save_checkpoint", "set_selection",
+  "redo", "register_icons", "remove_asset", "remove_font", "rename_nodes", "rename_project", "reply_to_comment", "restore_checkpoint", "save_checkpoint", "set_selection",
   "set_session_title", "set_text_content", "switch_page", "undo", "update_component", "update_node", "update_nodes_matching", "update_page", "update_root_css", "update_styles", "upload_asset", "write_html",
 ];
 
@@ -718,12 +718,12 @@ test("MCP tools: every registered tool works end to end", { timeout: 180_000 }, 
     // A private thread stays private even to an agent that knows its id: no reading it back, posting or resolving.
     const leak = await fails(B, "reply_to_comment", { id: hidden.id, text: "x" }, /not found/);
     assert.doesNotMatch(leak, /Private note/);
-    await fails(B, "resolve_comment", { id: hidden.id }, /not found/);
     const priv = (await (await fetch(`${B}/api/comments`)).json()).find((c) => c.id === hidden.id);
     assert.equal(priv.messages.length, 1, "no agent message was added");
     assert.equal(priv.status, "open");
 
-    const resolved = await ok(B, "resolve_comment", { id: thread.id });
+    // Only the user resolves a thread: agents have no tool for it.
+    const resolved = await (await fetch(`${B}/api/comments/${thread.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "resolved" }) })).json();
     assert.equal(resolved.status, "resolved");
 
     const cp = await ok(B, "save_checkpoint", { name: "Before experiment" });
@@ -1655,8 +1655,8 @@ test("persistence: projects and edits survive a restart", { timeout: 60_000 }, a
   // A resolved comment whose layer is later deleted must keep its page, layer name and resolved time.
   const gone = (await ok(B, "write_html", { parentId: ab.id, html: `<p data-name="Doomed">Bye</p>` })).created[0].id;
   const thread = await (await fetch(`${B}/api/comments`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: gone, text: "Remove this" }) })).json();
-  const resolved = await ok(B, "resolve_comment", { id: thread.id });
-  await ok(B, "delete_nodes", { nodeIds: [gone] });
+  const resolved = await (await fetch(`${B}/api/comments/${thread.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "resolved" }) })).json();
+  assert.equal((await fetch(`${B}/api/nodes/${gone}`, { method: "DELETE" })).status, 200);
   await ok(B, "add_font", { family: "Inter" });
   await ok(B, "update_root_css", { css: ":root { --brand: #0000ff; } .saved { color: var(--brand); &:hover { color: #000; } @media (max-width: 600px) { color: red; } }" });
   await ok(B, "write_html", { parentId: ab.id, html: `<p data-name="Shared text" class="saved">Shared</p>` });

@@ -25,7 +25,7 @@ var expectedTools = []string{
 	"delete_project", "duplicate_nodes", "duplicate_project", "export_design_tokens", "find_nodes", "finish_working_on_nodes", "get_basic_info", "get_children", "get_comments", "get_computed_styles",
 	"get_guide", "get_jsx", "get_last_step", "get_node_info", "get_root_css", "get_screenshot", "get_selection", "get_tree_summary", "git_pull", "git_push", "git_status",
 	"import_design_tokens", "import_root_css", "instantiate_component", "list_assets", "list_checkpoints", "list_components", "list_fonts", "list_history", "list_icons", "list_projects", "move_nodes", "open_project",
-	"redo", "register_icons", "remove_asset", "remove_font", "rename_nodes", "rename_project", "reply_to_comment", "resolve_comment", "restore_checkpoint", "save_checkpoint", "set_selection",
+	"redo", "register_icons", "remove_asset", "remove_font", "rename_nodes", "rename_project", "reply_to_comment", "restore_checkpoint", "save_checkpoint", "set_selection",
 	"set_session_title", "set_text_content", "switch_page", "undo", "update_component", "update_node", "update_nodes_matching", "update_page", "update_root_css", "update_styles", "upload_asset", "write_html",
 }
 
@@ -513,7 +513,6 @@ func TestWorkspacePagesProjectsCommentsCheckpointsAndUndo(t *testing.T) {
 		t.Fatalf("unexpected comments: %v", commentList)
 	}
 	callToolJSON(t, cs, "reply_to_comment", map[string]any{"commentId": visible.ID, "text": "Fixed!"})
-	callToolJSON(t, cs, "resolve_comment", map[string]any{"commentId": visible.ID})
 
 	// Selection & finish working
 	setSel := callToolJSON(t, cs, "set_selection", map[string]any{"nodeIds": []string{ab2ID}, "zoom": false})

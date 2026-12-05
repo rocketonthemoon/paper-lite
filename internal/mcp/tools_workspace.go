@@ -133,7 +133,7 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 
 	// 42. reply_to_comment
 	registerTool(srv, "reply_to_comment",
-		"Reply to a comment thread (pass thread `id`, or `commentId` alias, and `text`). By default links your most recent canvas edit step so the reviewer can inspect or undo it directly. A thread the user resolved stays resolved unless you pass reopen: true.",
+		"Reply to a comment thread (pass thread `id`, or `commentId` alias, and `text`). By default links your most recent canvas edit step so the reviewer can inspect or undo it directly. Only the user resolves threads: reply when you have addressed one and leave resolving to them. A thread the user resolved stays resolved unless you pass reopen: true.",
 		objSchema(map[string]any{
 			"id":        strProp("Comment thread id"),
 			"commentId": strProp("Alias for id"),
@@ -173,42 +173,6 @@ func registerWorkspaceTools(srv *sdkmcp.Server, a *app.App) {
 				linkStep = *in.LinkStep
 			}
 			res, err := a.MCPReplyComment(ctx, targetID, *in.Text, linkStep, in.Reopen)
-			if err != nil {
-				return errResult(err)
-			}
-			return writeNullHistory(res)
-		},
-	)
-
-	// 43. resolve_comment
-	registerTool(srv, "resolve_comment",
-		"Mark a comment thread as resolved (pass thread `id` or `commentId` alias).",
-		objSchema(map[string]any{
-			"id":        strProp("Comment thread id"),
-			"commentId": strProp("Alias for id"),
-		}),
-		writeAnnotations,
-		func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			var in struct {
-				ID        *string `json:"id"`
-				CommentID *string `json:"commentId"`
-			}
-			if err := decodeStrictArgs(req.Params.Arguments, []string{"id", "commentId"}, &in); err != nil {
-				return errResult(err)
-			}
-			if in.ID != nil && in.CommentID != nil && *in.ID != *in.CommentID {
-				return errMsgResult("Pass either id or commentId, not different values")
-			}
-			targetID := ""
-			if in.ID != nil {
-				targetID = *in.ID
-			} else if in.CommentID != nil {
-				targetID = *in.CommentID
-			}
-			if targetID == "" {
-				return errMsgResult("Provide id (comment thread id)")
-			}
-			res, err := a.MCPResolveComment(targetID)
 			if err != nil {
 				return errResult(err)
 			}

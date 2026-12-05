@@ -1560,7 +1560,9 @@ func (m *Manager) Batch(ctx context.Context, source string, fn func() error, met
 	return nil
 }
 
-func (m *Manager) syncCommentsWithState(stepNum int) bool {
+// syncCommentsWithState updates threads after the layers changed. newStep is true for a new edit (not undo or
+// redo): that edit drops the redo history, so a thread's pin trail is cut back to the layer it is on now.
+func (m *Manager) syncCommentsWithState(stepNum int, newStep bool) bool {
 	state := m.deps.GetState()
 	if state == nil || len(state.Comments) == 0 {
 		return false
@@ -1568,6 +1570,27 @@ func (m *Manager) syncCommentsWithState(stepNum int) bool {
 	changed := false
 	for i := range state.Comments {
 		c := &state.Comments[i]
+		if newStep {
+			if k := slices.Index(c.PinTrail, c.NodeID); k >= 0 && k < len(c.PinTrail)-1 {
+				c.PinTrail = c.PinTrail[:k+1]
+				changed = true
+			}
+			if len(c.PinTrail) == 1 {
+				c.PinTrail = nil
+				changed = true
+			}
+		}
+		// A thread an agent moved off a rebuilt or deleted layer follows undo and redo: it sits on the oldest
+		// layer of its trail that exists (the user's original layer once undo brings it back).
+		for _, id := range c.PinTrail {
+			if state.Nodes[id] != nil {
+				if c.NodeID != id {
+					c.NodeID = id
+					changed = true
+				}
+				break
+			}
+		}
 		if n := state.Nodes[c.NodeID]; n != nil {
 			if c.LayerName != n.Name {
 				c.LayerName = n.Name
@@ -1724,7 +1747,7 @@ func (m *Manager) commit(ctx context.Context, source string, patch types.Patch, 
 		m.deps.ScheduleLogAppend(state.ID, logRec)
 	}
 
-	commentsChanged := m.syncCommentsWithState(cursorStep)
+	commentsChanged := m.syncCommentsWithState(cursorStep, true)
 
 	artboard := ""
 	if meta != nil {
@@ -1797,7 +1820,7 @@ func (m *Manager) afterHistoryMove(source string, touched []string) {
 	if step < 1 {
 		step = 1
 	}
-	commentsChanged := m.syncCommentsWithState(step)
+	commentsChanged := m.syncCommentsWithState(step, false)
 	if m.deps.Publish != nil {
 		m.deps.Publish(nil) // undo/redo/jump can span many steps: publish a full snapshot
 	}

@@ -324,6 +324,27 @@ type Comment struct {
 	ResolvedAt    string           `json:"resolvedAt,omitempty"`
 	CreatedAt     string           `json:"createdAt"`
 	DeletedInStep *int             `json:"deletedInStep,omitempty"`
+	// PinTrail lists, oldest first, the layers this thread has been pinned to when an agent rebuilt or deleted
+	// its layer (see RepinComment). After undo or redo the thread sits on the oldest of them that exists.
+	PinTrail []string `json:"pinTrail,omitempty"`
+}
+
+// maxPinTrail caps Comment.PinTrail.
+const maxPinTrail = 16
+
+// RepinComment moves c to layer id, remembering where it was so undo can move it back.
+func RepinComment(c *Comment, id string) {
+	if id == "" || id == c.NodeID {
+		return
+	}
+	if len(c.PinTrail) == 0 {
+		c.PinTrail = []string{c.NodeID}
+	}
+	c.PinTrail = append(c.PinTrail, id)
+	if len(c.PinTrail) > maxPinTrail {
+		c.PinTrail = c.PinTrail[len(c.PinTrail)-maxPinTrail:]
+	}
+	c.NodeID = id
 }
 
 // LayerSpec describes a layer before it exists in a document (from write_html, a component, or an icon).
