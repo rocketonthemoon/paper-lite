@@ -784,7 +784,7 @@ test("browser: Comments panel (Svelte): open/resolved tabs, rows open threads, l
   assert.match(reply.color, /^#[0-9a-f]{6}$/i, "the reply records the agent's colour");
   const row = `document.querySelector('#comments-panel .cmt-row[data-open-cmt="${cd.id}"]')`;
   await waitFor(`${row}?.querySelector(".cmt-msg.reply.agent .cmt-reply-who")?.textContent === ${JSON.stringify(reply.author)}`, "agent reply in the row");
-  assert.equal(await cdp.evalJs(`${row}.querySelector(".cmt-st").textContent`), "Replied");
+  assert.equal(await cdp.evalJs(`${row}.querySelector(".cmt-pin").title`), "Replied");
   assert.equal(await cdp.evalJs(`${row}.querySelector(".cmt-row-prev").textContent`), "Tighten the board", "your note stays on top");
   assert.equal(await cdp.evalJs(`${row}.style.getPropertyValue("--who")`), reply.color);
 

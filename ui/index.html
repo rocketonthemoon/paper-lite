@@ -1306,70 +1306,40 @@
   .ct-vis.on i { background: var(--agent); }
 
   #comments-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-  .cmts-filter { display: flex; align-items: center; gap: 10px; padding: 4px 16px 12px; font-size: 12px; flex-shrink: 0; }
-  .cmts-tabs { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--fill); }
-  .cmts-tabs button {
-    display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 11px; border: 0; border-radius: 999px;
-    background: none; color: var(--text-2); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
-  }
-  .cmts-tabs button:hover { color: var(--text); }
-  .cmts-tabs button.on { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08), 0 0 0 1px var(--line-2); }
-  .cmts-n { font-size: 10.5px; font-weight: 600; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 999px; display: inline-grid; place-items: center; background: var(--line-2); color: var(--text-2); font-variant-numeric: tabular-nums; }
-  .cmts-tabs button.on .cmts-n { background: var(--ink); color: #fff; }
-  .cmts-filter .cmts-scope { margin-left: auto; color: var(--muted); font-size: 11.5px; }
-  .cmts-list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 0 14px 14px; }
-  /* A thread: number, layer and status on top; your note; the newest reply under it, in the replying agent's colour. */
-  .cmt-row {
-    --who: var(--agent); display: flex; flex-direction: column; gap: 6px; padding: 11px 12px 12px; border: 1px solid var(--line); border-radius: 12px;
-    background: var(--panel); cursor: pointer; text-align: left; width: 100%; transition: border-color 0.12s, box-shadow 0.12s;
-  }
-  .cmt-row:hover { border-color: var(--line-3); box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 4px 12px rgba(16, 24, 40, 0.05); }
-  .cmt-row.resolved .cmt-row-prev, .cmt-row.resolved .cmt-reply, .cmt-row.resolved .cmt-layer { color: var(--text-3); }
-  .cmt-row.orphaned { background: var(--surface-2); border-style: dashed; }
-  .cmt-row-top { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
-  /* In the list the pin is a plain numbered dot (the canvas pin's teardrop stays on the canvas). */
-  .cmt-row .cmt-pin.sm {
-    width: 18px; height: 18px; border-radius: 50%; font-size: 10px; font-weight: 700; line-height: 1; display: grid; place-items: center; flex-shrink: 0;
-    background: var(--ink); color: #fff; outline: none; border: 0; box-shadow: none; transform: none;
-  }
-  .cmt-row .cmt-pin.sm.read { background: var(--panel); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
-  .cmt-row .cmt-pin.sm.replied { background: var(--who); }
-  .cmt-row .cmt-pin.sm.resolved { background: color-mix(in srgb, #2c7a3f 14%, var(--panel)); color: #2c7a3f; }
-  .cmt-row .cmt-pin.sm.orphaned { background: none; color: var(--text-3); box-shadow: inset 0 0 0 1.5px var(--line-3); }
-  .cmt-layer { flex: 1; min-width: 0; font-weight: 600; font-size: 12.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cmts-filter { display: flex; align-items: center; gap: 16px; padding: 2px 16px 10px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+  .cmts-filter button { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); padding: 2px 0; }
+  .cmts-filter button:hover, .cmts-filter button.on { color: var(--text); }
+  .cmts-filter button.on { font-weight: 600; }
+  .cmts-filter button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .cmts-n { font-size: 11px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .cmts-list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; padding: 4px 8px 8px; }
+  .cmt-row { position: relative; display: flex; flex-direction: column; gap: 3px; padding: 10px 8px; border-radius: 8px; cursor: pointer; min-width: 0; }
+  .cmt-row + .cmt-row::before { content: ""; position: absolute; top: 0; left: 8px; right: 8px; height: 1px; background: var(--line); }
+  .cmt-row:hover { background: var(--fill); }
+  .cmt-row:hover::before, .cmt-row:hover + .cmt-row::before { display: none; }
+  .cmt-row-top { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11.5px; }
+  .cmt-row .cmt-pin.sm { width: 16px; height: 16px; border-radius: 50%; font-size: 9.5px; font-weight: 600; line-height: 1; outline: none; border: none; background: var(--ink); color: #fff; }
+  .cmt-row .cmt-pin.sm.read { background: none; color: var(--ink); box-shadow: inset 0 0 0 1.25px var(--ink); }
+  .cmt-row .cmt-pin.sm.replied { background: var(--who, var(--agent-strong)); }
+  .cmt-row .cmt-pin.sm.resolved { background: var(--fill-2); color: var(--text-3); }
+  .cmt-row .cmt-pin.sm.orphaned { background: none; color: var(--text-3); box-shadow: inset 0 0 0 1.25px var(--line-3); }
+  .cmt-layer { flex: 1; min-width: 0; font-weight: 500; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cmt-layer.del { color: var(--text-3); text-decoration: line-through; }
-  .cmt-st { font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; flex-shrink: 0; background: var(--fill); color: var(--text-2); }
-  .cmt-st.open { background: var(--warn-fill); color: var(--warn-text); }
-  .cmt-st.replied { background: color-mix(in srgb, var(--who) 12%, var(--panel)); color: color-mix(in srgb, var(--who) 80%, #000); }
-  .cmt-st.resolved { background: color-mix(in srgb, #2c7a3f 12%, transparent); color: #2c7a3f; }
-  .cmt-warn-pill { font-size: 10.5px; font-weight: 600; color: var(--warn-text); background: var(--warn-fill); border-radius: 999px; padding: 2px 8px; white-space: nowrap; flex-shrink: 0; }
-  .cmt-body { display: flex; flex-direction: column; gap: 8px; padding-left: 26px; min-width: 0; }
-  .cmt-row-prev { margin: 0; font-size: 12.5px; color: var(--text); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-  .cmt-msg.reply { display: flex; flex-direction: column; gap: 4px; padding: 2px 0 2px 10px; border-left: 2px solid var(--line-2); }
-  .cmt-msg.reply.agent { border-left-color: color-mix(in srgb, var(--who) 60%, transparent); }
-  .cmt-reply-h { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; }
-  .cmt-av {
-    width: 16px; height: 16px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center;
-    font-size: 8.5px; font-weight: 700; background: var(--fill); color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-2);
-  }
-  .cmt-av.agent { background: var(--who); color: #fff; box-shadow: none; }
-  .cmt-reply-who { font-weight: 600; color: var(--text); white-space: nowrap; }
+  .cmt-at, .cmt-del { color: var(--muted); white-space: nowrap; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+  .cmt-restore { all: unset; cursor: pointer; color: var(--text); font-weight: 500; flex-shrink: 0; }
+  .cmt-restore:hover { text-decoration: underline; }
+  .cmt-row-prev, .cmt-msg.reply { margin: 0 0 0 24px; font-size: 12.5px; line-height: 1.5; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; }
+  .cmt-row-prev { color: var(--text); -webkit-line-clamp: 2; }
+  .cmt-msg.reply { color: var(--text-2); -webkit-line-clamp: 1; font-size: 12px; }
+  .cmt-reply-who { font-weight: 600; color: var(--text); }
   .cmt-msg.reply.agent .cmt-reply-who { color: color-mix(in srgb, var(--who) 85%, #000); }
-  .cmt-reply-at { color: var(--muted); white-space: nowrap; }
-  .cmt-reply { margin: 0; font-size: 12px; color: var(--text-2); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-  .cmt-row-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); min-height: 16px; }
-  .cmt-meta-l { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .cmt-working { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-weight: 500; color: color-mix(in srgb, var(--who) 85%, #000); white-space: nowrap; }
+  .cmt-row.resolved .cmt-row-prev, .cmt-row.resolved .cmt-msg.reply, .cmt-row.resolved .cmt-reply-who { color: var(--text-3); }
+  .cmt-working { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; color: color-mix(in srgb, var(--who) 85%, #000); white-space: nowrap; }
   .cmt-working-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--who); animation: cmt-pulse 1.4s ease-in-out infinite; }
   @keyframes cmt-pulse { 50% { opacity: 0.35; } }
-  .cmts-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; padding: 40px 24px; color: var(--muted); font-size: 12px; line-height: 1.5; }
-  .cmts-empty strong { color: var(--text); font-size: 13px; font-weight: 600; }
-  .cmts-empty-ic { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; background: var(--fill); color: var(--text-3); margin-bottom: 6px; }
-  .cmts-empty kbd { font-family: var(--font-mono); font-size: 10.5px; padding: 0 5px; border: 1px solid var(--line-2); border-radius: 4px; background: var(--panel); }
-  .cmts-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); flex-shrink: 0; }
-  .cmts-foot .cmt-check { white-space: nowrap; }
-  .cmts-mcp { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; cursor: help; min-width: 0; overflow: hidden; }
-  .cmts-mcp-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--agent); }
+  .cmts-empty { margin: 0; padding: 32px 16px; text-align: center; color: var(--muted); font-size: 12px; }
+  .cmts-empty kbd { font-family: var(--font-mono); font-size: 10.5px; padding: 0 4px; border: 1px solid var(--line-2); border-radius: 4px; }
+  .cmts-foot { padding: 10px 16px; border-top: 1px solid var(--line); flex-shrink: 0; }
   .cmt-check { position: relative; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); cursor: pointer; user-select: none; }
   .cmt-check input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
   .cmt-check-box {
