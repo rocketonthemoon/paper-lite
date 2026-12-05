@@ -17,7 +17,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/rocketonthemoon/weft/internal/cache"
 	"github.com/rocketonthemoon/weft/internal/designtokens"
@@ -2025,9 +2024,9 @@ func isSetMember(m map[string]struct{}, k string) bool {
 
 // RepoFiles returns the readable files a checkpoint commit carries next to the design data, so a project pushed
 // to GitHub reads like a project: README.md, one HTML file per artboard in a folder per page, tokens.css,
-// components.css, tokens.json, icons.svg, and the fonts and assets those files use. checkpointName and at
-// describe the checkpoint for the README.
-func (sv *Service) RepoFiles(doc *types.Doc, checkpointName, at string) ([]ZipEntry, error) {
+// components.css, tokens.json, icons.svg, and the fonts and assets those files use. The README names no
+// checkpoint or time (the commit carries both), so it only changes when the screens do.
+func (sv *Service) RepoFiles(doc *types.Doc) ([]ZipEntry, error) {
 	entries, manifest, err := sv.projectEntries(doc, true, false, true)
 	if err != nil {
 		return nil, err
@@ -2043,7 +2042,7 @@ func (sv *Service) RepoFiles(doc *types.Doc, checkpointName, at string) ([]ZipEn
 		}
 		out = append(out, e)
 	}
-	return append([]ZipEntry{{Name: "README.md", Text: repoReadme(doc.Name, checkpointName, at, manifest, hasIcons), IsText: true}}, out...), nil
+	return append([]ZipEntry{{Name: "README.md", Text: repoReadme(doc.Name, manifest, hasIcons), IsText: true}}, out...), nil
 }
 
 // mdText escapes the characters that would turn a design name into Markdown or HTML.
@@ -2061,21 +2060,14 @@ func mdPath(p string) string {
 	return strings.Join(parts, "/")
 }
 
-func repoReadme(project, checkpointName, at string, manifest []manifestPage, hasIcons bool) string {
+func repoReadme(project string, manifest []manifestPage, hasIcons bool) string {
 	var b strings.Builder
 	name := strings.TrimSpace(project)
 	if name == "" {
 		name = "Untitled"
 	}
 	fmt.Fprintf(&b, "# %s\n\n", mdText(name))
-	b.WriteString("Design files saved by weft. Every checkpoint is a commit, and this folder is kept up to date with the latest one.\n\n")
-	if checkpointName != "" {
-		when := ""
-		if t, err := time.Parse(time.RFC3339Nano, at); err == nil {
-			when = " · " + t.UTC().Format("2 Jan 2006, 15:04 UTC")
-		}
-		fmt.Fprintf(&b, "Latest checkpoint: **%s**%s\n\n", mdText(checkpointName), when)
-	}
+	b.WriteString("Design files saved by weft. Every checkpoint is a commit, and this folder is kept up to date with the latest one; see the commit history for when each was saved.\n\n")
 	b.WriteString("## Screens\n\nOpen any screen's HTML file in a browser to see it.\n")
 	for _, pg := range manifest {
 		fmt.Fprintf(&b, "\n### %s\n\n", mdText(pg.name))
