@@ -1,6 +1,11 @@
 // Package checkpoint stores project snapshots as commits in per-project bare git
 // repositories (`data/projects/<id>.git`, branch `main`) with self-describing `Weft-*`
 // commit trailers, a loose-object zlib fast path for blobs, and HTTPS remote sync.
+//
+// A commit's tree reads like an ordinary project on GitHub: a README and readable files (HTML screens,
+// CSS; see Repo.SetReadableFiles) at the top, and the design data weft reads back in `.weft/`
+// (`.weft/project.json` and one `.weft/layers/<id>.json` per layer). Commits made before format 2 hold
+// that data as `weft.json` and `nodes/` at the top; Read accepts both.
 package checkpoint
 
 import (
@@ -38,7 +43,7 @@ import (
 )
 
 const (
-	formatVersion = 1
+	formatVersion = 2
 	branchName    = "main"
 	mainRefName   = plumbing.ReferenceName("refs/heads/" + branchName)
 	authorName    = "weft"
@@ -329,6 +334,30 @@ type Repo struct {
 	closed    bool       // set by Close (project deleted); guarded by mu
 	cacheMu   sync.Mutex // protects blobCache
 	blobCache map[string]string
+	readable  func(types.Checkpoint, Snapshot) []File // guarded by mu
+}
+
+// File is one readable file Commit puts in a checkpoint next to the design data (slash-separated path).
+type File struct {
+	Path string
+	Data []byte
+}
+
+// Paths of the design data inside a commit.
+const (
+	dataDir         = ".weft"
+	dataDocFile     = "project.json"
+	dataLayersDir   = "layers"
+	legacyDocFile   = "weft.json"
+	legacyLayersDir = "nodes"
+)
+
+// SetReadableFiles sets the function that gives Commit the readable files for a checkpoint (a README, HTML
+// screens, stylesheets). Paths under `.weft/` are ignored. It runs on Commit's goroutine.
+func (r *Repo) SetReadableFiles(fn func(types.Checkpoint, Snapshot) []File) {
+	r.mu.Lock()
+	r.readable = fn
+	r.mu.Unlock()
 }
 
 // NewRepo constructs a Repo bound to gitdir and remoteFile.
@@ -541,6 +570,50 @@ func writeTreeLocked(repo *git.Repository, entries []object.TreeEntry) (plumbing
 	return repo.Storer.SetEncodedObject(eo)
 }
 
+// writeFilesTreeLocked writes the trees for files (slash-separated path → blob) and returns the root tree.
+func writeFilesTreeLocked(repo *git.Repository, files map[string]plumbing.Hash) (plumbing.Hash, error) {
+	var entries []object.TreeEntry
+	sub := map[string]map[string]plumbing.Hash{}
+	for p, h := range files {
+		dir, rest, nested := strings.Cut(p, "/")
+		if !nested {
+			entries = append(entries, object.TreeEntry{Name: p, Mode: filemode.Regular, Hash: h})
+			continue
+		}
+		if sub[dir] == nil {
+			sub[dir] = map[string]plumbing.Hash{}
+		}
+		sub[dir][rest] = h
+	}
+	for dir, inner := range sub {
+		h, err := writeFilesTreeLocked(repo, inner)
+		if err != nil {
+			return plumbing.ZeroHash, err
+		}
+		entries = append(entries, object.TreeEntry{Name: dir, Mode: filemode.Dir, Hash: h})
+	}
+	return writeTreeLocked(repo, entries)
+}
+
+// cleanReadablePath returns p as a safe relative path for a readable file, refusing the design data's own
+// folder, the old layout's names, and anything git would reject (empty parts, ".", "..", ".git").
+func cleanReadablePath(p string) (string, bool) {
+	p = strings.Trim(strings.ReplaceAll(p, "\\", "/"), "/")
+	if p == "" || p == legacyDocFile || p == legacyLayersDir || strings.HasPrefix(p, legacyLayersDir+"/") {
+		return "", false
+	}
+	parts := strings.Split(p, "/")
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || strings.EqualFold(part, ".git") || strings.ContainsRune(part, 0) {
+			return "", false
+		}
+	}
+	if strings.EqualFold(parts[0], dataDir) {
+		return "", false
+	}
+	return p, true
+}
+
 func writeCommitLocked(repo *git.Repository, treeHash plumbing.Hash, parents []plumbing.Hash, msg string, when time.Time) (plumbing.Hash, error) {
 	sig := object.Signature{
 		Name:  authorName,
@@ -675,17 +748,9 @@ func (r *Repo) Commit(cp types.Checkpoint, snap Snapshot) (string, error) {
 		return "", err
 	}
 
-	nodeEntries := make([]object.TreeEntry, len(nodeIDs))
+	files := map[string]plumbing.Hash{}
 	for i, id := range nodeIDs {
-		nodeEntries[i] = object.TreeEntry{
-			Name: id + ".json",
-			Mode: filemode.Regular,
-			Hash: plumbing.NewHash(nodeOIDs[i]),
-		}
-	}
-	nodesTreeHash, err := writeTreeLocked(repo, nodeEntries)
-	if err != nil {
-		return "", err
+		files[dataDir+"/"+dataLayersDir+"/"+id+".json"] = plumbing.NewHash(nodeOIDs[i])
 	}
 
 	rc := snap.RootCss
@@ -724,11 +789,31 @@ func (r *Repo) Commit(cp types.Checkpoint, snap Snapshot) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	files[dataDir+"/"+dataDocFile] = plumbing.NewHash(docOID)
 
-	rootTreeHash, err := writeTreeLocked(repo, []object.TreeEntry{
-		{Name: "nodes", Mode: filemode.Dir, Hash: nodesTreeHash},
-		{Name: "weft.json", Mode: filemode.Regular, Hash: plumbing.NewHash(docOID)},
-	})
+	if r.readable != nil {
+		var paths, texts []string
+		for _, f := range r.readable(cp, snap) {
+			p, ok := cleanReadablePath(f.Path)
+			if !ok {
+				continue
+			}
+			if _, dup := files[p]; dup || slices.Contains(paths, p) {
+				continue
+			}
+			paths = append(paths, p)
+			texts = append(texts, string(f.Data))
+		}
+		oids, err := r.blobsLocked(texts)
+		if err != nil {
+			return "", err
+		}
+		for i, p := range paths {
+			files[p] = plumbing.NewHash(oids[i])
+		}
+	}
+
+	rootTreeHash, err := writeFilesTreeLocked(repo, files)
 	if err != nil {
 		return "", err
 	}
@@ -851,12 +936,14 @@ func (r *Repo) Read(commitOID string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	docEntry, err := tree.FindEntry("weft.json")
-	if err != nil || docEntry == nil {
-		return Snapshot{}, NewGitError(422, "This checkpoint commit is not a weft snapshot")
+	// Format 2 keeps the design data in .weft/; older commits have weft.json and nodes/ at the top.
+	docEntry, err := tree.FindEntry(dataDir + "/" + dataDocFile)
+	nodesEntry, err2 := tree.FindEntry(dataDir + "/" + dataLayersDir)
+	if err != nil || err2 != nil || docEntry == nil || nodesEntry == nil {
+		docEntry, err = tree.FindEntry(legacyDocFile)
+		nodesEntry, err2 = tree.FindEntry(legacyLayersDir)
 	}
-	nodesEntry, err := tree.FindEntry("nodes")
-	if err != nil || nodesEntry == nil {
+	if err != nil || err2 != nil || docEntry == nil || nodesEntry == nil {
 		return Snapshot{}, NewGitError(422, "This checkpoint commit is not a weft snapshot")
 	}
 

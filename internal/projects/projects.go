@@ -109,6 +109,7 @@ type Store struct {
 	sortedSessionsCache      map[string][]types.ActivitySession
 	sessionsGen              map[string]int
 	repos                    map[string]*checkpoint.Repo
+	readable                 func(types.Checkpoint, checkpoint.Snapshot) []checkpoint.File
 	deleted                  map[string]bool // ids deleted this run: RepoOf refuses them
 	pendingWrites            map[string]pendingWrite
 	pendingLogLines          map[string][]string
@@ -266,6 +267,21 @@ func (s *Store) HistoryLogFile(id string) (string, error) {
 	return filepath.Join(s.projectsDir, id+".history.jsonl"), nil
 }
 
+// SetReadableFiles sets the readable files every project's checkpoint commits carry (see
+// checkpoint.Repo.SetReadableFiles), for repos opened already and later.
+func (s *Store) SetReadableFiles(fn func(types.Checkpoint, checkpoint.Snapshot) []checkpoint.File) {
+	s.mu.Lock()
+	s.readable = fn
+	repos := make([]*checkpoint.Repo, 0, len(s.repos))
+	for _, r := range s.repos {
+		repos = append(repos, r)
+	}
+	s.mu.Unlock()
+	for _, r := range repos {
+		r.SetReadableFiles(fn)
+	}
+}
+
 // RepoOf returns the shared CheckpointRepo instance for project id.
 func (s *Store) RepoOf(id string) (*checkpoint.Repo, error) {
 	repoDir, err := s.RepoDir(id)
@@ -285,6 +301,9 @@ func (s *Store) RepoOf(id string) (*checkpoint.Repo, error) {
 		return nil, checkpoint.ErrClosed // a late checkpoint for a deleted project must not recreate its repo
 	}
 	r := checkpoint.NewRepo(repoDir, remoteFile)
+	if s.readable != nil {
+		r.SetReadableFiles(s.readable)
+	}
 	s.repos[id] = r
 	return r, nil
 }

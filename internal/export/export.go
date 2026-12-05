@@ -10,12 +10,14 @@ import (
 	"encoding/json"
 	"hash/crc32"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/rocketonthemoon/weft/internal/cache"
 	"github.com/rocketonthemoon/weft/internal/designtokens"
@@ -1753,45 +1755,23 @@ type ZipResult struct {
 	Buffer   []byte
 }
 
-// ExportProjectZIP exports projectID ("html", "jsx", or "both") as a complete ZIP bundle.
-func (sv *Service) ExportProjectZIP(ctx context.Context, projectID, format string) (ZipResult, error) {
-	if format == "" {
-		format = "html"
-	}
-	if format != "html" && format != "jsx" && format != "both" {
-		return ZipResult{}, model.NewHttpError(400, fmt.Sprintf(`Unknown format "%s" (use html, jsx, or both)`, format))
-	}
-	getOpen := sv.deps.GetState
-	if sv.deps.GetSnapshot != nil {
-		getOpen = sv.deps.GetSnapshot
-	}
-	open := getOpen()
-	var doc *types.Doc
-	if open != nil && open.ID == projectID {
-		doc = open
-	} else {
-		var err error
-		doc, err = sv.deps.ReadProject(ctx, projectID)
-		if err != nil {
-			return ZipResult{}, err
-		}
-	}
+type manifestItem struct {
+	name     string
+	fileBase string
+	width    string
+	height   string
+}
 
-	wantHTML := format == "html" || format == "both"
-	wantJSX := format == "jsx" || format == "both"
+type manifestPage struct {
+	name  string
+	dir   string
+	items []manifestItem
+}
 
-	type manifestItem struct {
-		name     string
-		fileBase string
-		width    string
-		height   string
-	}
-	type manifestPage struct {
-		name  string
-		dir   string
-		items []manifestItem
-	}
-
+// projectEntries builds the files of a project export: per page a folder with one HTML and/or JSX file per
+// artboard, shared stylesheets, design tokens, the icon sprite, used uploaded fonts and the assets (only the ones
+// the files use when onlyReferencedAssets is set), plus a manifest of the pages for an index.
+func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX, onlyReferencedAssets bool) ([]ZipEntry, []manifestPage, error) {
 	var entries []ZipEntry
 	usedPageDirs := map[string]bool{"fonts": true, "components": true, "assets": true}
 	sheet := newSharedSheet(doc)
@@ -1835,7 +1815,7 @@ func (sv *Service) ExportProjectZIP(ctx context.Context, projectID, format strin
 			if wantHTML {
 				body, err := sv.ToHTML(ToHTMLOptions{NodeID: abID, Doc: doc, Sheet: sheet})
 				if err != nil {
-					return ZipResult{}, err
+					return nil, nil, err
 				}
 				htmlDoc := fmt.Sprintf(
 					"<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>%s · %s</title>\n<link rel=\"stylesheet\" href=\"../tokens.css\">\n<link rel=\"stylesheet\" href=\"../components.css\">\n</head>\n<body>\n%s</body>\n</html>\n",
@@ -1928,8 +1908,12 @@ func (sv *Service) ExportProjectZIP(ctx context.Context, projectID, format strin
 		originAlts = append([]string{regexp.QuoteMeta(pub)}, originAlts...)
 	}
 	assetURLRe := regexp.MustCompile(`(^|["'(\s,=])(?:` + strings.Join(originAlts, "|") + `)?/api/assets/([\w.-]+)`)
+	referenced := map[string]bool{}
 	for i := range entries {
 		if entries[i].IsText {
+			for _, m := range assetURLRe.FindAllStringSubmatch(entries[i].Text, -1) {
+				referenced[m[2]] = true
+			}
 			entries[i].Text = assetURLRe.ReplaceAllString(entries[i].Text, "${1}../assets/${2}")
 		}
 	}
@@ -1939,7 +1923,7 @@ func (sv *Service) ExportProjectZIP(ctx context.Context, projectID, format strin
 		if dirEntries, err := os.ReadDir(assetDir); err == nil {
 			var names []string
 			for _, de := range dirEntries {
-				if !de.IsDir() {
+				if !de.IsDir() && (!onlyReferencedAssets || referenced[de.Name()]) {
 					names = append(names, de.Name())
 				}
 			}
@@ -1953,6 +1937,40 @@ func (sv *Service) ExportProjectZIP(ctx context.Context, projectID, format strin
 				}
 			}
 		}
+	}
+
+	return entries, manifest, nil
+}
+
+// ExportProjectZIP exports projectID ("html", "jsx", or "both") as a complete ZIP bundle.
+func (sv *Service) ExportProjectZIP(ctx context.Context, projectID, format string) (ZipResult, error) {
+	if format == "" {
+		format = "html"
+	}
+	if format != "html" && format != "jsx" && format != "both" {
+		return ZipResult{}, model.NewHttpError(400, fmt.Sprintf(`Unknown format "%s" (use html, jsx, or both)`, format))
+	}
+	getOpen := sv.deps.GetState
+	if sv.deps.GetSnapshot != nil {
+		getOpen = sv.deps.GetSnapshot
+	}
+	open := getOpen()
+	var doc *types.Doc
+	if open != nil && open.ID == projectID {
+		doc = open
+	} else {
+		var err error
+		doc, err = sv.deps.ReadProject(ctx, projectID)
+		if err != nil {
+			return ZipResult{}, err
+		}
+	}
+
+	wantHTML := format == "html" || format == "both"
+	wantJSX := format == "jsx" || format == "both"
+	entries, manifest, err := sv.projectEntries(doc, wantHTML, wantJSX, false)
+	if err != nil {
+		return ZipResult{}, err
 	}
 
 	var indexSections []string
@@ -2003,4 +2021,81 @@ func (sv *Service) ExportProjectZIP(ctx context.Context, projectID, format strin
 func isSetMember(m map[string]struct{}, k string) bool {
 	_, ok := m[k]
 	return ok
+}
+
+// RepoFiles returns the readable files a checkpoint commit carries next to the design data, so a project pushed
+// to GitHub reads like a project: README.md, one HTML file per artboard in a folder per page, tokens.css,
+// components.css, tokens.json, icons.svg, and the fonts and assets those files use. checkpointName and at
+// describe the checkpoint for the README.
+func (sv *Service) RepoFiles(doc *types.Doc, checkpointName, at string) ([]ZipEntry, error) {
+	entries, manifest, err := sv.projectEntries(doc, true, false, true)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ZipEntry, 0, len(entries)+1)
+	hasIcons := false
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name, "/") {
+			continue
+		}
+		if e.Name == "icons.svg" {
+			hasIcons = true
+		}
+		out = append(out, e)
+	}
+	return append([]ZipEntry{{Name: "README.md", Text: repoReadme(doc.Name, checkpointName, at, manifest, hasIcons), IsText: true}}, out...), nil
+}
+
+// mdText escapes the characters that would turn a design name into Markdown or HTML.
+func mdText(s string) string {
+	r := strings.NewReplacer("\\", "\\\\", "|", "\\|", "*", "\\*", "_", "\\_", "`", "\\`", "[", "\\[", "]", "\\]", "<", "&lt;", ">", "&gt;", "#", "\\#", "\n", " ")
+	return r.Replace(s)
+}
+
+// mdPath percent-encodes a relative path for a Markdown link.
+func mdPath(p string) string {
+	parts := strings.Split(p, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return strings.Join(parts, "/")
+}
+
+func repoReadme(project, checkpointName, at string, manifest []manifestPage, hasIcons bool) string {
+	var b strings.Builder
+	name := strings.TrimSpace(project)
+	if name == "" {
+		name = "Untitled"
+	}
+	fmt.Fprintf(&b, "# %s\n\n", mdText(name))
+	b.WriteString("Design files saved by weft. Every checkpoint is a commit, and this folder is kept up to date with the latest one.\n\n")
+	if checkpointName != "" {
+		when := ""
+		if t, err := time.Parse(time.RFC3339Nano, at); err == nil {
+			when = " · " + t.UTC().Format("2 Jan 2006, 15:04 UTC")
+		}
+		fmt.Fprintf(&b, "Latest checkpoint: **%s**%s\n\n", mdText(checkpointName), when)
+	}
+	b.WriteString("## Screens\n\nOpen any screen's HTML file in a browser to see it.\n")
+	for _, pg := range manifest {
+		fmt.Fprintf(&b, "\n### %s\n\n", mdText(pg.name))
+		if len(pg.items) == 0 {
+			b.WriteString("No artboards on this page.\n")
+			continue
+		}
+		b.WriteString("| Screen | Size | File |\n| --- | --- | --- |\n")
+		for _, it := range pg.items {
+			file := it.fileBase + ".html"
+			fmt.Fprintf(&b, "| %s | %s × %s | [%s](%s) |\n", mdText(it.name), mdText(it.width), mdText(it.height), mdText(file), mdPath(file))
+		}
+	}
+	b.WriteString("\n## What's in here\n\n")
+	b.WriteString("- **One folder per page**, with an HTML file per screen.\n")
+	b.WriteString("- **`tokens.css`**: colours, fonts and other variables. **`components.css`**: the shared classes. **`tokens.json`**: the same tokens as JSON.\n")
+	if hasIcons {
+		b.WriteString("- **`icons.svg`**: every icon, as one SVG sprite.\n")
+	}
+	b.WriteString("- **`assets/`** and **`fonts/`**: the images and uploaded fonts the screens use, when there are any.\n")
+	b.WriteString("- **`.weft/`**: the editable design data weft reads back when you pull (`project.json` and one file per layer). Edit the design in weft, not these files: the HTML and CSS here are regenerated at every checkpoint.\n")
+	return b.String()
 }

@@ -163,6 +163,7 @@
         <label class="fld"><span>URL</span><input id="git-url" bind:value={draft.url} placeholder="https://github.com/you/design.git" autocomplete="off" spellcheck="false" use:focus></label>
         <label class="fld"><span>Token</span><input id="git-token" type="password" bind:value={draft.token} placeholder={remote.connected && remote.hasToken ? "Saved · leave blank to keep" : "Access token with write access"} autocomplete="new-password"></label>
         <label class="fld"><span>User</span><input id="git-user" bind:value={draft.username} placeholder={remote.connected && remote.username ? `${remote.username} (current)` : "Automatic"} autocomplete="off" spellcheck="false"></label>
+        <p class="git-hint" id="git-hint">Use an empty repository. Each checkpoint becomes a commit with a README, an HTML file per screen and the CSS; the design data weft reads back goes in a <code>.weft</code> folder. On GitHub, use a fine-grained token with Contents: Read and write.</p>
         <label class="git-check"><input type="checkbox" id="git-autopush" bind:checked={draft.autoPush}> Push after each checkpoint</label>
         <div class="git-actions">
           {#if remote.connected}<button class="link-toggle danger" data-hist="git-disconnect" onclick={disconnect}>Disconnect</button>{/if}

@@ -155,7 +155,7 @@ func TestCommitListReadAndGitFsck(t *testing.T) {
 		if err != nil {
 			t.Fatalf("git diff failed: %v", err)
 		}
-		if got := strings.TrimSpace(string(diffOut)); got != "nodes/"+boardID+".json" {
+		if got := strings.TrimSpace(string(diffOut)); got != ".weft/layers/"+boardID+".json" {
 			t.Fatalf("expected only board json changed, got %q", got)
 		}
 	}
