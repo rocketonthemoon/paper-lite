@@ -142,6 +142,8 @@ export type HistoryEntry = {
   source: "mcp" | "you";
   agentId?: string | null;
   agentName?: string;
+  /** The agent's highlight colour (its cursor and avatar colour), for agent steps. */
+  agentColor?: string;
   tool: string;
   target: string;
   label: string;

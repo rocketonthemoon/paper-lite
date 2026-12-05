@@ -600,6 +600,7 @@ func (m *Manager) HistoryPayload() types.HistoryState {
 			Source:     e.Source,
 			AgentID:    e.AgentID,
 			AgentName:  e.AgentName,
+			AgentColor: e.AgentColor,
 			Tool:       e.Tool,
 			Target:     e.Target,
 			Label:      e.Label,
@@ -1681,7 +1682,7 @@ func (m *Manager) commit(ctx context.Context, source string, patch types.Patch, 
 	}
 
 	var agentID *string
-	agentName := ""
+	agentName, agentColor := "", ""
 	if histSource == "mcp" {
 		agentName = "Agent"
 		if store != nil && store.Agent != nil {
@@ -1692,6 +1693,7 @@ func (m *Manager) commit(ctx context.Context, source string, patch types.Patch, 
 			if store.Agent.Name != "" {
 				agentName = store.Agent.Name
 			}
+			agentColor = store.Agent.Color
 		}
 	}
 
@@ -1701,6 +1703,7 @@ func (m *Manager) commit(ctx context.Context, source string, patch types.Patch, 
 		Source:     histSource,
 		AgentID:    agentID,
 		AgentName:  agentName,
+		AgentColor: agentColor,
 		Tool:       tool,
 		Target:     target,
 		Label:      label,
