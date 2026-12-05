@@ -5,7 +5,7 @@ import { desktopAppBindings, folderDisplayName, isDesktop, publicOrigin } from "
 import { ed } from "./state.ts";
 import { answerAudit, answerMeasure } from "./measure.ts";
 import { $, closestTo, GENERIC_FONTS, parseStored, SVG_TAGS, TAGS, TEXT_TAGS, VOID_TAGS, ago, api, clock, commentsPanelEl, errMsg, fullStamp, stamp, elOf, expanded, inspector, num, plural, px, rightHead, setStreamDown, toast, viewKey, world } from "./core.ts";
-import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, render, renderLayers, resolveVars, rootOf, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
+import { applyView, baseStylesOf, flushViewSave, kebabCss, flushRender, layerRows, markMcpFreshNodes, render, renderLayers, resolveVars, rootOf, rulesUsing, scheduleRender, setViewportOverride, updateOverlay } from "./render.ts";
 import { classableStyles, copyText, ctxAction, downloadZip, hex6, inspectorAction, inspectorChange, inspectorFocusin, inspectorFocusout, inspectorInput, inspectorKeydown, inspectorModel, renderInspector, renderRightHead, rightHeadModel } from "./inspector.ts";
 import { createNode, select, shareSelection, toggleSelected } from "./selection.ts";
 import { fitTo, worldBounds } from "./view.ts";
@@ -53,10 +53,18 @@ function renderHistory() {
 }
 
 function applyState(source: string, state: import("./state.ts").Doc) {
-  const prevProject = ed.S?.id, prevKey = viewKey();
+  const prevS = ed.S;
+  const prevProject = prevS?.id, prevKey = viewKey();
+  if (source === "mcp" && prevS && prevS.id === state.id && prevS.rootId === state.rootId) {
+    const pageSet = new Set(state.pages || []);
+    const freshIds: string[] = [];
+    for (const id of Object.keys(state.nodes)) {
+      if (!prevS.nodes[id] && !pageSet.has(id)) freshIds.push(id);
+    }
+    if (freshIds.length) markMcpFreshNodes(freshIds);
+  }
   ed.S = state;
   if (!dashEl.hidden) $("#dash-back-label").textContent = "Back to canvas";
-  if (source === "mcp") toast("Updated by agent (MCP)");
   if (viewKey() === prevKey) return scheduleRender(); // same page: coalesce a burst of patches into one frame
   flushViewSave();
   if (prevProject && prevProject !== ed.S.id) expanded.clear();
@@ -104,11 +112,12 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
           if (full) applyState(p.source, full);
           return;
         }
+        const nextNodes = { ...ed.S.nodes };
         for (const [id, n] of Object.entries<import("../lib/types.ts").Layer | null>(p.nodes)) {
-          if (n) ed.S.nodes[id] = n;
-          else delete ed.S.nodes[id];
+          if (n) nextNodes[id] = n;
+          else delete nextNodes[id];
         }
-        applyState(p.source, { ...ed.S, version: p.version, name: p.name, pages: p.pages, rootId: p.rootId, rootCss: p.rootCss || ed.S.rootCss, components: p.components || ed.S.components });
+        applyState(p.source, { ...ed.S, nodes: nextNodes, version: p.version, name: p.name, pages: p.pages, rootId: p.rootId, rootCss: p.rootCss || ed.S.rootCss, components: p.components || ed.S.components });
       });
       break;
     case "history":
@@ -209,11 +218,24 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
           if (lead) {
             const pill = document.createElement("span");
             pill.className = `agent-live-pill${lead.mode === "look" ? " look" : ""}`;
-            const dot = document.createElement("i");
-            if (lead.color) dot.style.background = lead.color;
+            if (lead.color && lead.mode !== "look") pill.style.setProperty("--pill-accent", lead.color);
+            const dots = document.createElement("em");
+            dots.className = "agent-dot-grid";
+            dots.setAttribute("aria-hidden", "true");
+            for (let i = 0; i < 6; i++) {
+              const d = document.createElement("i");
+              if (lead.color) d.style.background = lead.color;
+              dots.append(d);
+            }
             const label = document.createElement("span");
             label.textContent = `${lead.name} · ${lead.phase}`;
-            pill.append(dot, label);
+            pill.append(dots, label);
+            if (lead.tool && lead.mode !== "look") {
+              const toolEl = document.createElement("code");
+              toolEl.className = "agent-live-tool";
+              toolEl.textContent = lead.tool;
+              pill.append(toolEl);
+            }
             els.push(pill);
           }
           chip.replaceChildren(...els);
@@ -463,7 +485,7 @@ export function weftBridge() {
     // Dashboard dialog and card menu (dashboard/DashDialog.svelte, DashMenu.svelte)
     dashModal: () => ed.dashModalOpts,
     closeDashModal: (submitted = false) => closeDashModal(submitted),
-    overlay: (({ labels: [], ctx: null, agents: { boxes: [], cursors: [], shimmers: [], ghost: null }, crumbs: { page: "Page 1", artboard: "", badge: "", snapped: false } }) as import("./render.ts").Overlay),
+    overlay: (({ labels: [], ctx: null, agents: { boxes: [], cursors: [], shimmers: [], ghost: null, dots: [], abRings: [] }, crumbs: { page: "Page 1", artboard: "", badge: "", snapped: false } }) as import("./render.ts").Overlay),
     ctxAction: (act: string) => ctxAction(act),
     setViewportOverride: (id: string | null | undefined, w: number | string | null) => setViewportOverride(id, w),
     // Inspector and its header (inspector/Inspector.svelte, RightHead.svelte): field events and data-action buttons

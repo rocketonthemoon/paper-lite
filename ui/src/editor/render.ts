@@ -21,7 +21,9 @@ export type OverlayBox = { x: number, y: number, w: number, h: number, color: st
 export type OverlayCursor = { nodeId: string, look: boolean, color: string, name: string, sub: string, x: number, y: number, flipX: boolean, flipY: boolean };
 export type OverlayShimmer = { id: string, x: number, y: number, w: number, h: number, color: string, name: string, phase: string, compact: boolean };
 export type OverlayGhost = { color: string, name: string, phase: string } | null;
-export type Overlay = { labels: OverlayLabel[], ctx: OverlayCtx | null, agents: { boxes: OverlayBox[], cursors: OverlayCursor[], shimmers: OverlayShimmer[], ghost: OverlayGhost },
+export type OverlayDotStrip = { id: string, x: number, y: number, scale: number, color: string };
+export type OverlayAbRing = { id: string, x: number, y: number, w: number, h: number, color: string };
+export type Overlay = { labels: OverlayLabel[], ctx: OverlayCtx | null, agents: { boxes: OverlayBox[], cursors: OverlayCursor[], shimmers: OverlayShimmer[], ghost: OverlayGhost, dots: OverlayDotStrip[], abRings: OverlayAbRing[] },
   crumbs: { page: string, artboard: string, badge: string, snapped: boolean } };
 export type LayerRow = { id: string, name: string, depth: number, twist: string, draggable: boolean, artboard: boolean, sel: boolean,
   agent: boolean, icon: string, dim: string | null, comments: { count: number, replied: boolean } | null };
@@ -86,6 +88,17 @@ export function buildNodeEl(nodes: Record<string, Layer>, id: string): HTMLEleme
 const builtFrom: WeakMap<Element, Layer> = new WeakMap();
 export const markStale = (el: Element | null | undefined) => { if (el) builtFrom.delete(el); };
 
+// Newly created MCP nodes materialize smoothly once on first mount (without shifting geometry).
+const mcpFreshNodes = new Map<string, { delay: number, expires: number }>();
+export function markMcpFreshNodes(ids: string[]) {
+  if (!ids.length) return;
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const expires = now + 1000;
+  ids.forEach((id, idx) => {
+    mcpFreshNodes.set(id, { delay: Math.min(idx, 12) * 26, expires });
+  });
+}
+
 export function setViewportOverride(id: string | null | undefined, width: number | string | null) {
   if (!id) return;
   if (width && Number.isFinite(Number(width)) && Number(width) > 0) ed.viewportOverrides[id] = Math.round(Number(width));
@@ -118,6 +131,22 @@ function syncNodeEl(nodes: Record<string, Layer>, id: string, el: Element | unde
     return el;
   }
   const fresh = nodeShell(n);
+  if (!el && mcpFreshNodes.has(id)) {
+    const entry = mcpFreshNodes.get(id)!;
+    mcpFreshNodes.delete(id);
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (now < entry.expires) {
+      fresh.classList.add("wn-mcp-enter");
+      const sty = (fresh as HTMLElement).style;
+      if (sty && entry.delay > 0) sty.animationDelay = `${entry.delay}ms`;
+      const cleanup = () => {
+        fresh.classList.remove("wn-mcp-enter");
+        if (sty) sty.removeProperty("animation-delay");
+      };
+      fresh.addEventListener("animationend", cleanup, { once: true });
+      setTimeout(cleanup, entry.delay + 650);
+    }
+  }
   builtFrom.set(fresh, n);
   if (!VOID_TAGS.has(n.tag)) syncChildEls(nodes, n.children || [], fresh, el);
   return fresh;
@@ -492,62 +521,60 @@ export function updateOverlay() {
       };
     }
   }
-  const boxes = ed.agentNodes.flatMap(({ id, color }) => {
-    const el = elOf(id);
-    if (!el) return [];
-    const r = rectOnStage(el, stageRect);
-    return [{ x: r.x - 9, y: r.y - 9, w: r.w + 18, h: r.h + 18, color }]; // the color of the agent working there
-  });
   const activeWorking = [...ed.agentActive].filter((a) => a.mode !== "look").sort((a, b) => b.at - a.at);
-  const seenShimmer = new Set<string>();
-  const shimmers: OverlayShimmer[] = ed.agentNodes.flatMap(({ id, label, color }) => {
-    if (seenShimmer.has(id)) return [];
-    const n = S.nodes[id];
-    if (!n || n.parentId !== S.rootId || (n.children || []).length > 0) return [];
-    const ab = abById.get(id);
-    if (!ab) return [];
-    seenShimmer.add(id);
-    const cur = ed.agentCursors.find((c) => c.nodeIds.includes(id));
-    const act = ed.agentActive.find((a) => a.color === color || a.name === label) || activeWorking[0] || ed.agentActive[0];
-    const phase = act?.phase || (cur ? [cur.tool, cur.detail].filter(Boolean).join(" · ") : "Building layout");
-    return [{
-      id,
+  const abOfNode = (nid: string): string | null => {
+    let cur = S.nodes[nid];
+    while (cur) {
+      if (abById.has(cur.id)) return cur.id;
+      if (!cur.parentId || cur.parentId === S.rootId) return null;
+      cur = S.nodes[cur.parentId];
+    }
+    return null;
+  };
+  const activeAbColors = new Map<string, string>();
+  for (const { id, color } of ed.agentNodes) {
+    const abId = abOfNode(id);
+    if (abId && !activeAbColors.has(abId)) activeAbColors.set(abId, color || "#2563eb");
+  }
+  for (const c of ed.agentCursors) {
+    if (c.mode === "look") continue;
+    for (const nid of c.nodeIds || []) {
+      const abId = abOfNode(nid);
+      if (abId && !activeAbColors.has(abId)) activeAbColors.set(abId, c.color || "#2563eb");
+    }
+  }
+  const labelByAb = new Map(labels.map((l) => [l.id, l]));
+  const dots: OverlayDotStrip[] = [];
+  const abRings: OverlayAbRing[] = [];
+  for (const ab of abItems) {
+    const color = activeAbColors.get(ab.id);
+    if (!color) continue;
+    if (ab.r.w >= 38) {
+      const lbl = labelByAb.get(ab.id);
+      const scale = Number(Math.max(0.32, Math.min(1, ed.view.z, (ab.r.w - 4) / 101)).toFixed(3));
+      const yOffset = lbl?.occluded ? 8 + 10 * scale : 27 + 10 * scale;
+      dots.push({
+        id: ab.id,
+        x: Math.round(ab.r.x),
+        y: Math.round(ab.r.y - yOffset),
+        scale,
+        color,
+      });
+    }
+    abRings.push({
+      id: ab.id,
       x: Math.round(ab.r.x),
       y: Math.round(ab.r.y),
       w: Math.round(ab.r.w),
       h: Math.round(ab.r.h),
-      color: color || act?.color || "#d96b43",
-      name: label || act?.name || "Agent",
-      phase,
-      compact: ab.r.w < 260 || ab.r.h < 220,
-    }];
-  });
-  const ghost: OverlayGhost = S.nodes[S.rootId].children.length === 0 && activeWorking.length > 0
-    ? {
-        color: activeWorking[0].color || "#d96b43",
-        name: activeWorking[0].name || "Agent",
-        phase: activeWorking[0].phase || "Planning design",
-      }
-    : null;
-  const cursors = ed.agentCursors.flatMap((c) => {
-    const els = (c.nodeIds || []).flatMap((id) => { const el = elOf(id); return el ? [el] : []; });
-    if (!els.length) return [];
-    const rs = els.map((el) => rectOnStage(el, stageRect));
-    const cx = Math.max(12, Math.min(stageW - 24, Math.max(...rs.map((r) => r.x + r.w)) - 6));
-    const cy = Math.max(12, Math.min(stageH - 24, Math.max(...rs.map((r) => r.y + r.h)) - 6));
-    return [{
-      nodeId: c.nodeIds[0], look: c.mode === "look", color: c.color || "#b84a27", name: c.name || "Agent",
-      sub: [c.tool, c.detail].filter(Boolean).join(" · "),
-      x: Math.round(cx), y: Math.round(cy), flipX: cx > stageW - 210, flipY: cy > stageH - 86,
-    }];
-  });
-  // Two agents working on the same spot: stack their cursor tags instead of drawing one on top of the other.
-  for (let i = 1; i < cursors.length; i++) {
-    for (let j = 0; j < i; j++) {
-      const a = cursors[j], b = cursors[i];
-      if (Math.abs(a.x - b.x) < 200 && Math.abs(a.y - b.y) < 54) b.y = a.y + (b.flipY ? -54 : 54);
-    }
+      color,
+    });
   }
+  // Keep canvas artboards completely free of blocking overlays (Paper-style): no boxes, shimmers, ghost card, or cursor tags over designs.
+  const boxes: OverlayBox[] = [];
+  const shimmers: OverlayShimmer[] = [];
+  const ghost: OverlayGhost = null;
+  const cursors: OverlayCursor[] = [];
   const root = S.nodes[S.rootId];
   let ab = nodeOf(ed.sel);
   while (ab && ab.parentId !== S.rootId) ab = nodeOf(ab.parentId);
@@ -589,9 +616,9 @@ export function updateOverlay() {
   }
 
   // Phase 2: Commit DOM / Svelte mutations; only re-measure pills if their content or visibility changed.
-  window.weft.overlay = { labels, ctx, agents: { boxes, cursors, shimmers, ghost }, crumbs };
+  window.weft.overlay = { labels, ctx, agents: { boxes, cursors, shimmers, ghost, dots, abRings }, crumbs };
   window.weft.events.dispatchEvent(new Event("overlay"));
-  syncEmptyOnboarding(Boolean(ghost));
+  syncEmptyOnboarding(Boolean(S.nodes[S.rootId].children.length === 0 && activeWorking.length > 0));
 
   placeBox(selBoxEl, selRect);
   selBoxEl.classList.toggle("multi", multiRects.length > 0);

@@ -1099,7 +1099,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(() => ui.evalJs(`document.getElementById("dashboard").hidden`), "returned to editor");
   });
 
-  await t.test("multi-agent cursors: .agent-cursor.look renders dynamic agent color, follow button & top chip", async () => {
+  await t.test("multi-agent presence: clean Paper artboard ring, scaled dot strip, follow button & top chip", async () => {
     const targetRes = await mcp(B, "write_html", { parentId: board, html: `<div data-name="Cursor Target" style="position:absolute;left:24px;top:360px;width:120px;height:40px">cursor</div>` });
     const tid = targetRes.created[0].id;
     const callAsAgent = async (agentKey, name, tool, args) => {
@@ -1113,22 +1113,17 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     };
     await callAsAgent("agent-primary", "Claude", "update_styles", { updates: [{ nodeIds: [tid], styles: { opacity: 0.95 } }] });
     await callAsAgent("agent-reader", "Reviewer", "get_node_info", { nodeIds: [tid] });
-    await waitFor(() => ui.evalJs(`!document.getElementById("top-agent-chip").hidden && document.querySelectorAll("#agents .agent-cursor.look").length >= 1`), "agent chip & outline cursor visible");
+    await waitFor(() => ui.evalJs(`!document.getElementById("top-agent-chip").hidden && document.querySelectorAll("#top-agent-chip .agent-avatar").length >= 2 && Boolean(document.querySelector("#agents .agent-ab-ring"))`), "multi-agent chip avatars & active artboard ring visible");
 
-    const curStyle = await ui.evalJs(`(() => {
-      const look = document.querySelector("#agents .agent-cursor.look");
-      const tag = look?.querySelector(".agent-cursor-tag");
-      const box = document.querySelector("#agents .agent-box");
-      return {
-        borderColor: tag?.style.borderColor || "",
-        color: tag?.style.color || "",
-        hasPulse: box?.classList.contains("pulse") || false,
-        followPressed: document.getElementById("follow-agent-btn")?.getAttribute("aria-pressed"),
-      };
-    })()`);
-    assert.ok(curStyle.borderColor && curStyle.color, "look cursor has dynamic inline border and text color");
-    assert.equal(curStyle.hasPulse, false, "agent-box is static without pulse flicker");
-    assert.equal(curStyle.borderColor, curStyle.color, "look cursor border and text match dynamic c.color");
+    const uiState = await ui.evalJs(`(() => ({
+      hasBox: Boolean(document.querySelector("#agents .agent-box")),
+      hasCursor: Boolean(document.querySelector("#agents .agent-cursor")),
+      dots: document.querySelectorAll("#agents .agent-dots i").length,
+      followPressed: document.getElementById("follow-agent-btn")?.getAttribute("aria-pressed"),
+    }))()`);
+    assert.equal(uiState.hasBox, false, "no obstructive .agent-box overlay over layers");
+    assert.equal(uiState.hasCursor, false, "no floating .agent-cursor over artboard");
+    assert.equal(uiState.dots, 32, "2x16 dot-matrix strip rendered above active artboard");
 
     await ui.evalJs(`document.getElementById("follow-agent-btn").click()`);
     assert.equal(await ui.evalJs(`document.getElementById("follow-agent-btn").classList.contains("follow-on")`), true);
@@ -1346,7 +1341,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await mcp(B, "delete_nodes", { nodeIds: [ab.id] });
   });
 
-  await t.test("progressive MCP agent loading: pre-layer ghost, empty artboard shimmer, write_html transition & cleanup", async () => {
+  await t.test("progressive MCP agent loading: clean blank canvas, dot strip scaling on zoom-out, ring & cleanup", async () => {
     const startPage = await ui.evalJs("S.rootId");
     const emptyPg = await mcp(B, "create_page", { name: "Loading Empty Page" });
     await waitFor(() => ui.evalJs(`S?.rootId === ${JSON.stringify(emptyPg.id)}`), "switched to empty page");
@@ -1364,49 +1359,62 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
       return JSON.parse(body.result.content[0].text);
     };
 
-    // 1. Pre-layer MCP call activates topbar pill + centered ghost card while hiding onboarding
+    // 1. Pre-layer MCP call activates topbar pill while keeping blank canvas free of any ghost card
     await callNamed("update_root_css", { css: ":root { --brand: #d96b43; }" });
     await waitFor(() => ui.evalJs(`(() => {
       const chip = document.getElementById("top-agent-chip");
       const ghost = document.querySelector("#agents .agent-ghost");
       const onb = document.getElementById("empty-onboarding");
-      return Boolean(chip && !chip.hidden && ghost && onb?.hidden);
-    })()`), "top chip + ghost shown on node-less MCP call");
+      return Boolean(chip && !chip.hidden && !ghost && onb?.hidden);
+    })()`), "top chip shown without canvas ghost card on node-less MCP call");
     const preState = await ui.evalJs(`({
       status: document.getElementById("agent-status")?.textContent,
       pill: document.querySelector("#top-agent-chip .agent-live-pill")?.textContent,
-      ghostPhase: document.querySelector("#agents .agent-ghost-pill span")?.textContent,
     })`);
     assert.equal(preState.status, "MCP · active");
     assert.match(preState.pill || "", /Setting tokens/);
-    assert.equal(preState.ghostPhase, "Setting tokens");
 
-    // 2. First artboard scaffold swaps ghost for artboard shimmer
+    // 2. Artboard scaffold renders dot strip above artboard + crisp perimeter ring (no shimmer/pill covering artboard)
     const ab = await callNamed("create_artboard", { name: "Hero Shell", width: 800, height: 500, styles: { backgroundColor: "#ffffff" } });
-    await waitFor(() => ui.evalJs(`(() => {
-      const shimmer = document.querySelector("#agents .agent-shimmer[data-shimmer-id=" + JSON.stringify(${JSON.stringify(ab.id)}) + "]");
-      const ghost = document.querySelector("#agents .agent-ghost");
-      return Boolean(shimmer && !ghost);
-    })()`), "shimmer rendered on empty artboard");
-    const shimmerInfo = await ui.evalJs(`({
-      pill: document.querySelector("#agents .agent-shimmer-pill")?.textContent,
-      hasSkeleton: Boolean(document.querySelector("#agents .agent-shimmer-body")),
-      hasBoxPulse: Boolean(document.querySelector("#agents .agent-box.pulse")),
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector("#agents .agent-ab-ring")) && document.querySelectorAll("#agents .agent-dots i").length === 32`), "dot strip and artboard ring rendered on empty artboard");
+    const scaffoldInfo = await ui.evalJs(`({
+      hasShimmer: Boolean(document.querySelector("#agents .agent-shimmer")),
+      hasBox: Boolean(document.querySelector("#agents .agent-box")),
+      toolText: document.querySelector("#top-agent-chip .agent-live-tool")?.textContent,
     })`);
-    assert.match(shimmerInfo.pill || "", /Scaffolding Hero Shell/);
-    assert.equal(shimmerInfo.hasSkeleton, true);
-    assert.equal(shimmerInfo.hasBoxPulse, false, "agent-box remains static without pulse");
+    assert.equal(scaffoldInfo.hasShimmer, false, "no shimmer card covering artboard");
+    assert.equal(scaffoldInfo.hasBox, false, "no box overlay covering artboard");
+    assert.equal(scaffoldInfo.toolText, "create_artboard", "topbar pill shows active MCP tool name");
 
-    // 3. write_html removes shimmer once children arrive, keeping agent-box & cursor for refinement
-    await callNamed("write_html", { parentId: ab.id, html: `<div data-name="Hero" style="padding:32px;font-size:24px;color:#111318">Ready</div>` });
-    await waitFor(() => ui.evalJs(`!document.querySelector("#agents .agent-shimmer") && Boolean(document.querySelector("#agents .agent-box"))`), "shimmer clears once children render");
+    // 3. write_html streams children cleanly without canvas overlays or toast spam, and dot strip scales down on zoom-out so it never overflows artboard width
+    const wrote = await callNamed("write_html", { parentId: ab.id, html: `<div data-name="Hero" style="padding:32px;font-size:24px;color:#111318">Ready</div>` });
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id=' + JSON.stringify(${JSON.stringify(wrote.created[0].id)}) + ']'))`), "streamed child rendered");
+    const toastMsg = await ui.evalJs(`document.getElementById("toast")?.textContent || ""`);
+    assert.equal(toastMsg.includes("Updated by agent"), false, "no noisy Updated by agent toast spam during MCP writes");
+
+    // Zoom out with Ctrl+wheel and confirm dot strip shrinks so it never overlaps adjacent artboards
+    const dotW100 = await ui.evalJs(`document.querySelector("#agents .agent-dots")?.getBoundingClientRect().width || 0`);
+    for (let i = 0; i < 4; i++) {
+      await ui.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 700, y: 400, deltaX: 0, deltaY: 160, modifiers: 2 });
+    }
+    await waitFor(() => ui.evalJs(`view.z < 0.45 && view.z > 0.12`), "zoomed out cleanly");
+    const zoomFit = await ui.evalJs(`(() => {
+      const dots = document.querySelector("#agents .agent-dots");
+      const ring = document.querySelector("#agents .agent-ab-ring");
+      if (!dots || !ring) return null;
+      const dr = dots.getBoundingClientRect();
+      const rr = ring.getBoundingClientRect();
+      return { z: view.z, dotW: dr.width, abW: rr.width };
+    })()`);
+    assert.ok(zoomFit && zoomFit.dotW < dotW100 && zoomFit.dotW <= zoomFit.abW, `dot strip (${zoomFit?.dotW} vs ${dotW100} at 100%) shrinks below zoomed artboard width (${zoomFit?.abW}) at z=${zoomFit?.z}`);
+    await ui.key("0", 8); // Shift+0 restores 100%
 
     // 4. finish_working_on_nodes resets status & clears all overlays
     await callNamed("finish_working_on_nodes", {});
     await waitFor(() => ui.evalJs(`(() => {
       const chip = document.getElementById("top-agent-chip");
       const st = document.getElementById("agent-status")?.textContent;
-      return Boolean(chip?.hidden && st === "MCP · ready" && !document.querySelector("#agents .agent-box"));
+      return Boolean(chip?.hidden && st === "MCP · ready" && !document.querySelector("#agents .agent-dots") && !document.querySelector("#agents .agent-ab-ring"));
     })()`), "all loading overlays and top chip cleared on finish");
 
     await mcp(B, "switch_page", { pageId: startPage });
