@@ -229,9 +229,11 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 	)
 
 	// 19. write_html
+	// bigWriteLayers: above this many layers, write_html's result asks the agent to work in sections.
+	const bigWriteLayers = 80
 	writeModes := []string{"insert-children", "replace"}
 	registerTool(srv, "write_html",
-		`Add designs by writing HTML: class="card" for shared root CSS classes, inline style="" for overrides (use var(--name) for root variables). Default: append the parsed elements as children of parentId (omit parentId to create top-level artboards). mode=replace swaps targetNodeId for the parsed elements. Returns created ids. Write a whole section or screen per call rather than many small calls. See get_guide for the HTML rules.`,
+		`Add designs by writing HTML: class="card" for shared root CSS classes, inline style="" for overrides (use var(--name) for root variables). Default: append the parsed elements as children of parentId (omit parentId to create top-level artboards). mode=replace swaps targetNodeId for the parsed elements. Returns created ids. Write one section per call (a nav, a hero, a card grid: about 10–40 layers) rather than a whole screen at once; screenshot the first section and the finished screen, not every section. See get_guide for the HTML rules.`,
 		objSchema(map[string]any{
 			"html":         minStrProp(1, ""),
 			"parentId":     strProp(""),
@@ -283,6 +285,9 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 				}
 			}
 			a.Presence.Touch(ctx, createdIDs, "write_html", firstName)
+			if res.Layers > bigWriteLayers {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("This call created %d layers. Build screens one section per write_html call (about 10–40 layers: a nav, a hero, a card grid) back to back: smaller pieces show up sooner and are easier to get right.", res.Layers))
+			}
 			out := map[string]any{
 				"layers":   res.Layers,
 				"parentId": res.ParentID,
