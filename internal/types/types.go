@@ -466,6 +466,7 @@ type HistoryEntry struct {
 	Source     string   `json:"source"`
 	AgentID    *string  `json:"agentId,omitempty"`
 	AgentName  string   `json:"agentName,omitempty"`
+	AgentColor string   `json:"agentColor,omitempty"`
 	Tool       string   `json:"tool"`
 	Target     string   `json:"target"`
 	Label      string   `json:"label"`
@@ -484,6 +485,7 @@ type HistorySummary struct {
 	Source     string   `json:"source"`
 	AgentID    *string  `json:"agentId,omitempty"`
 	AgentName  string   `json:"agentName,omitempty"`
+	AgentColor string   `json:"agentColor,omitempty"`
 	Tool       string   `json:"tool"`
 	Target     string   `json:"target"`
 	Label      string   `json:"label"`

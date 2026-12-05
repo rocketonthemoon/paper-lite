@@ -98,9 +98,32 @@
   }
 
   // ---- undo history
+  // Steps are listed newest first and grouped into runs: consecutive steps by the same author (you, or one agent)
+  // share a header with that author's avatar, in the agent's own colour (the colour of its cursor on the canvas).
+  type Author = { key: string; name: string; color: string; agent: boolean };
+  const YOU: Author = { key: "you", name: "You", color: "", agent: false };
+  const authorOf = (e: HistorySummary): Author => e.source === "mcp"
+    ? { key: `agent:${e.agentId || e.agentName || "Agent"}`, name: e.agentName || "Agent", color: e.agentColor || "var(--agent)", agent: true }
+    : YOU;
+  // "Claude" → "C", "Claude 2" → "C2".
+  const initials = (name: string) => {
+    const n = name.trim();
+    const num = n.match(/\s(\d+)$/)?.[1] || "";
+    return ((n.match(/[\p{L}\p{N}]/u)?.[0] || "A").toUpperCase() + num).slice(0, 3);
+  };
+
   let filter = $state("all");
-  let filterOpen = $state(false);
   const entries = $derived(hist.entries || []);
+  // Everyone who made a step, in order of their latest step; the filter chips show when there is more than one.
+  const authors = $derived.by(() => {
+    const seen = new Map<string, Author>();
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const a = authorOf(entries[i]);
+      if (!seen.has(a.key)) seen.set(a.key, a);
+    }
+    return [...seen.values()].sort((a, b) => Number(a.agent) - Number(b.agent)); // You first, then agents by latest step
+  });
+  $effect(() => { if (filter !== "all" && !authors.some((a) => a.key === filter)) filter = "all"; });
   const marksByEntry = $derived.by(() => {
     const m: Map<string, Checkpoint[]> = new Map();
     for (const c of checkpoints) if (c.historyId) {
@@ -110,26 +133,59 @@
     }
     return m;
   });
-  // Newest first, filtered by who made the change.
-  const rows = $derived(entries.map((e, i) => ({ e, i })).reverse()
-    .filter(({ e }) => filter === "all" || (filter === "agent" ? e.source === "mcp" : e.source !== "mcp")));
+  type Row = { e: HistorySummary; i: number };
+  type Run = { id: string; author: Author; rows: Row[] };
+  const runs = $derived.by(() => {
+    const out: Run[] = [];
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const e = entries[i];
+      const author = authorOf(e);
+      if (filter !== "all" && author.key !== filter) continue;
+      const last = out.at(-1);
+      if (last && last.author.key === author.key && last.rows.at(-1)!.i === i + 1) last.rows.push({ e, i });
+      else out.push({ id: e.id, author, rows: [{ e, i }] });
+    }
+    return out;
+  });
+  // Long runs show their newest steps; the rest open on demand (and always when they hold the current step).
+  const RUN_PREVIEW = 5;
+  let openRuns: Record<string, boolean> = $state({});
+  const runRows = (r: Run) => (r.rows.length <= RUN_PREVIEW + 1 || openRuns[r.id] || r.rows.slice(RUN_PREVIEW).some((x) => x.i === hist.cursor)) ? r.rows : r.rows.slice(0, RUN_PREVIEW);
+
   const stepState = (i: number) => (i > hist.cursor ? "undone" : i === hist.cursor ? "cur" : "");
-  const stepMeta = (e: HistorySummary, i: number) => {
-    const s = stepState(i);
-    if (s === "undone") return "Undone · Ctrl+Shift+Z to redo";
-    // Who made it: "You", or the agent's name, so steps from two agents working at once can be told apart.
-    const who = e.source === "mcp" ? e.agentName || "" : "You";
-    if (s === "cur") return `Current state · ${stamp(e.at)}${who ? ` · ${who}` : ""}`;
-    return [stamp(e.at), who, e.nodeIds?.length > 1 ? `${e.nodeIds.length} layers` : ""].filter(Boolean).join(" · ");
+  // What a step did, in words: "Deleted · Order summary". The tool that made it stays in the tooltip.
+  const VERBS: Record<string, string> = {
+    write_html: "Added", create_node: "Added", Add: "Added", create_artboard: "New artboard", duplicate_nodes: "Duplicated", Duplicate: "Duplicated",
+    update_styles: "Styled", "Edit styles": "Styled", "Edit padding": "Styled", BatchStyle: "Styled", update_nodes_matching: "Styled",
+    update_node: "Edited", Update: "Edited", set_text_content: "Edited text", "Edit text": "Edited text",
+    delete_nodes: "Deleted", Delete: "Deleted", delete_artboard: "Deleted", rename_nodes: "Renamed", Rename: "Renamed",
+    move_nodes: "Moved", Move: "Moved", update_root_css: "Updated styles", RootCss: "Updated styles", create_component: "Made component",
+    detach_component: "Detached", register_icons: "Added icons", restore_checkpoint: "Restored", "Restore checkpoint": "Restored",
+    BatchBuild: "Built", import_html: "Imported", "Replace state": "Replaced project",
   };
-  const canUndoAgent = $derived(entries.some((e, i) => i <= hist.cursor && e.source === "mcp"));
+  const verbOf = (e: HistorySummary) => {
+    if (e.kind === "agent-undo" || e.kind === "undo") return "Undid";
+    if (e.kind === "agent-redo" || e.kind === "redo") return "Redid";
+    if (!e.tool) return "";
+    const v = VERBS[e.tool];
+    if (v) return v;
+    const words = e.tool.replace(/[_-]+/g, " ").trim();
+    return words.charAt(0).toUpperCase() + words.slice(1);
+  };
+  const stepTitle = (e: HistorySummary, i: number) => [stepState(i) === "cur" ? "Current state" : stepState(i) === "undone" ? "Undone · click to redo up to here" : "Jump to this step", e.tool, e.nodeIds?.length > 1 ? `${e.nodeIds.length} layers` : "", fullStamp(e.at)].filter(Boolean).join(" · ");
+  const runMeta = (r: Run) => `${r.rows.length} ${r.rows.length === 1 ? "edit" : "edits"} · ${stamp(r.rows[0].e.at)}`;
+  // The newest agent step at or before the cursor: "Undo last agent run" names that agent.
+  const lastAgentStep = $derived.by(() => {
+    for (let i = Math.min(hist.cursor, entries.length - 1); i >= 0; i--) if (entries[i].source === "mcp") return entries[i];
+    return null;
+  });
+  const canUndoAgent = $derived(Boolean(lastAgentStep));
 
   function jump(i: number) { if (i !== hist.cursor) api("POST", "/api/history/jump", { index: i }); }
   async function undoAgentRun() {
     const res = await api("POST", "/api/history/undo-agent-run");
     if (res?.ok) toast(`Undid the last agent run (${res.undone} ${res.undone === 1 ? "step" : "steps"})`, { action: "Redo", onAction: () => api("POST", "/api/history/jump", { index: res.cursor + res.undone }) });
   }
-  function toggleFilter() { filterOpen = !filterOpen; if (!filterOpen) filter = "all"; }
 </script>
 
 <div class="hist-scroll">
@@ -192,33 +248,47 @@
   </section>
 
   <section class="hist-list">
-    <div class="sec-h"><span>Undo history</span><span class="hist-count">{hist.cursor + 1} / {hist.limit}</span></div>
-    {#if filterOpen}
-      <div class="seg hist-filter">
-        {#each [["all", "All"], ["agent", "Agent"], ["you", "You"]] as [f, label] (f)}
-          <button data-hist="filter" data-f={f} class={filter === f ? "on" : ""} onclick={() => (filter = f)}>{label}</button>
+    <div class="sec-h"><span>Undo history</span><span class="hist-count" title="Steps kept / limit">{hist.cursor + 1} / {hist.limit}</span></div>
+    {#if authors.length > 1}
+      <div class="hist-chips" role="group" aria-label="Show steps by">
+        <button type="button" data-hist="filter" data-f="all" class:on={filter === "all"} onclick={() => (filter = "all")}>All</button>
+        {#each authors as a (a.key)}
+          <button type="button" data-hist="filter" data-f={a.agent ? "agent" : "you"} data-author={a.key} class:on={filter === a.key} onclick={() => (filter = a.key)}>
+            <span class="hist-dot" class:you={!a.agent} style={a.agent ? `background:${a.color}` : undefined}></span>{a.name}
+          </button>
         {/each}
       </div>
     {/if}
-    {#each rows as { e, i } (e.id)}
-      <button type="button" class="hist-step {stepState(i)}" data-hist="jump" data-index={i} title={`${stepState(i) === "cur" ? "Current state" : "Jump to this step"} · ${fullStamp(e.at)}`} onclick={() => jump(i)}>
-        <span class="hist-av" class:ai={e.source === "mcp"}>{e.source === "mcp" ? "AI" : "Y"}</span>
-        <span class="hist-txt">
-          <span class="hist-lbl">{#if e.tool}<code>{e.tool}</code>{e.target ? ` · ${e.target}` : ""}{:else}{e.label || ""}{/if}</span>
-          <span class="hist-meta">{stepMeta(e, i)}</span>
-        </span>
-      </button>
-      {#each marksByEntry.get(e.id) || [] as c (c.id)}
-        <div class="hist-mark" class:manual={!c.auto}><Bookmark filled={c.auto && c.kind === "agent-start"} /><span>{c.name}</span></div>
-      {/each}
+    {#each runs as r (r.id)}
+      {@const shown = runRows(r)}
+      <div class="hist-run" class:agent={r.author.agent} style={r.author.agent ? `--who:${r.author.color}` : undefined} data-author={r.author.key}>
+        <div class="hist-run-h">
+          <span class="hist-av" class:ai={r.author.agent} aria-hidden="true">{#if r.author.agent}{initials(r.author.name)}{:else}<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="5.5" r="2.75" stroke="currentColor" stroke-width="1.5" /><path d="M3 13.5c.6-2.4 2.6-3.75 5-3.75s4.4 1.35 5 3.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>{/if}</span>
+          <span class="hist-who">{r.author.name}</span>
+          {#if r.author.agent}<span class="hist-tag">Agent</span>{/if}
+          <span class="hist-run-meta">{runMeta(r)}</span>
+        </div>
+        <div class="hist-steps">
+          {#each shown as { e, i } (e.id)}
+            <button type="button" class="hist-step {stepState(i)}" data-hist="jump" data-index={i} title={stepTitle(e, i)} onclick={() => jump(i)}>
+              <span class="hist-node" aria-hidden="true"></span>
+              <span class="hist-lbl">{#if verbOf(e)}<span class="hist-verb">{verbOf(e)}</span>{#if e.target}<span class="hist-target">{e.target}</span>{/if}{:else}<span class="hist-target">{e.label || ""}</span>{/if}</span>
+              {#if stepState(i) === "cur"}<span class="hist-now">Now</span>{:else}<span class="hist-time">{clock(e.at)}</span>{/if}
+            </button>
+            {#each marksByEntry.get(e.id) || [] as c (c.id)}
+              <div class="hist-mark" class:manual={!c.auto}><Bookmark filled={c.auto && c.kind === "agent-start"} /><span>{c.name}</span></div>
+            {/each}
+          {/each}
+          {#if shown.length < r.rows.length}
+            <button type="button" class="hist-more" data-hist="run-more" onclick={() => (openRuns = { ...openRuns, [r.id]: true })}>Show {r.rows.length - shown.length} earlier {r.rows.length - shown.length === 1 ? "step" : "steps"}</button>
+          {/if}
+        </div>
+      </div>
     {:else}
       <div class="hist-empty">{entries.length ? "No steps match this filter." : "No edits yet. Every change by you or an agent shows up here, newest first. It lasts until the server restarts."}</div>
     {/each}
   </section>
 </div>
 <div class="hist-foot">
-  <button class="btn" data-hist="undo-agent" disabled={!canUndoAgent} title="Jump back to just before the agent's most recent run (also undoes anything after it)" onclick={undoAgentRun}>Undo last agent run</button>
-  <button class="icon-btn" class:on={filterOpen || filter !== "all"} data-hist="filter-toggle" title="Filter by who made the change" aria-label="Filter history" onclick={toggleFilter}>
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M5 8h6M7 12h2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
-  </button>
+  <button class="btn" data-hist="undo-agent" disabled={!canUndoAgent} title="Jump back to just before the agent's most recent run (also undoes anything after it)" onclick={undoAgentRun}>{lastAgentStep ? `Undo ${lastAgentStep.agentName || "agent"}'s last run` : "Undo last agent run"}</button>
 </div>

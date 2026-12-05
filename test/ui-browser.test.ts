@@ -615,7 +615,17 @@ test("browser: History panel (Svelte) shows steps, saves and restores checkpoint
   await waitFor(`document.querySelector("#live.live") && document.querySelector('#right-tabs [data-tab="history"]')`, "app");
   await click('#right-tabs [data-tab="history"]');
   await waitFor(`!document.querySelector("#history-panel").hidden && document.querySelectorAll("#history-panel .hist-step").length === 3`, "three steps");
-  assert.equal(await cdp.evalJs(`document.querySelector("#history-panel .hist-step.cur .hist-av").textContent`), "AI", "newest (agent) step is current");
+  // Steps are grouped into runs by author; the newest step is the agent's, current, and its run is headed by the agent's name.
+  const agentName = (await rest("GET", "/api/history")).entries.at(-1).agentName;
+  assert.ok(agentName, "agent steps carry the agent's name");
+  const agentColor = (await rest("GET", "/api/history")).entries.at(-1).agentColor;
+  assert.match(agentColor, /^#[0-9a-f]{6}$/i, "and the agent's colour");
+  assert.equal(await cdp.evalJs(`document.querySelector("#history-panel .hist-run.agent").style.getPropertyValue("--who")`), agentColor, "the run is drawn in that colour");
+  assert.equal(await cdp.evalJs(`document.querySelector("#history-panel .hist-step.cur").closest(".hist-run").classList.contains("agent")`), true, "newest (agent) step is current");
+  assert.equal(await cdp.evalJs(`document.querySelector("#history-panel .hist-run.agent .hist-who").textContent`), agentName);
+  assert.equal(await cdp.evalJs(`document.querySelector("#history-panel .hist-step.cur .hist-now")?.textContent`), "Now");
+  assert.equal(await cdp.evalJs(`document.querySelector("#history-panel .hist-step.cur .hist-lbl").textContent`), "RenamedAgent board", "steps say what they did");
+  assert.equal(await count("#history-panel .hist-run"), 2, "your two steps form one run");
   assert.equal(await cdp.evalJs(`document.querySelector(".hist-count").textContent`), "3 / 60");
 
   // Jump back by clicking the oldest step; the server moves and the panel follows.
@@ -646,13 +656,12 @@ test("browser: History panel (Svelte) shows steps, saves and restores checkpoint
   for (let i = 0; i < 100 && (await rest("GET", "/api/state")).nodes[board.id].name !== "Agent board"; i++) await sleep(50);
   assert.equal((await rest("GET", "/api/state")).nodes[board.id].name, "Agent board");
 
-  // Filter: Agent shows only MCP steps; closing the filter resets it.
+  // Filter chips: one per author; the agent's chip shows only its steps, All shows everything again.
   const steps = await count("#history-panel .hist-step");
-  await click('[data-hist="filter-toggle"]');
   await click('[data-hist="filter"][data-f="agent"]');
-  await waitFor(`[...document.querySelectorAll("#history-panel .hist-step .hist-av")].every((a) => a.textContent === "AI")`, "agent filter");
+  await waitFor(`[...document.querySelectorAll("#history-panel .hist-run")].every((r) => r.classList.contains("agent"))`, "agent filter");
   assert.ok((await count("#history-panel .hist-step")) < steps);
-  await click('[data-hist="filter-toggle"]');
+  await click('[data-hist="filter"][data-f="all"]');
   await waitFor(`document.querySelectorAll("#history-panel .hist-step").length === ${steps}`, "filter reset");
 
   // Git form: what you type survives live updates; Escape closes it.
