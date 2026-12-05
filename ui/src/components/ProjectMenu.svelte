@@ -82,10 +82,10 @@
   <button data-act="new" onclick={newProject}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg><span class="pn">New project…</span></button>
   <button data-act="dashboard" onclick={() => { close(); weft.openDashboard(); }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4" /><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4" /><rect x="2.5" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4" /><rect x="9" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4" /></svg><span class="pn">All projects…</span><span class="meta">Ctrl Shift P</span></button>
   <div class="sep"></div>
-  <button data-act="rename" onclick={rename}>Rename “{cur.name}”…</button>
-  <button data-act="duplicate" onclick={duplicate}>Duplicate “{cur.name}”</button>
-  <button data-act="export-zip" onclick={() => { close(); weft.downloadZip(cur.id); }}>Export “{cur.name}” (.zip)</button>
-  <button data-act="delete" class="danger" onclick={remove}>Delete “{cur.name}”…</button>
+  <button data-act="rename" onclick={rename}>Rename…</button>
+  <button data-act="duplicate" onclick={duplicate}>Duplicate</button>
+  <button data-act="export-zip" onclick={() => { close(); weft.downloadZip(cur.id); }}>Export .zip</button>
+  <button data-act="delete" class="danger" onclick={remove}>Delete…</button>
   {#if desktopMode}
     <div class="sep"></div>
     <button data-act="workspace-picker" onclick={() => { close(); weft.openWorkspacePicker(true); }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 4.5A1.5 1.5 0 014 3h2.5l1.5 1.5H12A1.5 1.5 0 0113.5 6v6A1.5 1.5 0 0112 13.5H4A1.5 1.5 0 012.5 12V4.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg><span class="pn">Switch workspace…</span></button>
