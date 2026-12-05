@@ -34,7 +34,7 @@ Most design tools store vectors that your coding agent has to guess how to rebui
 
 - **Screenshots & design audits.** Headless Chrome renders artboards for `get_screenshot` (multi-viewport captures with a compact one-line diagnostic summary by default, or full JSON on request), `get_computed_styles`, and `audit_artboard` (overflow, broken images, missing fonts and `.notdef` glyphs, contrast, tap targets, and sibling overlap/stacking checks).
 - **Export.** Export to React JSX, standalone HTML, or a ZIP bundle (comments are excluded from all exports). Exports stay compact: identical styles share one rule, repeated icons are one SVG `<symbol>`, and in JSX repeated parts (a sidebar on every screen) become one component, in `components/` in the ZIP.
-- **Plain files on disk.** Projects and activity sessions are JSON files in `DATA_DIR` (uploaded assets live under `DATA_DIR/assets/files/`); each project's checkpoints are commits in its own git repo (`projects/<id>.git`), one file per layer, so unchanged layers are stored once.
+- **Plain files on disk.** Projects and activity sessions are JSON files in `DATA_DIR` (uploaded assets live under `DATA_DIR/assets/files/`); each project's checkpoints are commits in its own git repo (`projects/<id>.git`), with one design-data file per layer under `.weft/`, so unchanged layers are stored once.
 - **Small build.** The editor UI is Svelte 5 + Vite; `npm start` builds it automatically when the sources change.
 
 ## Quickstart
@@ -211,6 +211,7 @@ Any number of agents can work on the same canvas alongside you.
 
 Each project's checkpoints are commits in a git repo (`DATA_DIR/projects/<id>.git`). To back them up or share them, open **History → Git remote → Connect**, paste an HTTPS repository URL and an access token, and use **Push** / **Pull**. Turn on **Push after each checkpoint** to sync automatically.
 
+- **The repository reads like a project.** Use an empty repository. Each checkpoint is a commit whose files are a `README.md` listing the screens, a folder per page with an HTML file per screen, `tokens.css`, `components.css`, `tokens.json`, `icons.svg`, and the images and uploaded fonts the screens use. The design data weft reads back on **Pull** is kept out of the way in `.weft/` (`project.json` and one file per layer). The HTML and CSS are regenerated at every checkpoint, so edit the design in weft. Checkpoints saved by older versions (`weft.json` and `nodes/` at the top) still restore.
 - Works with any host that serves git over HTTPS: GitHub, GitLab, Bitbucket, Gitea, self-hosted. The username sent with the token defaults per host (`x-access-token` for GitHub, `oauth2` for GitLab, `x-token-auth` for Bitbucket, `git` otherwise) and can be changed.
 - The token needs read and write access to the repository contents (on GitHub, a fine-grained token with *Contents: Read and write* on that one repo).
 - The token is stored on the server only, in `projects/<id>.remote.json` (mode 600, outside the repo), and is never sent to the browser or to agents.

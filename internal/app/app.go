@@ -398,6 +398,27 @@ func New(cfg Config) (*App, error) {
 		DataDir: cfg.DataDir,
 	})
 	a.Preview = preview.New(a.Export)
+	// Checkpoint commits carry readable HTML screens, CSS and a README next to the design data, so a project
+	// pushed to GitHub reads like a project. If the export fails, the commit just has the design data.
+	a.Projects.SetReadableFiles(func(cp types.Checkpoint, snap checkpoint.Snapshot) []checkpoint.File {
+		doc := &types.Doc{
+			ID: snap.ID, Name: snap.Name, Pages: snap.Pages, RootID: snap.RootID, Nodes: snap.Nodes,
+			RootCss: snap.RootCss, Icons: snap.Icons, Components: snap.Components,
+		}
+		entries, err := a.Export.RepoFiles(doc, cp.Name, cp.At)
+		if err != nil {
+			return nil
+		}
+		files := make([]checkpoint.File, 0, len(entries))
+		for _, e := range entries {
+			data := e.Data
+			if e.IsText {
+				data = []byte(e.Text)
+			}
+			files = append(files, checkpoint.File{Path: e.Name, Data: data})
+		}
+		return files
+	})
 
 	renderBase := "http://" + net.JoinHostPort(RenderHost(cfg.Host), strconv.Itoa(cfg.Port))
 	a.Renderer = renderer.New(renderBase, renderer.Opts{

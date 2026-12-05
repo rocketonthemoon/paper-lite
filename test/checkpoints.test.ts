@@ -57,8 +57,19 @@ test("checkpoints are git commits that survive restarts and restore exactly", { 
     // Only the renamed board's file changed between the two checkpoints.
     // list[2] was "Project created" when the list came back oldest-first; under the new newest-first sort "Renamed"
     // is at index 0 and "Project created" at index 2.
-    const changed = g("diff", "--name-only", `${list[1].commit}`, `${cp2.commit || list[0].commit}`).trim().split("\n");
-    assert.deepEqual(changed, [`nodes/${board.id}.json`]);
+    const changed = g("diff", "--name-only", "--no-renames", `${list[1].commit}`, `${cp2.commit || list[0].commit}`).trim().split("\n");
+    assert.deepEqual(changed.filter((f) => f.startsWith(".weft/")), [`.weft/layers/${board.id}.json`], "only the renamed board's design data changed");
+    // The readable side follows the rename: the screen's HTML file and the README.
+    assert.deepEqual(changed.filter((f) => !f.startsWith(".weft/")).sort(), ["README.md", "components.css", "page-1/board.html", "page-1/renamed-board.html"].sort());
+
+    // A checkpoint reads like a project on GitHub: README, HTML per screen and CSS at the top, design data in .weft/.
+    const top = g("ls-tree", "--name-only", list[1].commit).trim().split("\n").sort();
+    assert.deepEqual(top, [".weft", "README.md", "components.css", "page-1", "tokens.css", "tokens.json"]);
+    assert.deepEqual(g("ls-tree", "--name-only", list[1].commit, ".weft/").trim().split("\n"), [".weft/layers", ".weft/project.json"]);
+    const readme = g("show", `${list[1].commit}:README.md`);
+    assert.match(readme, /Latest checkpoint: \*\*Thirty rows\*\*/);
+    assert.match(readme, /\| Board \| [^|]+ × [^|]+ \| \[page-1\/board\.html\]\(page-1\/board\.html\) \|/);
+    assert.match(g("show", `${list[1].commit}:page-1/board.html`), /Row 29/);
   }
   await srv.stop("SIGKILL");
 });
