@@ -95,3 +95,37 @@ func TestCommentsLifecycleVisibilityAndLinkStep(t *testing.T) {
 		t.Fatalf("expected 1 comment remaining")
 	}
 }
+
+// An agent's reply keeps the agent's colour (a plain #rrggbb only); your own replies have none.
+func TestReplyKeepsAgentColour(t *testing.T) {
+	doc := model.EmptyProject("p1", "Colours")
+	doc.Nodes["n1"] = &types.Layer{ID: "n1", Name: "Card", Tag: "div", ParentID: &doc.RootID, Styles: types.StyleMap{}, Attrs: types.StyleMap{}}
+	doc.Nodes[doc.RootID].Children = []string{"n1"}
+	sv := New(Deps{
+		GetState: func() *types.Doc { return &doc },
+		GetNode: func(id string) (*types.Layer, error) {
+			if n := doc.Nodes[id]; n != nil {
+				return n, nil
+			}
+			return nil, model.NewHttpError(404, "Not found")
+		},
+		IsPage: func(id string) bool { return id == doc.RootID },
+	})
+	c, err := sv.AddComment(AddCommentOptions{NodeID: "n1", Text: "Hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ author, color, want string }{
+		{"Claude", "#2563eb", "#2563eb"},
+		{"Claude", "red;background:url(x)", ""},
+		{"you", "#2563eb", ""},
+	} {
+		res, err := sv.ReplyComment(c.ID, ReplyOptions{Text: "ok", Author: tc.author, Color: tc.color})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Messages[len(res.Messages)-1].Color; got != tc.want {
+			t.Fatalf("author %q colour %q: got %q, want %q", tc.author, tc.color, got, tc.want)
+		}
+	}
+}

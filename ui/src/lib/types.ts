@@ -63,6 +63,8 @@ export type Icon = { name: string; viewBox?: string; attrs: StyleMap; styles?: S
 export type CommentMessage = {
   id: string;
   author: string;
+  /** An agent author's highlight colour. */
+  color?: string;
   text: string;
   at: string;
   linkedStep?: { historyId: string; label: string; nodeIds: string[]; step?: number };

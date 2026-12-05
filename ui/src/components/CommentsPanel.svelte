@@ -20,28 +20,34 @@
   }
 </script>
 
-<div class="cmts-filter">
-  <button type="button" data-cf="open" class={filter === "open" ? "on" : ""} onclick={() => (filter = "open")}>Open · {openRows.length}</button>
-  <button type="button" data-cf="resolved" class={filter === "resolved" ? "on" : ""} onclick={() => (filter = "resolved")}>Resolved · {resolvedRows.length}</button>
-  <span class="cmts-scope">This page</span>
+<div class="cmts-filter" role="tablist" aria-label="Comment threads">
+  <button type="button" role="tab" data-cf="open" aria-selected={filter === "open"} class:on={filter === "open"} onclick={() => (filter = "open")}>Open<span class="cmts-n">{openRows.length}</span></button>
+  <button type="button" role="tab" data-cf="resolved" aria-selected={filter === "resolved"} class:on={filter === "resolved"} onclick={() => (filter = "resolved")}>Resolved<span class="cmts-n">{resolvedRows.length}</span></button>
 </div>
 <div class="cmts-list">
   {#each shown as r (r.id)}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div class="cmt-row" class:replied={r.status === "replied"} class:orphaned={r.orphan} data-open-cmt={r.id} onclick={() => weft.openCommentThread(r.id)}>
-      <span class="cmt-pin sm {r.orphan ? 'orphaned' : r.status}">{#if r.pin == null}<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2l2.3 2.3 4.7-5" stroke="#6b6b68" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>{:else}{r.pin}{/if}</span>
-      <span class="cmt-row-body">
-        <span class="cmt-row-top"><strong class={r.orphan ? "del" : ""}>{r.layerTitle}</strong>{#if r.orphan}<span class="cmt-warn-pill">Layer deleted</span>{:else}<span class="cmt-row-st" class:replied={r.status === "replied"}>{r.statusText}</span>{/if}</span>
-        <span class="cmt-row-prev">{r.preview}</span>
-        <span class="cmt-row-meta"><span>{r.meta}</span>{#if r.orphan}<button type="button" class="link-toggle" data-restore-orphan="1" onclick={restoreOrphan}>Restore</button>{/if}</span>
-      </span>
+    <div class="cmt-row {r.statusKind}" class:orphaned={r.orphan} style={r.reply?.agent && r.reply.color ? `--who:${r.reply.color}` : undefined} data-open-cmt={r.id} onclick={() => weft.openCommentThread(r.id)}>
+      <div class="cmt-row-top">
+        <span class="cmt-pin sm {r.orphan ? 'orphaned' : r.status}" title={r.statusText}>{#if r.pin == null}<svg width="8" height="8" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2l2.3 2.3 4.7-5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>{:else}{r.pin}{/if}</span>
+        <strong class="cmt-layer" class:del={r.orphan}>{r.layerTitle}</strong>
+        {#if r.orphan}
+          <span class="cmt-del" title={r.removedText}>Deleted</span><button type="button" class="cmt-restore" data-restore-orphan="1" onclick={restoreOrphan}>Restore</button>
+        {:else if r.working}
+          <span class="cmt-working" style={`--who:${r.working.color}`} title={`${r.working.name} is working on it`}><span class="cmt-working-dot"></span>{r.working.name}</span>
+        {:else}
+          <span class="cmt-at">{r.reply?.at || r.noteAt}</span>
+        {/if}
+      </div>
+      <p class="cmt-row-prev">{r.note}</p>
+      {#if r.reply}
+        <p class="cmt-msg reply" class:agent={r.reply.agent}><span class="cmt-reply-who">{r.reply.author}</span> <span class="cmt-reply">{r.reply.text}</span></p>
+      {/if}
     </div>
   {:else}
-    <div class="hist-empty">{filter === "resolved" ? "No resolved comments yet." : "No open comments. Press C and click any layer to pin a note for your agent."}</div>
+    <p class="cmts-empty">{#if filter === "resolved"}No resolved comments{:else}No comments. Press <kbd>C</kbd> to add one.{/if}</p>
   {/each}
 </div>
 <div class="cmts-foot">
-  <div style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600"><span style="width:6px;height:6px;border-radius:99px;background:var(--agent)"></span>Agents read comments over MCP</div>
-  <code>get_comments · reply_to_comment</code>
-  <label class="cmt-check"><input type="checkbox" id="show-resolved-pins" bind:checked={showResolvedPins} onchange={() => (weft.showResolvedPins = showResolvedPins)}><span class="cmt-check-box" aria-hidden="true"><svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2l2.3 2.3 4.7-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg></span><span>Show resolved pins on canvas</span></label>
+  <label class="cmt-check"><input type="checkbox" id="show-resolved-pins" bind:checked={showResolvedPins} onchange={() => (weft.showResolvedPins = showResolvedPins)}><span class="cmt-check-box" aria-hidden="true"><svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2l2.3 2.3 4.7-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg></span><span>Show resolved pins</span></label>
 </div>

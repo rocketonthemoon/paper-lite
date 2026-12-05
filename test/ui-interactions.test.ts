@@ -1162,7 +1162,6 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
 
     await ui.evalJs(`document.querySelector('#right-tabs [data-tab="comments"]').click()`);
     await waitFor(() => ui.evalJs(`!document.getElementById("comments-panel").hidden && document.querySelectorAll("#comments-panel .cmt-row").length >= 1`), "comments panel populated");
-    assert.equal(await ui.evalJs(`document.querySelector(".cmts-scope")?.textContent`), "This page");
     await ui.evalJs(`document.querySelector('#comment-thread [data-ct="resolve"]').click()`);
     await waitFor(() => ui.evalJs(`document.getElementById("comment-thread").hidden && document.querySelectorAll("#comment-pins .cmt-pin").length === 0`), "resolved pin hidden by default");
     await ui.evalJs(`document.getElementById("show-resolved-pins").click()`);
@@ -1173,9 +1172,9 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await fetch(`${B}/api/comments`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: orphanNodeId, text: "Check alignment" }) });
     // The user deletes the layer (an agent's delete would move the thread to the parent instead).
     await fetch(`${B}/api/nodes/${orphanNodeId}`, { method: "DELETE" });
-    await waitFor(() => ui.evalJs(`Boolean(document.querySelector("#comments-panel .cmt-row.orphaned .cmt-warn-pill"))`), "orphaned comment badge shown");
+    await waitFor(() => ui.evalJs(`Boolean(document.querySelector("#comments-panel .cmt-row.orphaned .cmt-del"))`), "orphaned comment badge shown");
     assert.equal(await ui.evalJs(`document.querySelector("#comments-panel .cmt-row.orphaned strong.del")?.textContent`), "Orphan Banner");
-    assert.match(await ui.evalJs(`document.querySelector("#comments-panel .cmt-row.orphaned .cmt-row-meta")?.textContent || ""`), /Removed in step \d+/);
+    assert.match(await ui.evalJs(`document.querySelector("#comments-panel .cmt-row.orphaned .cmt-del")?.title || ""`), /Removed in step \d+/);
     await ui.evalJs(`document.querySelector('#comments-panel [data-restore-orphan]').click()`);
     await waitFor(() => ui.evalJs(`!document.querySelector("#comments-panel .cmt-row.orphaned")`), "Restore recovers deleted layer & clears orphan state");
   });

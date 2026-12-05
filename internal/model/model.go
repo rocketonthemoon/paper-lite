@@ -100,6 +100,9 @@ type HttpError struct {
 	Details map[string]any
 }
 
+// hexColorRe matches a #rrggbb colour (an agent author's colour on a comment message).
+var hexColorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
 func (e *HttpError) Error() string { return e.Message }
 
 // HTTPStatus returns the HTTP status code for this error.
@@ -1080,6 +1083,9 @@ func normalizeComments(rawComments any) []types.Comment {
 				Author: CleanName(author, "you"),
 				Text:   txt,
 				At:     at,
+			}
+			if c, _ := asString(m["color"]); hexColorRe.MatchString(c) {
+				msg.Color = c
 			}
 			if ls := asMap(m["linkedStep"]); ls != nil {
 				hid, _ := asString(ls["historyId"])

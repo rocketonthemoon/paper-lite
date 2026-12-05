@@ -765,8 +765,8 @@ test("browser: Comments panel (Svelte): open/resolved tabs, rows open threads, l
   // Open / resolved tabs with counts; a row opens its thread.
   await cdp.evalJs(`document.querySelector('#right-tabs [data-tab="comments"]').click()`);
   await waitFor(`document.querySelectorAll("#comments-panel .cmt-row").length === 1`, "one open comment");
-  assert.equal(await cdp.evalJs(`document.querySelector('#comments-panel [data-cf="open"]').textContent`), "Open · 1");
-  assert.equal(await cdp.evalJs(`document.querySelector('#comments-panel [data-cf="resolved"]').textContent`), "Resolved · 1");
+  assert.equal(await cdp.evalJs(`document.querySelector('#comments-panel [data-cf="open"]').textContent`), "Open1");
+  assert.equal(await cdp.evalJs(`document.querySelector('#comments-panel [data-cf="resolved"]').textContent`), "Resolved1");
   assert.equal(await cdp.evalJs(`document.querySelector("#comments-panel .cmt-row strong").textContent`), "Alpha");
   await cdp.evalJs(`document.querySelector('#comments-panel [data-cf="resolved"]').click()`);
   assert.equal(await cdp.evalJs(`document.querySelector("#comments-panel .cmt-row strong").textContent`), "Beta");
@@ -776,7 +776,17 @@ test("browser: Comments panel (Svelte): open/resolved tabs, rows open threads, l
   await waitFor(`!document.getElementById("comment-thread").hidden && document.querySelector("#comment-thread .ct-text")?.textContent === "Fix alpha"`, "thread opened");
   // A new comment from elsewhere shows up live.
   const cc = await rest("POST", "/api/comments", { nodeId: b.id, text: "Another" });
-  await waitFor(`document.querySelector('#comments-panel [data-cf="open"]').textContent === "Open · 2"`, "live update");
+  await waitFor(`document.querySelector('#comments-panel [data-cf="open"]').textContent === "Open2"`, "live update");
+  // An agent's reply shows under your note with the agent's name, drawn in its colour.
+  const cd = await rest("POST", "/api/comments", { nodeId: board.id, text: "Tighten the board" });
+  await mcpCall(srv.baseUrl, "reply_to_comment", { id: cd.id, text: "Done, tightened it." });
+  const reply = (await rest("GET", "/api/comments")).find((c) => c.id === cd.id).messages.at(-1);
+  assert.match(reply.color, /^#[0-9a-f]{6}$/i, "the reply records the agent's colour");
+  const row = `document.querySelector('#comments-panel .cmt-row[data-open-cmt="${cd.id}"]')`;
+  await waitFor(`${row}?.querySelector(".cmt-msg.reply.agent .cmt-reply-who")?.textContent === ${JSON.stringify(reply.author)}`, "agent reply in the row");
+  assert.equal(await cdp.evalJs(`${row}.querySelector(".cmt-pin").title`), "Replied");
+  assert.equal(await cdp.evalJs(`${row}.querySelector(".cmt-row-prev").textContent`), "Tighten the board", "your note stays on top");
+  assert.equal(await cdp.evalJs(`${row}.style.getPropertyValue("--who")`), reply.color);
 
   // Thread popover (comments/CommentThread.svelte): the More menu opens and closes on a click elsewhere in it.
   const q = (s) => `document.querySelector('#comment-thread ${s}')`;
