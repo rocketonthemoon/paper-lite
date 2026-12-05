@@ -342,9 +342,30 @@ func (a *App) withDeferredLinkedSyncLocked(fn func() error) error {
 }
 
 func (a *App) runBatchLocked(ctx context.Context, source string, fn func() error, meta *history.EditMeta) error {
-	return a.History.Batch(ctx, source, func() error {
+	// History rolls back layers, not comments: put back any thread the batch re-pinned if it fails.
+	type pin struct {
+		nodeID string
+		trail  []string
+	}
+	var pins map[string]pin
+	if a.state != nil && len(a.state.Comments) > 0 {
+		pins = make(map[string]pin, len(a.state.Comments))
+		for _, c := range a.state.Comments {
+			pins[c.ID] = pin{c.NodeID, slices.Clone(c.PinTrail)}
+		}
+	}
+	err := a.History.Batch(ctx, source, func() error {
 		return a.withDeferredLinkedSyncLocked(fn)
 	}, meta)
+	if err != nil && pins != nil && a.state != nil {
+		for i := range a.state.Comments {
+			c := &a.state.Comments[i]
+			if p, ok := pins[c.ID]; ok {
+				c.NodeID, c.PinTrail = p.nodeID, p.trail
+			}
+		}
+	}
+	return err
 }
 
 func (a *App) linkedSourceLocked(parentID string) string {
@@ -1595,6 +1616,9 @@ func (a *App) deleteNodeLocked(ctx context.Context, id, source string) ([]string
 			delete(s.Nodes, nid)
 		}
 		drop(id)
+		if source == "mcp" {
+			repinCommentsToParent(s, removed, parentID)
+		}
 		return nil
 	}, meta)
 	return removed, err
@@ -2217,11 +2241,14 @@ func (a *App) WriteHTML(ctx context.Context, opts WriteHTMLOpts, source string) 
 
 	var createdIDs []string
 	err = a.runBatchLocked(ctx, source, func() error {
+		var pinned []pinnedComment
 		if mode == "replace" && opts.TargetNodeID != "" {
+			pinned = commentsInSubtree(a.state, opts.TargetNodeID)
 			if _, err := a.deleteNodeLocked(ctx, opts.TargetNodeID, source); err != nil {
 				return err
 			}
 		}
+
 		var abCursor *artboardRowCursor
 		if a.isPageLocked(parent) {
 			abCursor = a.artboardRowCursorLocked(parent)
@@ -2239,6 +2266,7 @@ func (a *App) WriteHTML(ctx context.Context, opts WriteHTMLOpts, source string) 
 			}
 			createdIDs = append(createdIDs, cid)
 		}
+		carryCommentsOver(a.state, pinned, opts.TargetNodeID, createdIDs)
 		return nil
 	}, &history.EditMeta{Tool: "write_html", Target: targetLabel})
 	if err != nil {
@@ -3285,4 +3313,107 @@ func (a *App) auditArtboardInTab(ctx context.Context, id string, width float64, 
 	}
 	rep["renderedIn"] = "editor"
 	return rep
+}
+
+// repinCommentsToParent moves the threads pinned to layers an agent just deleted onto the deleted layer's parent,
+// so they stay on the canvas instead of showing "Layer deleted". An artboard's threads (parent is a page) stay put.
+func repinCommentsToParent(s *types.Doc, removed []string, parentID string) {
+	if parentID == "" || slices.Contains(s.Pages, parentID) || s.Nodes[parentID] == nil {
+		return
+	}
+	for i := range s.Comments {
+		if slices.Contains(removed, s.Comments[i].NodeID) {
+			types.RepinComment(&s.Comments[i], parentID)
+		}
+	}
+}
+
+// pinnedComment remembers a thread pinned inside a layer that write_html mode "replace" is about to rebuild.
+type pinnedComment struct {
+	commentID string
+	nodeID    string
+	name      string
+	tag       string
+	trail     []string
+}
+
+func commentsInSubtree(s *types.Doc, rootID string) []pinnedComment {
+	inside := map[string]bool{}
+	var walk func(id string)
+	walk = func(id string) {
+		n := s.Nodes[id]
+		if n == nil || inside[id] {
+			return
+		}
+		inside[id] = true
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(rootID)
+	var out []pinnedComment
+	for _, c := range s.Comments {
+		if !inside[c.NodeID] {
+			continue
+		}
+		n := s.Nodes[c.NodeID]
+		out = append(out, pinnedComment{commentID: c.ID, nodeID: c.NodeID, name: n.Name, tag: n.Tag, trail: slices.Clone(c.PinTrail)})
+	}
+	return out
+}
+
+// carryCommentsOver re-pins threads from a replaced layer onto its replacement: the replaced layer's own threads
+// go to the first new root, a descendant's to the new layer with the same name (and tag, when one matches), else
+// to the first new root. Undo moves them back (see types.RepinComment).
+func carryCommentsOver(s *types.Doc, pinned []pinnedComment, oldRoot string, created []string) {
+	if len(pinned) == 0 || len(created) == 0 || s.Nodes[created[0]] == nil {
+		return
+	}
+	var order []*types.Layer
+	var walk func(id string)
+	walk = func(id string) {
+		n := s.Nodes[id]
+		if n == nil {
+			return
+		}
+		order = append(order, n)
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	for _, id := range created {
+		walk(id)
+	}
+	match := func(p pinnedComment) string {
+		if p.nodeID == oldRoot || p.name == "" {
+			return created[0]
+		}
+		fallback := ""
+		for _, n := range order {
+			if n.Name != p.name {
+				continue
+			}
+			if n.Tag == p.tag {
+				return n.ID
+			}
+			if fallback == "" {
+				fallback = n.ID
+			}
+		}
+		if fallback != "" {
+			return fallback
+		}
+		return created[0]
+	}
+	for _, p := range pinned {
+		for i := range s.Comments {
+			c := &s.Comments[i]
+			if c.ID != p.commentID {
+				continue
+			}
+			// deleteNodeLocked may already have moved it to the parent: start again from where it was.
+			c.NodeID, c.PinTrail = p.nodeID, p.trail
+			types.RepinComment(c, match(p))
+		}
+	}
 }

@@ -1171,7 +1171,8 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     const orphanNodeRes = await mcp(B, "write_html", { parentId: board, html: `<div data-name="Orphan Banner" style="position:absolute;left:30px;top:490px;width:140px;height:36px">bye</div>` });
     const orphanNodeId = orphanNodeRes.created[0].id;
     await fetch(`${B}/api/comments`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: orphanNodeId, text: "Check alignment" }) });
-    await mcp(B, "delete_nodes", { nodeIds: [orphanNodeId] });
+    // The user deletes the layer (an agent's delete would move the thread to the parent instead).
+    await fetch(`${B}/api/nodes/${orphanNodeId}`, { method: "DELETE" });
     await waitFor(() => ui.evalJs(`Boolean(document.querySelector("#comments-panel .cmt-row.orphaned .cmt-warn-pill"))`), "orphaned comment badge shown");
     assert.equal(await ui.evalJs(`document.querySelector("#comments-panel .cmt-row.orphaned strong.del")?.textContent`), "Orphan Banner");
     assert.match(await ui.evalJs(`document.querySelector("#comments-panel .cmt-row.orphaned .cmt-row-meta")?.textContent || ""`), /Removed in step \d+/);

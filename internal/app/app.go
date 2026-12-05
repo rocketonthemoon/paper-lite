@@ -591,6 +591,7 @@ func cloneComments(in []types.Comment) []types.Comment {
 			v := *c.DeletedInStep
 			c.DeletedInStep = &v
 		}
+		c.PinTrail = slices.Clone(c.PinTrail)
 		if c.Messages != nil {
 			msgs := make([]types.CommentMessage, len(c.Messages))
 			for j, m := range c.Messages {
@@ -1291,17 +1292,6 @@ func (a *App) MCPReplyComment(ctx context.Context, id, text string, linkStep, re
 		LinkStep: linkStep,
 		Reopen:   reopen,
 	})
-}
-
-// MCPResolveComment enforces agent visibility and marks a comment thread resolved under docMu.
-func (a *App) MCPResolveComment(id string) (types.Comment, error) {
-	a.docMu.Lock()
-	defer a.docMu.Unlock()
-	if _, err := a.Comments.AgentVisibleComment(id); err != nil {
-		return types.Comment{}, err
-	}
-	st := "resolved"
-	return a.Comments.UpdateComment(id, comments.UpdateOptions{Status: &st})
 }
 
 // SaveCheckpoint creates and commits a named checkpoint under docMu.

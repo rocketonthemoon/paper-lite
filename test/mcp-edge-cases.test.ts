@@ -320,7 +320,7 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
 
   await t.test("an agent's reply keeps a resolved thread resolved unless it reopens it", async () => {
     const thread = await (await fetch(`${srv.baseUrl}/api/comments`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: a.id, text: "Fix spacing" }) })).json();
-    await call("resolve_comment", { id: thread.id });
+    await fetch(`${srv.baseUrl}/api/comments/${thread.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "resolved" }) });
     const kept = await call("reply_to_comment", { id: thread.id, text: "FYI: also aligned the icon" });
     assert.equal(kept.status, "resolved");
     assert.match(kept.note, /stays resolved/);
@@ -633,10 +633,8 @@ test("MCP edge cases: instances in duplicated containers, artboard sizes and pla
     })).json();
     const replied = await call("reply_to_comment", { commentId: thread.id, text: "Done via commentId" });
     assert.equal(replied.status, "replied");
-    const resolved = await call("resolve_comment", { commentId: thread.id });
-    assert.equal(resolved.status, "resolved");
     await assert.rejects(call("reply_to_comment", { text: "Missing id" }), /Provide id/);
-    await assert.rejects(call("resolve_comment", { id: thread.id, commentId: "other" }), /different values/);
+    await assert.rejects(call("reply_to_comment", { id: thread.id, commentId: "other", text: "x" }), /different values/);
   });
 
   await t.test("upload_asset({ url }) blocks localhost SSRF by default", async () => {
