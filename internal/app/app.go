@@ -1303,13 +1303,17 @@ func (a *App) MCPReplyComment(ctx context.Context, id, text string, linkStep, re
 	if _, err := a.Comments.AgentVisibleComment(id); err != nil {
 		return comments.ReplyResult{}, err
 	}
-	author := "Agent"
-	if store := history.MCPFromContext(ctx); store != nil && store.Agent != nil && store.Agent.Name != "" {
-		author = store.Agent.Name
+	author, color := "Agent", ""
+	if store := history.MCPFromContext(ctx); store != nil && store.Agent != nil {
+		if store.Agent.Name != "" {
+			author = store.Agent.Name
+		}
+		color = store.Agent.Color
 	}
 	return a.Comments.ReplyComment(id, comments.ReplyOptions{
 		Text:     text,
 		Author:   author,
+		Color:    color,
 		LinkStep: linkStep,
 		Reopen:   reopen,
 	})

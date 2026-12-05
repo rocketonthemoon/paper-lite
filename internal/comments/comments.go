@@ -176,6 +176,7 @@ func (sv *Service) AddComment(opts AddCommentOptions) (types.Comment, error) {
 type ReplyOptions struct {
 	Text         string
 	Author       string
+	Color        string // the agent author's highlight colour
 	LinkStep     bool
 	AgentsCanSee *bool
 	Reopen       bool
@@ -225,6 +226,7 @@ func (sv *Service) ReplyComment(id string, opts ReplyOptions) (ReplyResult, erro
 	thread.Messages = append(thread.Messages, types.CommentMessage{
 		ID:         model.NewID(),
 		Author:     cleanAuthor,
+		Color:      authorColor(isAgent, opts.Color),
 		Text:       cleanText,
 		At:         now,
 		LinkedStep: linkedStep,
@@ -264,6 +266,19 @@ func (sv *Service) ReplyComment(id string, opts ReplyOptions) (ReplyResult, erro
 		res.Note = "The thread was resolved and stays resolved; pass reopen: true to reopen it"
 	}
 	return res, nil
+}
+
+// authorColor keeps an agent's colour when it is a plain #rrggbb value; the browser puts it in a style attribute.
+func authorColor(isAgent bool, c string) string {
+	if !isAgent || len(c) != 7 || c[0] != '#' {
+		return ""
+	}
+	for _, r := range c[1:] {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
+			return ""
+		}
+	}
+	return c
 }
 
 // UpdateOptions configures Service.UpdateComment.

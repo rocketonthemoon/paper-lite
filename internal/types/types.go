@@ -306,6 +306,7 @@ type LinkedStep struct {
 type CommentMessage struct {
 	ID         string      `json:"id"`
 	Author     string      `json:"author"`
+	Color      string      `json:"color,omitempty"` // an agent author's highlight colour
 	Text       string      `json:"text"`
 	At         string      `json:"at"`
 	LinkedStep *LinkedStep `json:"linkedStep,omitempty"`

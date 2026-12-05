@@ -190,31 +190,43 @@ export function commentRows() {
   const S = ed.S;
   if (!S) return [];
   const pinMap = commentPinMap();
-  const agentIds = new Set(ed.agentNodes.map((a) => a.id));
   return pageCommentsList().map((c) => {
     const node = S.nodes[c.nodeId];
     const orphan = !node;
-    const lastMsg = c.messages?.[c.messages.length - 1];
-    const linkedCount = (c.messages || []).filter((m) => m.linkedStep).length;
-    const resolvedClock = c.resolvedAt || lastMsg?.at || c.createdAt;
-    const statusText = c.status === "replied"
-      ? `${lastMsg?.author || "Agent"} replied`
-      : c.status === "read"
-        ? `Read ${clock(c.readAt ?? "")}`
-        : c.status === "resolved"
-          ? `Resolved${resolvedClock ? ` ${clock(resolvedClock)}` : ""}`
-          : `Waiting · ${ago(c.createdAt).replace(" ago", "")}`;
+    const msgs = c.messages || [];
+    const first = msgs[0];
+    const last = msgs[msgs.length - 1];
+    // The newest message after your note, when there is one: an agent's reply, or your follow-up.
+    const reply = msgs.length > 1 ? last : null;
+    const replyIsAgent = Boolean(reply && reply.author !== "you");
+    const linkedCount = msgs.filter((m) => m.linkedStep).length;
+    const resolvedClock = c.resolvedAt || last?.at || c.createdAt;
+    const working = c.status !== "resolved" ? ed.agentNodes.find((a) => a.id === c.nodeId) : undefined;
+    const status: { kind: string, text: string } = orphan ? { kind: "orphan", text: "Layer deleted" }
+      : c.status === "resolved" ? { kind: "resolved", text: `Resolved${resolvedClock ? ` ${clock(resolvedClock)}` : ""}` }
+        : c.status === "replied" ? { kind: "replied", text: "Replied" }
+          : c.status === "read" ? { kind: "read", text: "Seen" }
+            : { kind: "open", text: "Waiting" };
     return {
       id: c.id,
       status: c.status,
       orphan,
       layerTitle: node?.name || c.layerName || "Deleted layer",
-      statusText,
+      layerIcon: node ? iconFor(node) : "",
       pin: orphan ? "?" : c.status === "resolved" ? null : String(pinMap.get(c.id) || ""),
-      preview: lastMsg?.text || "",
-      meta: orphan
-        ? (c.deletedInStep ? `Removed in step ${c.deletedInStep}` : "Layer removed")
-        : `${plural(c.messages?.length || 0, "message")}${linkedCount ? ` · ${plural(linkedCount, "linked change")}` : ""}${c.status !== "resolved" && agentIds.has(c.nodeId) ? " · agent working" : ""}`,
+      statusKind: status.kind,
+      statusText: status.text,
+      note: first?.text || "",
+      noteAt: first ? ago(first.at) : "",
+      reply: reply ? { author: replyIsAgent ? reply.author : "You", agent: replyIsAgent, color: reply.color || "", text: reply.text, at: ago(reply.at) } : null,
+      // Earlier messages between your note and the newest one.
+      more: Math.max(0, msgs.length - 2),
+      linkedCount,
+      working: working ? { name: working.label || "Agent", color: working.color } : null,
+      removedText: orphan ? (c.deletedInStep ? `Removed in step ${c.deletedInStep}` : "Layer removed") : "",
+      // Kept for older callers: a one-line summary of the thread.
+      preview: last?.text || "",
+      meta: orphan ? (c.deletedInStep ? `Removed in step ${c.deletedInStep}` : "Layer removed") : `${plural(msgs.length, "message")}${linkedCount ? ` · ${plural(linkedCount, "linked change")}` : ""}`,
     };
   });
 }
