@@ -84,8 +84,8 @@ func TestRelayEndToEnd(t *testing.T) {
 
 	toolsRes, _ := byID[2]["result"].(map[string]any)
 	tools, _ := toolsRes["tools"].([]any)
-	if len(tools) != 67 {
-		t.Fatalf("expected 67 tools, got %d", len(tools))
+	if len(tools) != 68 {
+		t.Fatalf("expected 68 tools, got %d", len(tools))
 	}
 
 	parseToolJSON := func(id float64) map[string]any {

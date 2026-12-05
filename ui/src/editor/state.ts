@@ -8,6 +8,8 @@ export type { Doc, Comment, FontEntry };
 export type ProjectRow = import("../lib/types.ts").ProjectMeta & { active?: boolean, agentEditing?: boolean };
 export type AgentNode = { id: string, label: string, color: string };
 export type AgentCursor = { id: string, name: string, color: string, nodeIds: string[], tool: string, detail: string, mode: string, at: number };
+// The placeholder an agent put up for the one section it is about to write (start_section).
+export type AgentPending = { id: string, agent: string, color: string, parentId: string, index?: number, label: string, height: number, at: number };
 export type AgentActivity = { id: string, name: string, color: string, tool: string, detail: string, phase: string, mode: "plan" | "build" | "edit" | "look", at: number };
 export type ToastModel = { msg: string, agent: boolean, action: string | null, onAction: (() => unknown) | null };
 export type DashModalOpts = { title: string, message?: string, value?: string, okText?: string, danger?: boolean, input?: boolean,
@@ -60,6 +62,7 @@ export const ed = {
   agentNodes: ([]) as AgentNode[], // [{ id, label, color }] nodes an MCP agent is working on, in that agent's color
   agentCursors: ([]) as AgentCursor[], // live MCP agent cursors
   agentActive: ([]) as AgentActivity[], // active MCP agent sessions (even before any layer exists)
+  agentPending: ([]) as AgentPending[], // placeholders for the section each agent is about to write
   followAgent: store.get("weft:follow-agent") === "1",
   followTimer: (0) as ReturnType<typeof setTimeout> | 0,
   activeThreadId: (null) as string | null,

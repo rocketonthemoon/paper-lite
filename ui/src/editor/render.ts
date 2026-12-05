@@ -4,7 +4,7 @@
 import { store } from "../lib/storage.ts";
 import { WeftRootCss } from "../lib/root-css.ts";
 import { publicOrigin } from "../lib/desktop.ts";
-import { ed } from "./state.ts";
+import { ed, type AgentPending } from "./state.ts";
 import { $, nodeOf, GRID, SVG_NS, SVG_TAGS, VOID_TAGS, app, commentsPanelEl, elOf, expanded, isArtboard, isDarkColor, isTextNode, markSelected, num, px, selectedIds, stage, viewKey, world } from "./core.ts";
 import { renderInspector } from "./inspector.ts";
 import { shareSelection, startEdit } from "./selection.ts";
@@ -90,12 +90,28 @@ export const markStale = (el: Element | null | undefined) => { if (el) builtFrom
 
 // Newly created MCP nodes materialize smoothly once on first mount (without shifting geometry).
 const mcpFreshNodes = new Map<string, { delay: number, expires: number }>();
+const WIRE_HOLD_MS = 320; // how long a new section shows as bare outlines before its content starts filling in
+const reducedMotion = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// An agent's new layer builds in: it shows only as the outline of its box (wn-mcp-wire), then after `delay` its
+// content fades in while the outline fades out (wn-mcp-reveal).
+function wireThenReveal(el: Element, delay: number) {
+  if (reducedMotion) return;
+  el.classList.add("wn-mcp-wire");
+  setTimeout(() => {
+    el.classList.replace("wn-mcp-wire", "wn-mcp-reveal");
+    setTimeout(() => el.classList.remove("wn-mcp-reveal"), 750);
+  }, delay);
+}
+
 export function markMcpFreshNodes(ids: string[]) {
   if (!ids.length) return;
   const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-  const expires = now + 1000;
+  const expires = now + 1500;
+  // Outlines first, then content fills in down the document: spread the reveals over at most ~1.2s.
+  const step = Math.max(10, Math.min(45, 1200 / ids.length));
   ids.forEach((id, idx) => {
-    mcpFreshNodes.set(id, { delay: Math.min(idx, 12) * 26, expires });
+    mcpFreshNodes.set(id, { delay: WIRE_HOLD_MS + Math.round(idx * step), expires });
   });
 }
 
@@ -135,28 +151,50 @@ function syncNodeEl(nodes: Record<string, Layer>, id: string, el: Element | unde
     const entry = mcpFreshNodes.get(id)!;
     mcpFreshNodes.delete(id);
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-    if (now < entry.expires) {
-      fresh.classList.add("wn-mcp-enter");
-      const sty = (fresh as HTMLElement).style;
-      if (sty && entry.delay > 0) sty.animationDelay = `${entry.delay}ms`;
-      const cleanup = () => {
-        fresh.classList.remove("wn-mcp-enter");
-        if (sty) sty.removeProperty("animation-delay");
-      };
-      fresh.addEventListener("animationend", cleanup, { once: true });
-      setTimeout(cleanup, entry.delay + 650);
-    }
+    if (now < entry.expires) wireThenReveal(fresh, entry.delay);
   }
   builtFrom.set(fresh, n);
   if (!VOID_TAGS.has(n.tag)) syncChildEls(nodes, n.children || [], fresh, el);
   return fresh;
 }
 
+// The section each agent announced with start_section, by the layer it goes in (set at each render).
+let pendingByParent: Map<string, AgentPending[]> = new Map();
+const pendingEls = new Map<string, HTMLElement>();
+
+// The box for an announced section: a plain outline, as tall as the agent guessed, in the layout where its next
+// write_html will land. It isn't a layer, so it is never exported, saved or undone. Reused while unchanged.
+function pendingEl(p: AgentPending): HTMLElement {
+  const key = `${p.id}\0${p.parentId}\0${p.label}\0${p.height}`;
+  const have = pendingEls.get(key);
+  if (have) return have;
+  const el = document.createElement("div");
+  el.className = "weft-pending";
+  el.dataset.pendingFor = p.label;
+  el.title = `${p.agent} is writing ${p.label}`;
+  el.setAttribute("aria-hidden", "true");
+  el.style.height = `${p.height}px`;
+  pendingEls.set(key, el);
+  return el;
+}
+
+function updatePendingByParent() {
+  pendingByParent = new Map();
+  const keep = new Set<string>();
+  for (const p of ed.agentPending) {
+    if (!ed.S?.nodes[p.parentId]) continue;
+    pendingByParent.set(p.parentId, [...(pendingByParent.get(p.parentId) || []), p]);
+    keep.add(`${p.id}\0${p.parentId}\0${p.label}\0${p.height}`);
+  }
+  for (const k of pendingEls.keys()) if (!keep.has(k)) pendingEls.delete(k);
+}
+
 // Make `parent`'s element children exactly `childIds`, taking elements to reuse from `from` (the old element).
 function syncChildEls(nodes: Record<string, Layer>, childIds: string[], parent: Element, from: Element | undefined) {
   const cur = parent.children;
+  const pending = pendingByParent.size ? pendingByParent.get((parent as HTMLElement).dataset?.nodeId || "") : undefined;
   // Usual case: same children in the same order. Sync each in place without building a lookup.
-  if (from === parent && cur.length === childIds.length) {
+  if (!pending && from === parent && cur.length === childIds.length) {
     let same = true;
     for (let i = 0; i < cur.length && same; i++) same = builtFrom.get(cur[i])?.id === childIds[i];
     if (same) {
@@ -170,6 +208,7 @@ function syncChildEls(nodes: Record<string, Layer>, childIds: string[], parent: 
   const prev: Map<string, Element> = new Map();
   if (from) for (const c of (from.children as HTMLCollectionOf<HTMLElement>)) if (c.dataset?.nodeId) prev.set(c.dataset.nodeId, c);
   const kids = childIds.map((cid) => syncNodeEl(nodes, cid, prev.get(cid)));
+  for (const p of pending || []) kids.splice(p.index != null ? Math.min(p.index, kids.length) : kids.length, 0, pendingEl(p));
   if (kids.length === cur.length && kids.every((k, i) => k === cur[i])) return;
   const texts = [...parent.childNodes].filter((x) => x.nodeType === Node.TEXT_NODE);
   parent.replaceChildren(...texts, ...kids);
@@ -275,6 +314,7 @@ export function render() {
   renderPages();
   renderCanvasCss();
   window.weft.events.dispatchEvent(new Event("root-vars")); // RootVars.svelte
+  updatePendingByParent();
   syncChildEls(S.nodes, S.nodes[S.rootId].children, world, world);
   for (const abId of S.nodes[S.rootId].children) {
     const el = elOf(abId);

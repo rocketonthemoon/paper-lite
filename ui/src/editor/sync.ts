@@ -164,6 +164,8 @@ function handleServerEvent(eventName: string, data: any, gen: number) {
       ed.agentNodes = data.nodes || [];
       ed.agentCursors = data.agents || [];
       ed.agentActive = data.active || [];
+      // A section placeholder is drawn in the layout itself, so a change to them needs a render.
+      if (JSON.stringify(data.pending || []) !== JSON.stringify(ed.agentPending)) { ed.agentPending = data.pending || []; scheduleRender(); }
       const hasAgent = ed.agentNodes.length > 0 || ed.agentActive.length > 0;
       const st = $("#agent-status");
       st.textContent = ed.agentNodes.length ? `MCP · ${ed.agentNodes.length}` : ed.agentActive.length ? "MCP · active" : "MCP · ready";

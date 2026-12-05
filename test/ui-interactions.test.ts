@@ -1386,9 +1386,39 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     assert.equal(scaffoldInfo.hasBox, false, "no box overlay covering artboard");
     assert.equal(scaffoldInfo.toolText, "create_artboard", "topbar pill shows active MCP tool name");
 
+    // 2b. start_section draws a plain outlined box for just the next section in the layout itself, at the top of the empty artboard
+    await callNamed("start_section", { parentId: ab.id, name: "Hero", height: 200 });
+    const abSel = `'#world [data-node-id=' + JSON.stringify(${JSON.stringify(ab.id)}) + ']'`;
+    await waitFor(() => ui.evalJs(`document.querySelectorAll("#world .weft-pending").length === 1`), "wireframe for the next section");
+    const ph = await ui.evalJs(`(() => {
+      const ab = document.querySelector(${abSel});
+      const el = ab.querySelector(":scope > .weft-pending");
+      const p = el.getBoundingClientRect(), a = ab.getBoundingClientRect();
+      return { inLayout: Boolean(el), name: el.dataset.pendingFor,
+        pill: document.querySelector("#top-agent-chip .agent-live-pill")?.textContent, overlay: Boolean(document.querySelector("#agents .agent-shimmer, #agents .agent-box")),
+        top: p.top - a.top, w: p.width - a.width, h: p.height / view.z, layers: S.nodes[${JSON.stringify(ab.id)}].children.length };
+    })()`);
+    assert.equal(ph.name, "Hero");
+    assert.equal(ph.overlay, false, "no overlay card");
+    assert.equal(ph.layers, 0, "the wireframe is not a layer");
+    assert.match(ph.pill || "", /Starting Hero/);
+    assert.ok(Math.abs(ph.top) < 2 && Math.abs(ph.w) < 2 && Math.abs(ph.h - 200) < 2, `wireframe fills the artboard top: ${JSON.stringify(ph)}`);
+
     // 3. write_html streams children cleanly without canvas overlays or toast spam, and dot strip scales down on zoom-out so it never overflows artboard width
     const wrote = await callNamed("write_html", { parentId: ab.id, html: `<div data-name="Hero" style="padding:32px;font-size:24px;color:#111318">Ready</div>` });
     await waitFor(() => ui.evalJs(`Boolean(document.querySelector('#world [data-node-id=' + JSON.stringify(${JSON.stringify(wrote.created[0].id)}) + ']'))`), "streamed child rendered");
+    await waitFor(() => ui.evalJs(`!document.querySelector("#world .weft-pending")`), "write_html replaces the wireframe");
+    // The new layers build in: outline of their box first, then their content, then plain layers again.
+    const heroSel = `'#world [data-node-id=' + JSON.stringify(${JSON.stringify(wrote.created[0].id)}) + ']'`;
+    await waitFor(() => ui.evalJs(`document.querySelector(${heroSel})?.classList.contains("wn-mcp-wire") || document.querySelector(${heroSel})?.classList.contains("wn-mcp-reveal")`), "new layer starts as an outline");
+    await waitFor(() => ui.evalJs(`(() => { const el = document.querySelector(${heroSel}); return Boolean(el) && !el.classList.contains("wn-mcp-wire") && !el.classList.contains("wn-mcp-reveal") && getComputedStyle(el).color !== "rgba(0, 0, 0, 0)"; })()`), "content filled in");
+    // The next wireframe goes below what is already there.
+    await callNamed("start_section", { parentId: ab.id, name: "Features", height: 120 });
+    await waitFor(() => ui.evalJs(`(() => {
+      const p = document.querySelector("#world .weft-pending")?.getBoundingClientRect();
+      const hero = document.querySelector('#world [data-node-id=' + JSON.stringify(${JSON.stringify(wrote.created[0].id)}) + ']').getBoundingClientRect();
+      return Boolean(p && Math.abs(p.top - hero.bottom) < 2);
+    })()`), "next wireframe sits below the written section");
     const toastMsg = await ui.evalJs(`document.getElementById("toast")?.textContent || ""`);
     assert.equal(toastMsg.includes("Updated by agent"), false, "no noisy Updated by agent toast spam during MCP writes");
 
@@ -1414,7 +1444,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     await waitFor(() => ui.evalJs(`(() => {
       const chip = document.getElementById("top-agent-chip");
       const st = document.getElementById("agent-status")?.textContent;
-      return Boolean(chip?.hidden && st === "MCP · ready" && !document.querySelector("#agents .agent-dots") && !document.querySelector("#agents .agent-ab-ring"));
+      return Boolean(chip?.hidden && st === "MCP · ready" && !document.querySelector("#agents .agent-dots") && !document.querySelector("#agents .agent-ab-ring") && !document.querySelector("#world .weft-pending"));
     })()`), "all loading overlays and top chip cleared on finish");
 
     await mcp(B, "switch_page", { pageId: startPage });

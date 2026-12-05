@@ -564,29 +564,30 @@
   .align-row .align-bar { flex: 1; min-width: 0; }
   .align-scope { height: 24px; padding: 0 8px; font-size: 11px; }
 
-  /* Progressive materialization for newly created MCP layers (zero geometry shift) */
-  #world .wn-mcp-enter {
-    animation: weftMcpMaterialize 0.48s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  /* Agent-written layers build in like a wireframe filling up: each new layer first shows only as a thin outline
+     of its own box (content hidden, no geometry shift), then, in document order, its text, fills and images fade
+     in while the outline fades out. */
+  #world .wn-mcp-wire {
+    color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important;
+    background-color: transparent !important; background-image: none !important; box-shadow: none !important;
+    border-color: transparent !important; caret-color: transparent !important;
+    outline: 1px solid rgba(80, 132, 255, 0.6) !important; outline-offset: -1px !important;
   }
-  @keyframes weftMcpMaterialize {
-    0% {
-      opacity: 0.12;
-      outline: 1px solid rgba(59, 130, 246, 0.72);
-      outline-offset: -1px;
-      box-shadow: inset 0 0 0 9999px rgba(37, 99, 235, 0.07);
-    }
-    60% {
-      opacity: 0.96;
-      outline: 1px solid rgba(59, 130, 246, 0.28);
-      outline-offset: 0px;
-      box-shadow: inset 0 0 0 9999px rgba(37, 99, 235, 0.02);
-    }
-    100% {
-      opacity: 1;
-      outline: 1px solid transparent;
-      outline-offset: 0px;
-      box-shadow: none;
-    }
+  #world img.wn-mcp-wire, #world video.wn-mcp-wire { object-position: -100000px 0 !important; }
+  #world svg.wn-mcp-wire * { visibility: hidden !important; }
+  #world .wn-mcp-reveal {
+    outline: 1px solid transparent !important; outline-offset: -1px !important;
+    transition: color 0.45s ease, -webkit-text-fill-color 0.45s ease, background-color 0.45s ease, border-color 0.45s ease,
+      box-shadow 0.45s ease, outline-color 0.7s ease;
+  }
+  #world img.wn-mcp-reveal, #world video.wn-mcp-reveal, #world svg.wn-mcp-reveal { animation: weftWireFadeIn 0.45s ease both; }
+  @keyframes weftWireFadeIn { from { opacity: 0; } to { opacity: 1; } }
+  /* The section an agent is about to write (start_section): a plain outlined box in the layout, where its
+     write_html will land and build in. Not a layer: never exported or saved. */
+  #world .weft-pending {
+    box-sizing: border-box; display: block; flex: 0 0 auto; align-self: stretch; min-width: 120px; margin: 0;
+    pointer-events: none; background: transparent; border: 1px solid rgba(80, 132, 255, 0.6);
+    animation: weftWireFadeIn 0.25s ease-out both;
   }
   .agent-ab-ring {
     position: absolute; pointer-events: none; z-index: 7; border-radius: 2px;
@@ -704,7 +705,7 @@
     50% { opacity: 0.45; transform: scale(0.82); }
   }
   @media (prefers-reduced-motion: reduce) {
-    .agent-shimmer::after, .agent-ghost::after, .agent-dots i, .agent-dot-grid i, #world .wn-mcp-enter {
+    .agent-shimmer::after, .agent-ghost::after, .agent-dots i, .agent-dot-grid i, #world .wn-mcp-reveal, #world .weft-pending {
       animation: none !important;
     }
   }

@@ -27,7 +27,7 @@ var expectedTools = []string{
 	"get_guide", "get_jsx", "get_last_step", "get_node_info", "get_root_css", "get_screenshot", "get_selection", "get_tree_summary", "git_pull", "git_push", "git_status",
 	"import_design_tokens", "import_root_css", "instantiate_component", "list_assets", "list_checkpoints", "list_components", "list_fonts", "list_history", "list_icons", "list_projects", "move_nodes", "open_project",
 	"redo", "register_icons", "remove_asset", "remove_font", "rename_nodes", "rename_project", "reply_to_comment", "restore_checkpoint", "save_checkpoint", "set_selection",
-	"set_session_title", "set_text_content", "switch_page", "undo", "update_component", "update_node", "update_nodes_matching", "update_page", "update_root_css", "update_styles", "upload_asset", "write_html",
+	"set_session_title", "set_text_content", "start_section", "switch_page", "undo", "update_component", "update_node", "update_nodes_matching", "update_page", "update_root_css", "update_styles", "upload_asset", "write_html",
 }
 
 func newTestApp(t *testing.T, opts ...func(*app.Config)) *app.App {
@@ -325,6 +325,26 @@ func TestDesignWriteComponentsIconsAndReadTools(t *testing.T) {
 
 	callToolErr(t, cs, "delete_nodes", map[string]any{"nodeIds": []string{nID, "nope"}}, "nothing was deleted")
 	callToolJSON(t, cs, "delete_nodes", map[string]any{"nodeIds": []string{nID}})
+
+	// start_section shows a placeholder for the next section only; the write_html that follows replaces it.
+	callToolErr(t, cs, "start_section", map[string]any{"parentId": "nope", "name": "Hero"}, "not found")
+	callToolErr(t, cs, "start_section", map[string]any{"parentId": abAID, "name": "  "}, "name is required")
+	callToolErr(t, cs, "start_section", map[string]any{"parentId": a.StateSnapshot().Pages[0], "name": "Hero"}, "create_artboard first")
+	lastStep := a.LastHistoryID()
+	ss := callToolJSON(t, cs, "start_section", map[string]any{"parentId": abAID, "name": "Hero", "height": 420})
+	if !strings.Contains(fmt.Sprint(ss["next"]), "write_html") {
+		t.Fatalf("start_section result: %v", ss)
+	}
+	if p := a.Presence.Payload().Pending; len(p) != 1 || p[0].Label != "Hero" || p[0].ParentID != abAID || p[0].Height != 420 {
+		t.Fatalf("pending after start_section: %+v", p)
+	}
+	if now := a.LastHistoryID(); (now == nil) != (lastStep == nil) || (now != nil && *now != *lastStep) {
+		t.Fatalf("start_section must not add an undo step")
+	}
+	callToolJSON(t, cs, "write_html", map[string]any{"parentId": abAID, "html": `<section data-name="Hero"><h1>Hi</h1></section>`})
+	if p := a.Presence.Payload().Pending; len(p) != 0 {
+		t.Fatalf("write_html should replace the placeholder: %+v", p)
+	}
 
 	// 120 children cap & pagination
 	box := callToolJSON(t, cs, "create_node", map[string]any{"parentId": abAID, "name": "Box"})

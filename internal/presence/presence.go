@@ -20,6 +20,8 @@ const (
 	ActivityTTL    = 45 * time.Second
 	PresenceTTL    = 90 * time.Second
 	AgentActiveTTL = 30 * time.Minute
+	// PendingTTL is how long the placeholder for an agent's announced next section stays up if it never writes it.
+	PendingTTL = 2 * time.Minute
 
 	maxAgentSessions = 500
 	maxUACache       = 100
@@ -104,11 +106,25 @@ type UISelection struct {
 	At  int64    `json:"at"`
 }
 
+// PendingSection is the placeholder an agent puts on the canvas for the section it is about to write
+// (start_section): where it will land and roughly how tall, until its next write_html replaces it.
+type PendingSection struct {
+	ID       string  `json:"id"` // agent id: one pending section per agent
+	Agent    string  `json:"agent"`
+	Color    string  `json:"color"`
+	ParentID string  `json:"parentId"`
+	Index    *int    `json:"index,omitempty"`
+	Label    string  `json:"label"`
+	Height   float64 `json:"height"`
+	At       int64   `json:"at"`
+}
+
 // Payload is the combined presence snapshot broadcast via SSE and GET /api/presence.
 type Payload struct {
-	Nodes  []PublicOutline `json:"nodes"`
-	Agents []Cursor        `json:"agents"`
-	Active []AgentActivity `json:"active"`
+	Nodes   []PublicOutline  `json:"nodes"`
+	Agents  []Cursor         `json:"agents"`
+	Active  []AgentActivity  `json:"active"`
+	Pending []PendingSection `json:"pending"`
 }
 
 // Deps injects runtime state, session hooks, and SSE emitters into Manager.
@@ -131,6 +147,7 @@ type Manager struct {
 	sessionOrder   []string
 	agentCursors   map[string]Cursor
 	activeAgents   map[string]AgentActivity
+	pending        map[string]PendingSection
 	lastClientByUA map[string]string
 	uaOrder        []string
 	uiSelection    UISelection
@@ -148,6 +165,7 @@ func New(deps Deps) *Manager {
 		agentSessions:  map[string]*AgentSession{},
 		agentCursors:   map[string]Cursor{},
 		activeAgents:   map[string]AgentActivity{},
+		pending:        map[string]PendingSection{},
 		lastClientByUA: map[string]string{},
 		uiSelection:    UISelection{IDs: []string{}},
 		stopCh:         make(chan struct{}),
@@ -185,13 +203,15 @@ func (m *Manager) sweepExpired() {
 	pBefore := len(m.presence)
 	cBefore := len(m.agentCursors)
 	aBefore := len(m.activeAgents)
+	sBefore := len(m.pending)
 	pList := m.presenceListLocked()
 	cList := m.agentCursorListLocked()
 	aList := m.activeAgentListLocked()
+	sList := m.pendingListLocked()
 	pAfter := len(pList)
 	cAfter := len(cList)
 	aAfter := len(aList)
-	changed := pAfter != pBefore || cAfter != cBefore || aAfter != aBefore
+	changed := pAfter != pBefore || cAfter != cBefore || aAfter != aBefore || len(sList) != sBefore
 	becameEmpty := pBefore > 0 && pAfter == 0
 	m.mu.Unlock()
 
@@ -251,6 +271,7 @@ func (m *Manager) ClearOnProjectSwitch(hasMCPContext bool) {
 	m.mu.Lock()
 	clear(m.presence)
 	clear(m.agentCursors)
+	clear(m.pending)
 	if !hasMCPContext {
 		clear(m.activeAgents)
 	}
@@ -501,6 +522,7 @@ func (m *Manager) DeleteSession(key string) bool {
 	m.sessionOrder = slices.DeleteFunc(m.sessionOrder, func(k string) bool { return k == key })
 	delete(m.agentCursors, s.ID)
 	delete(m.activeAgents, s.ID)
+	delete(m.pending, s.ID)
 	m.mu.Unlock()
 	m.EmitPresence(false)
 	return true
@@ -587,9 +609,50 @@ func (m *Manager) Payload() Payload {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return Payload{
-		Nodes:  m.presenceListLocked(),
-		Agents: m.agentCursorListLocked(),
-		Active: m.activeAgentListLocked(),
+		Nodes:   m.presenceListLocked(),
+		Agents:  m.agentCursorListLocked(),
+		Active:  m.activeAgentListLocked(),
+		Pending: m.pendingListLocked(),
+	}
+}
+
+func (m *Manager) pendingListLocked() []PendingSection {
+	nowMs := time.Now().UnixMilli()
+	ttlMs := PendingTTL.Milliseconds()
+	out := make([]PendingSection, 0, len(m.pending))
+	for id, p := range m.pending {
+		if nowMs-p.At > ttlMs || !m.layerExists(p.ParentID) {
+			delete(m.pending, id)
+			continue
+		}
+		out = append(out, p)
+	}
+	slices.SortFunc(out, func(a, b PendingSection) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+// StartSection puts a placeholder on the canvas for the section the calling agent is about to write: under
+// parentID (at index, or the end), labelled and about height px tall. It replaces the agent's previous
+// placeholder; its next write_html, finish_working_on_nodes or PendingTTL clears it.
+func (m *Manager) StartSection(ctx context.Context, parentID string, index *int, label string, height float64) {
+	aid, aname, acolor, _, _ := m.agentFromCtx(ctx)
+	m.mu.Lock()
+	m.pending[aid] = PendingSection{ID: aid, Agent: aname, Color: acolor, ParentID: parentID, Index: index, Label: label, Height: height, At: time.Now().UnixMilli()}
+	m.setAgentCursorLocked(ctx, []string{parentID}, "start_section", label, "edit")
+	m.recordActiveAgentLocked(ctx, "start_section", label, "")
+	m.mu.Unlock()
+	m.EmitPresence(false)
+}
+
+// ClearPending removes the calling agent's placeholder, if it has one (its section has been written).
+func (m *Manager) ClearPending(ctx context.Context) {
+	aid, _, _, _, _ := m.agentFromCtx(ctx)
+	m.mu.Lock()
+	_, had := m.pending[aid]
+	delete(m.pending, aid)
+	m.mu.Unlock()
+	if had {
+		m.EmitPresence(false)
 	}
 }
 
@@ -622,6 +685,11 @@ func classifyTool(tool, detail string) (AgentMode, string) {
 			return ModeBuild, "Scaffolding " + d
 		}
 		return ModeBuild, "Scaffolding screen"
+	case "start_section":
+		if d != "" {
+			return ModeBuild, "Starting " + d
+		}
+		return ModeBuild, "Starting a section"
 	case "write_html", "create_node", "instantiate_component":
 		if d != "" {
 			return ModeBuild, "Building " + d
@@ -819,6 +887,11 @@ func (m *Manager) FinishWorking(ctx context.Context, nodeIDs []string) {
 
 	m.mu.Lock()
 	wasNonEmpty := len(m.presenceListLocked()) > 0
+	if agentID != "" {
+		delete(m.pending, agentID)
+	} else {
+		clear(m.pending)
+	}
 	mine := func(p Outline) bool {
 		return agentID == "" || (p.AgentID != nil && *p.AgentID == agentID)
 	}
