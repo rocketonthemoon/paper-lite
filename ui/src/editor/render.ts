@@ -379,19 +379,32 @@ export function applyView(coalesce: boolean = false) {
 }
 
 // Keep the snap grid aligned with world coordinates as you pan and zoom.
+// The grid is one SVG tile (64 canvas px: a major line and 8px minor lines) rather than stacked CSS gradients:
+// moving a layer repaints the grid under it every frame, and a cached image tile is far cheaper to repaint than
+// four gradients, above all in the desktop app's WebKit, which paints in software.
+let gridKey = "";
+function gridTile(lw: number, major: string, minor: string | null): string {
+  const r = (x: number, y: number, w: number, h: number, fill: string) => `<rect x='${x}' y='${y}' width='${w}' height='${h}' fill='${fill}'/>`;
+  let body = "";
+  if (minor) for (let k = 8; k < 64; k += 8) body += r(k, 0, lw, 64, minor) + r(0, k, 64, lw, minor);
+  body += r(0, 0, lw, 64, major) + r(0, 0, 64, lw, major);
+  return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' width='64' height='64' preserveAspectRatio='none'>${body}</svg>`)}")`;
+}
 function updateGrid() {
   const st = app.style, z = ed.view.z;
-  st.setProperty("--grid-size", `${GRID * z}px`);
   st.setProperty("--grid-major-size", `${GRID * 8 * z}px`);
   st.setProperty("--grid-x", `${ed.view.x}px`);
   st.setProperty("--grid-y", `${ed.view.y}px`);
-  st.setProperty("--grid-line", `${1 / z}px`); // artboard grids live in zoomed world space
   const dark = Boolean(ed.S && isDarkColor(ed.S.nodes[ed.S.rootId]?.styles.backgroundColor));
   stage.classList.toggle("stage-dark", dark);
   const showMinor = GRID * z >= 6; // 8px cells closer than 6 screen px turn into noise
-  st.setProperty("--grid-major", dark ? "rgba(255, 255, 255, 0.14)" : "rgba(10, 11, 13, 0.12)");
-  st.setProperty("--grid-minor", showMinor ? (dark ? "rgba(255, 255, 255, 0.06)" : "rgba(10, 11, 13, 0.05)") : "transparent");
-  st.setProperty("--grid-ab-minor", showMinor ? "rgba(59, 102, 245, 0.08)" : "transparent");
+  // Lines stay one screen pixel wide. Zoom is rounded to 2% steps so a pinch doesn't rebuild the tiles every frame.
+  const lw = +(1 / Math.exp(Math.round(Math.log(z) / 0.02) * 0.02)).toFixed(4);
+  const key = `${lw}|${dark}|${showMinor}`;
+  if (key === gridKey) return;
+  gridKey = key;
+  st.setProperty("--grid-img", gridTile(lw, dark ? "rgba(255,255,255,0.14)" : "rgba(10,11,13,0.12)", showMinor ? (dark ? "rgba(255,255,255,0.06)" : "rgba(10,11,13,0.05)") : null));
+  st.setProperty("--grid-ab-img", gridTile(lw, "rgba(59,102,245,0.18)", showMinor ? "rgba(59,102,245,0.08)" : null));
 }
 
 export function rectOnStage(el: Element, stageRect: DOMRect = stage.getBoundingClientRect()): StageRect {

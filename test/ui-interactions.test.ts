@@ -439,7 +439,7 @@ test("UI interactions: drawing, editing, shortcuts, panels, projects and live sy
     // Snap shows the 8px grid on the canvas and inside each artboard, layered beneath the artboard's layers.
     assert.equal(await ui.evalJs(`getComputedStyle(document.getElementById("grid")).display`), "block");
     const abGrid = await ui.evalJs(`(() => { const el = document.querySelector('#world > [data-node-id="${board}"]'), b = getComputedStyle(el, "::before");
-      return { content: b.content, zIndex: b.zIndex, isolation: getComputedStyle(el).isolation, image: b.backgroundImage.includes("linear-gradient") }; })()`);
+      return { content: b.content, zIndex: b.zIndex, isolation: getComputedStyle(el).isolation, image: b.backgroundImage.includes("data:image/svg+xml") }; })()`);
     assert.deepEqual(abGrid, { content: '""', zIndex: "-1", isolation: "isolate", image: true }, "artboard grid sits under the layers");
     const r = await nodeRect(rectId);
     await ui.drag(r.cx, r.cy, r.cx + 13, r.cy + 5);
