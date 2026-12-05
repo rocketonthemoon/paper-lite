@@ -8,8 +8,8 @@ import (
 	"compress/flate"
 	"context"
 	"encoding/json"
-	"hash/crc32"
 	"fmt"
+	"hash/crc32"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -81,7 +81,7 @@ type Styled struct {
 
 // Deps injects state, fonts, project reader, and paths into Service (no global state).
 type Deps struct {
-	GetState    func() *types.Doc
+	GetState func() *types.Doc
 	// GetSnapshot, when set, returns the immutable published snapshot. ExportProjectZIP reads it so the
 	// archive can be built without holding the document lock.
 	GetSnapshot func() *types.Doc
@@ -94,8 +94,9 @@ type Deps struct {
 
 // Service performs HTML, JSX, render-page, and ZIP exports for one App instance.
 type Service struct {
-	deps  Deps
-	cache *cache.LRUCache[string]
+	deps    Deps
+	cache   *cache.LRUCache[string]
+	screens screenCache
 }
 
 // New constructs an export Service with a bounded LRU cache.
@@ -109,6 +110,7 @@ func New(deps Deps) *Service {
 // ClearCache flushes cached HTML/JSX/render outputs.
 func (sv *Service) ClearCache() {
 	sv.cache.Clear()
+	sv.screens.clear()
 }
 
 // EscHtml escapes HTML text and attribute values.
@@ -454,6 +456,7 @@ type SharedSheet struct {
 	byDecl     map[string]string
 	classNames map[string]bool
 	rules      []string
+	rec        *[]classCall // while set, every class lookup is recorded (see screenCache)
 }
 
 func newSharedSheet(doc *types.Doc) *SharedSheet {
@@ -471,17 +474,26 @@ func newSharedSheet(doc *types.Doc) *SharedSheet {
 // ClassFor returns the shared CSS class name for a styled element's overrides, or "" if unstyled.
 func (sh *SharedSheet) ClassFor(n Styled) string {
 	decl := formatCSSDecl(exportStyles(n, sh.doc))
+	cls := sh.classForDecl(decl, n.Name, n.Tag)
+	if sh.rec != nil {
+		*sh.rec = append(*sh.rec, classCall{decl: decl, name: n.Name, tag: n.Tag, cls: cls})
+	}
+	return cls
+}
+
+// classForDecl returns the class for a declaration block, naming it after the layer the first time it's seen.
+func (sh *SharedSheet) classForDecl(decl, name, tag string) string {
 	if decl == "" {
 		return ""
 	}
 	if cls, ok := sh.byDecl[decl]; ok {
 		return cls
 	}
-	raw := n.Name
-	if !reLeadLower.MatchString(slugName(n.Name, "")) {
-		raw = "layer " + n.Name
+	raw := name
+	if !reLeadLower.MatchString(slugName(name, "")) {
+		raw = "layer " + name
 	}
-	cls := uniqueSlug(sh.classNames, raw, n.Tag)
+	cls := uniqueSlug(sh.classNames, raw, tag)
 	sh.byDecl[decl] = cls
 	sh.rules = append(sh.rules, fmt.Sprintf(".%s {\n%s\n}", cls, decl))
 	return cls
@@ -1777,6 +1789,10 @@ func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX, onlyReferen
 	allFamilies := map[string]bool{}
 	var allFamilyOrder []string
 	var manifest []manifestPage
+	docKey := ""
+	if wantHTML {
+		docKey = screenDocKey(doc)
+	}
 
 	var jsx *jsxBuilder
 	if wantJSX {
@@ -1804,7 +1820,18 @@ func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX, onlyReferen
 			if ab == nil {
 				continue
 			}
-			for _, f := range sv.usedFonts([]string{abID}, doc) {
+			var body string
+			var screenFonts []string
+			if wantHTML {
+				var err error
+				body, screenFonts, err = sv.screens.render(sv, doc, abID, sheet, docKey)
+				if err != nil {
+					return nil, nil, err
+				}
+			} else {
+				screenFonts = sv.usedFonts([]string{abID}, doc)
+			}
+			for _, f := range screenFonts {
 				if !allFamilies[f] {
 					allFamilies[f] = true
 					allFamilyOrder = append(allFamilyOrder, f)
@@ -1812,10 +1839,6 @@ func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX, onlyReferen
 			}
 			slug := uniqueSlug(usedFiles, ab.Name, fmt.Sprintf("screen-%d", ai+1))
 			if wantHTML {
-				body, err := sv.ToHTML(ToHTMLOptions{NodeID: abID, Doc: doc, Sheet: sheet})
-				if err != nil {
-					return nil, nil, err
-				}
 				htmlDoc := fmt.Sprintf(
 					"<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>%s · %s</title>\n<link rel=\"stylesheet\" href=\"../tokens.css\">\n<link rel=\"stylesheet\" href=\"../components.css\">\n</head>\n<body>\n%s</body>\n</html>\n",
 					EscHtml(ab.Name), EscHtml(doc.Name), body,
@@ -1909,11 +1932,13 @@ func (sv *Service) projectEntries(doc *types.Doc, wantHTML, wantJSX, onlyReferen
 	assetURLRe := regexp.MustCompile(`(^|["'(\s,=])(?:` + strings.Join(originAlts, "|") + `)?/api/assets/([\w.-]+)`)
 	referenced := map[string]bool{}
 	for i := range entries {
-		if entries[i].IsText {
-			for _, m := range assetURLRe.FindAllStringSubmatch(entries[i].Text, -1) {
-				referenced[m[2]] = true
-			}
-			entries[i].Text = assetURLRe.ReplaceAllString(entries[i].Text, "${1}../assets/${2}")
+		// Every match contains "/api/assets/", so files without it (most screens) skip the regex.
+		if entries[i].IsText && strings.Contains(entries[i].Text, "/api/assets/") {
+			entries[i].Text = assetURLRe.ReplaceAllStringFunc(entries[i].Text, func(m string) string {
+				sub := assetURLRe.FindStringSubmatch(m)
+				referenced[sub[2]] = true
+				return sub[1] + "../assets/" + sub[2]
+			})
 		}
 	}
 
