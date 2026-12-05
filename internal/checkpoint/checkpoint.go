@@ -53,6 +53,10 @@ const (
 	readBatchSize = 256
 )
 
+// zlibPool reuses compressors across blobs: a new zlib.Writer allocates its compression tables (about 1 MB),
+// which dominated the first checkpoint of a large project, when every layer is a new blob.
+var zlibPool = sync.Pool{New: func() any { return zlib.NewWriter(nil) }}
+
 var trailerRe = regexp.MustCompile(`(?m)^Weft-([A-Za-z]+):\s?(.*)$`)
 
 // RemoteConfig holds a project's private git remote settings and token (never sent to browsers/agents).
@@ -509,10 +513,13 @@ func (r *Repo) blobsLocked(texts []string) ([]string, error) {
 						return
 					}
 					var comp bytes.Buffer
-					zw := zlib.NewWriter(&comp)
+					zw := zlibPool.Get().(*zlib.Writer)
+					zw.Reset(&comp)
 					_, _ = zw.Write([]byte(header))
 					_, _ = zw.Write(body)
-					if err := zw.Close(); err != nil {
+					err := zw.Close()
+					zlibPool.Put(zw)
+					if err != nil {
 						errs[bi] = err
 						return
 					}
