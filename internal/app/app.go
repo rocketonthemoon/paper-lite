@@ -405,7 +405,7 @@ func New(cfg Config) (*App, error) {
 			ID: snap.ID, Name: snap.Name, Pages: snap.Pages, RootID: snap.RootID, Nodes: snap.Nodes,
 			RootCss: snap.RootCss, Icons: snap.Icons, Components: snap.Components,
 		}
-		entries, err := a.Export.RepoFiles(doc, cp.Name, cp.At)
+		entries, err := a.Export.RepoFiles(doc)
 		if err != nil {
 			return nil
 		}

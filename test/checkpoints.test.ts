@@ -67,9 +67,17 @@ test("checkpoints are git commits that survive restarts and restore exactly", { 
     assert.deepEqual(top, [".weft", "README.md", "components.css", "page-1", "tokens.css", "tokens.json"]);
     assert.deepEqual(g("ls-tree", "--name-only", list[1].commit, ".weft/").trim().split("\n"), [".weft/layers", ".weft/project.json"]);
     const readme = g("show", `${list[1].commit}:README.md`);
-    assert.match(readme, /Latest checkpoint: \*\*Thirty rows\*\*/);
+    assert.doesNotMatch(readme, /Latest checkpoint|UTC/, "the README carries no checkpoint name or time");
     assert.match(readme, /\| Board \| [^|]+ × [^|]+ \| \[page-1\/board\.html\]\(page-1\/board\.html\) \|/);
     assert.match(g("show", `${list[1].commit}:page-1/board.html`), /Row 29/);
+
+    // A checkpoint that leaves the screens alone leaves the README alone too: it names no checkpoint or time.
+    await call("POST", "/api/checkpoints", { name: "Before tweak" });
+    await call("PATCH", "/api/root-css", { vars: { "--x": "2px" } });
+    await call("POST", "/api/checkpoints", { name: "Token tweak" });
+    const byName = async (name) => { for (let i = 0; i < 100; i++) { const c = (await call("GET", "/api/checkpoints")).find((x) => x.name === name); if (c?.commit) return c.commit; await new Promise((r) => setTimeout(r, 50)); } throw new Error(`no commit for ${name}`); };
+    const touched = g("diff", "--name-only", await byName("Before tweak"), await byName("Token tweak")).trim().split("\n");
+    assert.ok(touched.includes("tokens.css") && !touched.includes("README.md"), `README unchanged: ${touched}`);
   }
   await srv.stop("SIGKILL");
 });
