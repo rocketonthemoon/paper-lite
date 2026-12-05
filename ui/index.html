@@ -437,23 +437,15 @@
   #overlay { position: absolute; inset: 0; pointer-events: none; }
   #grid {
     position: absolute; inset: 0; pointer-events: none; display: none;
-    background-image:
-      linear-gradient(to right, var(--grid-major) 1px, transparent 1px), linear-gradient(to bottom, var(--grid-major) 1px, transparent 1px),
-      linear-gradient(to right, var(--grid-minor) 1px, transparent 1px), linear-gradient(to bottom, var(--grid-minor) 1px, transparent 1px);
-    background-size: var(--grid-major-size) var(--grid-major-size), var(--grid-major-size) var(--grid-major-size),
-      var(--grid-size) var(--grid-size), var(--grid-size) var(--grid-size);
+    background-image: var(--grid-img);
+    background-size: var(--grid-major-size) var(--grid-major-size);
     background-position: var(--grid-x) var(--grid-y);
   }
   #app.grid-on #grid { display: block; }
   #app.grid-on #world > [data-node-id] { isolation: isolate; }
   #app.grid-on #world > [data-node-id]::before {
     content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-    background-image:
-      linear-gradient(to right, rgba(59, 102, 245, 0.18) var(--grid-line), transparent var(--grid-line)),
-      linear-gradient(to bottom, rgba(59, 102, 245, 0.18) var(--grid-line), transparent var(--grid-line)),
-      linear-gradient(to right, var(--grid-ab-minor) var(--grid-line), transparent var(--grid-line)),
-      linear-gradient(to bottom, var(--grid-ab-minor) var(--grid-line), transparent var(--grid-line));
-    background-size: 64px 64px, 64px 64px, 8px 8px, 8px 8px;
+    background-image: var(--grid-ab-img); background-size: 64px 64px;
   }
 
   /* Hidden page pill: kept for scripts, the top bar breadcrumb replaces it */
