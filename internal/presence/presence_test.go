@@ -331,3 +331,87 @@ func TestManagerLifecycleAndConcurrencyRace(t *testing.T) {
 	wg.Wait()
 	_ = mgr.SnapshotSessions()
 }
+
+func TestStartSectionPlaceholderPerAgent(t *testing.T) {
+	doc := makeTestDoc("ab1", "ab2")
+	var mu sync.Mutex
+	var last Payload
+	mgr := New(Deps{
+		GetState: func() *types.Doc { return doc },
+		IsPage:   func(id string) bool { return id == "page1" },
+		SendEvent: func(event string, data any) {
+			if event == "presence" {
+				mu.Lock()
+				last = data.(Payload)
+				mu.Unlock()
+			}
+		},
+	})
+	sessA := mgr.AgentFromHeaders(RequestHeaders{MCPSessionID: "a"}, "Claude", "")
+	sessB := mgr.AgentFromHeaders(RequestHeaders{MCPSessionID: "b"}, "Cursor", "")
+	ctxA := history.ContextWithMCP(context.Background(), &history.MCPStore{Agent: &history.AgentSession{ID: sessA.ID, Name: sessA.Name, Color: sessA.Color}})
+	ctxB := history.ContextWithMCP(context.Background(), &history.MCPStore{Agent: &history.AgentSession{ID: sessB.ID, Name: sessB.Name, Color: sessB.Color}})
+	pending := func() []PendingSection {
+		mu.Lock()
+		defer mu.Unlock()
+		return last.Pending
+	}
+
+	// Each agent has at most one placeholder: the section it is about to write.
+	mgr.StartSection(ctxA, "ab1", nil, "Nav", 80)
+	mgr.StartSection(ctxA, "ab1", nil, "Hero", 560)
+	idx := 0
+	mgr.StartSection(ctxB, "ab2", &idx, "Header", 120)
+	got := pending()
+	if len(got) != 2 {
+		t.Fatalf("want one placeholder per agent, got %+v", got)
+	}
+	byAgent := map[string]PendingSection{}
+	for _, p := range got {
+		byAgent[p.ID] = p
+	}
+	if a := byAgent[sessA.ID]; a.Label != "Hero" || a.ParentID != "ab1" || a.Height != 560 || a.Index != nil || a.Color != sessA.Color || a.Agent != "Claude" {
+		t.Fatalf("agent A placeholder = %+v", a)
+	}
+	if b := byAgent[sessB.ID]; b.Label != "Header" || b.Index == nil || *b.Index != 0 {
+		t.Fatalf("agent B placeholder = %+v", b)
+	}
+	// The chip reads "Starting Hero" while the agent composes it.
+	if act := mgr.Payload().Active; len(act) == 0 {
+		t.Fatalf("start_section should record activity")
+	} else {
+		for _, a := range act {
+			if a.ID == sessA.ID && a.Phase != "Starting Hero" {
+				t.Fatalf("phase = %q", a.Phase)
+			}
+		}
+	}
+
+	// Writing clears only that agent's placeholder.
+	mgr.ClearPending(ctxA)
+	if got := pending(); len(got) != 1 || got[0].ID != sessB.ID {
+		t.Fatalf("after A wrote: %+v", got)
+	}
+	// finish_working_on_nodes clears it too.
+	mgr.FinishWorking(ctxB, nil)
+	if got := pending(); len(got) != 0 {
+		t.Fatalf("after B finished: %+v", got)
+	}
+
+	// A placeholder whose parent is deleted, or that outlives PendingTTL, goes away.
+	mgr.StartSection(ctxA, "ab1", nil, "Footer", 96)
+	delete(doc.Nodes, "ab1")
+	if got := mgr.Payload().Pending; len(got) != 0 {
+		t.Fatalf("placeholder under a deleted parent: %+v", got)
+	}
+	mgr.StartSection(ctxB, "ab2", nil, "Body", 300)
+	mgr.mu.Lock()
+	p := mgr.pending[sessB.ID]
+	p.At -= PendingTTL.Milliseconds() + 1
+	mgr.pending[sessB.ID] = p
+	mgr.mu.Unlock()
+	mgr.sweepExpired()
+	if got := pending(); len(got) != 0 {
+		t.Fatalf("expired placeholder still listed: %+v", got)
+	}
+}

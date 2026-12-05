@@ -143,6 +143,7 @@ export function handleWorkspaceChanged(
       ed.agentNodes = [];
       ed.agentCursors = [];
       ed.agentActive = [];
+      ed.agentPending = [];
       clearDashPreviews();
       resetSyncState();
       openProjectMenu(false);

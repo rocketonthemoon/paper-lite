@@ -10,7 +10,7 @@ import (
 const ServerInstructions = `weft is a live HTML/CSS design canvas. Layers are real DOM nodes styled by the project's shared root CSS (variables + classes) plus camelCase inline overrides.
 Start every session with get_guide (once) and get_basic_info (open project, pages, artboards, fonts, openComments). Use get_selection to see what the user is focused on, and get_comments to check reviewer notes (reply to them; only the user resolves them).
 Style through the project's root CSS: get_root_css shows the shared variables, classes, states, @media and nested rules; update_root_css adds them (real CSS with nesting). Layers use class="card" and var(--color-primary); inline style="" only holds what differs.
-Build section by section: call create_artboard first for a new screen (name, width, background) so the frame appears live, set up its root CSS in one update_root_css call, then write the screen one section per write_html call (nav, then hero, then features, about 10–40 layers each) back to back: get_screenshot only the first section, to check the style, then once when the screen is done. Batch edits to existing layers: all style tweaks in one update_styles call, all text in one set_text_content call. save_checkpoint before major rewrites, set_session_title to label your run, reply_to_comment if responding to feedback, and call finish_working_on_nodes when done. All writes are undoable (undo).`
+Build section by section: call create_artboard first for a new screen (name, width, background) so the frame appears live, set up its root CSS in one update_root_css call, then write the screen one section per write_html call (nav, then hero, then features, about 10–40 layers each) back to back, calling start_section({ parentId, name, height }) right before each so the user sees where it will land while you write it: get_screenshot only the first section, to check the style, then once when the screen is done. Batch edits to existing layers: all style tweaks in one update_styles call, all text in one set_text_content call. save_checkpoint before major rewrites, set_session_title to label your run, reply_to_comment if responding to feedback, and call finish_working_on_nodes when done. All writes are undoable (undo).`
 
 // Guide matches GUIDE in server/mcp-tools.ts.
 const Guide = `# weft MCP guide
@@ -65,6 +65,9 @@ one idea: a nav, a hero, a card grid, a footer, about 10–40 layers. Smaller pi
 easier to get right, and each is its own undo step. A whole screen in one call (80+ layers) is slow to show up and
 hard to fix: write_html warns when a call is that big.
 - Set up all the root CSS a screen needs in one update_root_css call before its first section.
+- Before each section's write_html, call start_section({ parentId, name, height }): the user sees a wireframe
+  of it in the layout, where it will land, while you compose it, and your write_html replaces it. Only the next
+  section, never the whole screen; it changes nothing in the design and adds no undo step.
 - Don't screenshot between sections: each capture is a render plus an image in your context, and doing it per
   section costs more time than it saves. Screenshot the first section once, to confirm the root CSS and type look
   right, then write the rest and take one get_screenshot + audit_artboard of the finished screen. Fix what's off
@@ -88,7 +91,7 @@ hard to fix: write_html warns when a call is that big.
 3. Safety & runs: save_checkpoint before big rewrites; set_session_title("Short run summary") to name your activity session.
 4. Create:
    - create_artboard first for a new screen (default 390×844; use height "fit-content" to grow with content) — this shows the screen shell + loading state immediately on the canvas while you prepare update_root_css and write_html.
-   - write_html({ parentId, html }) to add content: one section per call, back to back (see above).
+   - start_section({ parentId, name, height }) then write_html({ parentId, html }) to add content: one section per call, back to back (see above).
    - write_html({ targetNodeId, mode: "replace", html }) to rebuild a layer in place.
 5. Edit: update_styles, set_text_content, rename_nodes, move_nodes, duplicate_nodes, delete_nodes: one call each with every change in its list.
 6. Review & collaborate: get_screenshot({ nodeIds }) after the first section and when the screen is done, audit_artboard({ nodeIds }) once the screen is done (broken images, overflows, missing fonts, missing glyphs, tap targets, contrast, **sibling overlap, z-index stacking**); get_node_info({ nodeIds: [id] }) for one layer (includes box when measurable); get_computed_styles for exact values across many layers; pass viewport: {x, y, width, height} to get_screenshot for a region-only capture; **get_last_step({ historyId }) to confirm exactly which fields a batched edit touched (every write tool's response includes the historyId)**; reply_to_comment on user notes when you have addressed them: only the user resolves a thread. Fix a commented layer in place (update_styles, set_text_content) rather than deleting it; write_html mode "replace" carries its comments over to the new layers.

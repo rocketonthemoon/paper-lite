@@ -228,6 +228,51 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 		},
 	)
 
+	// start_section: a placeholder for the one section the agent is about to write.
+	registerTool(srv, "start_section",
+		`Show where your next section will go before you write it: draws a plain wireframe of thin lines, labelled with name and about height px tall, in the layout at the end of parentId (or at index) on the user's canvas while you compose the HTML. Your next write_html replaces it (write the section into the same parentId), as does finish_working_on_nodes; it disappears after 2 minutes otherwise. Call it once per section, right before that section's write_html. It changes nothing in the design and adds no undo step.`,
+		objSchema(map[string]any{
+			"parentId": minStrProp(1, "The artboard or frame the section will be written into"),
+			"name":     minStrProp(1, "What the section is, as the user will see it: Hero, Pricing table, Footer"),
+			"height":   numProp(floatPtr(16), floatPtr(4000), false, "Roughly how tall the section will be, in px (default 240)"),
+			"index":    intProp(intPtr(0), nil, "Position among parentId's children (default: end)"),
+		}, "parentId", "name"),
+		writeAnnotations,
+		func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			var in struct {
+				ParentID string   `json:"parentId"`
+				Name     string   `json:"name"`
+				Height   *float64 `json:"height"`
+				Index    *int     `json:"index"`
+			}
+			if err := decodeStrictArgs(req.Params.Arguments, []string{"parentId", "name", "height", "index"}, &in); err != nil {
+				return errResult(err)
+			}
+			name := strings.TrimSpace(in.Name)
+			if name == "" {
+				return errMsgResult("name is required")
+			}
+			if len([]rune(name)) > 80 {
+				name = string([]rune(name)[:80])
+			}
+			if _, err := a.GetNode(in.ParentID); err != nil {
+				return errResult(err)
+			}
+			if a.IsPage(in.ParentID) {
+				return errMsgResult("parentId is a page: create_artboard first, then start_section inside it")
+			}
+			height := 240.0
+			if in.Height != nil {
+				height = *in.Height
+			}
+			a.Presence.StartSection(ctx, in.ParentID, in.Index, name, height)
+			return writeNullHistory(map[string]any{
+				"ok":   true,
+				"next": fmt.Sprintf("Placeholder %q is on the canvas. Now write_html({ parentId: %q, html }) with that section; it replaces the placeholder.", name, in.ParentID),
+			})
+		},
+	)
+
 	// 19. write_html
 	// bigWriteLayers: above this many layers, write_html's result asks the agent to work in sections.
 	const bigWriteLayers = 80
@@ -284,6 +329,7 @@ func registerDesignAndWriteTools(srv *sdkmcp.Server, a *app.App) {
 					firstName = c.Name
 				}
 			}
+			a.Presence.ClearPending(ctx)
 			a.Presence.Touch(ctx, createdIDs, "write_html", firstName)
 			if res.Layers > bigWriteLayers {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("This call created %d layers. Build screens one section per write_html call (about 10–40 layers: a nav, a hero, a card grid) back to back: smaller pieces show up sooner and are easier to get right.", res.Layers))
