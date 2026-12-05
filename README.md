@@ -13,7 +13,7 @@ Most design tools store vectors that your coding agent has to guess how to rebui
 | | Canvas design tools | weft |
 | --- | --- | --- |
 | File format | Proprietary vectors and frames | Real HTML elements styled by one root CSS |
-| Agent access | Screenshots, plugins or read-only exports | 68 MCP tools to write, inspect, audit and export |
+| Agent access | Screenshots, plugins or read-only exports | 67 MCP tools to write, inspect, audit and export |
 | Handoff | Redlines, then someone rebuilds it in code | React JSX, HTML, or a ZIP with `tokens.css` and `icons.svg` |
 | Design tokens | Styles kept in sync by hand | CSS variables, exported as W3C `tokens.json` |
 | History | Cloud version history | Checkpoints as git commits, pushable to any remote |
@@ -133,7 +133,7 @@ than ignored.
 | [`cmd/gen-css-properties/`](cmd/gen-css-properties/) | Regenerates [`internal/model/css_properties.go`](internal/model/css_properties.go) from Chrome (`npm run gen:css-properties`) |
 | [`internal/app/`](internal/app/) | Core embeddable document, canvas, page, and SSE engine |
 | [`internal/httpapi/`](internal/httpapi/) | `net/http` router (`/mcp`, `/events`, `/api/*`, `/render/*`, `/preview/*`, static UI) |
-| [`internal/mcp/`](internal/mcp/) | Typed JSON Schema definitions and handlers for all 68 MCP tools |
+| [`internal/mcp/`](internal/mcp/) | Typed JSON Schema definitions and handlers for all 67 MCP tools |
 | [`internal/history/`](internal/history/) | CoW patch tracking, undo/redo, selective revert, sessions, and checkpoints |
 | [`internal/checkpoint/`](internal/checkpoint/) | Checkpoints as commits in per-project bare git repos (`go-git` + direct loose-object fast path) |
 | [`internal/projects/`](internal/projects/) | Workspace JSON, atomic persistence, write queue, `.history.jsonl`, and `.sessions.json` |
