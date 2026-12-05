@@ -26,7 +26,7 @@ const (
 )
 
 // AgentColors lists distinct highlight colors assigned round-robin / LRU across concurrent agents.
-var AgentColors = []string{"#d97757", "#0f766e", "#2c7a3f", "#9a5b12", "#7c3aed", "#c2417e"}
+var AgentColors = []string{"#2563eb", "#0f766e", "#2c7a3f", "#9a5b12", "#7c3aed", "#c2417e"}
 
 var (
 	reGenericUA   = regexp.MustCompile(`(?i)^(node|undici|node-fetch|axios|curl|wget|python|go-http-client|okhttp|mozilla)`)
