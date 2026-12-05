@@ -100,7 +100,7 @@ If your client only supports stdio, start the server first, then use the relay:
 }
 ```
 
-## MCP tools (68)
+## MCP tools (67)
 
 Browse the interactive tool reference and guides at [weftdesign.vercel.app](https://weftdesign.vercel.app/).
 
